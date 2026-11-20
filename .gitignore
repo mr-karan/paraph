@@ -1,0 +1,15 @@
+/target/
+/node_modules/
+/web/node_modules/
+/web/dist/
+/web/src/wasm/paraph-core/
+/packages/loro-prosemirror/node_modules/
+/packages/loro-prosemirror/dist/
+/result
+/result-*
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+.env
+config.local.toml

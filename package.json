@@ -1,0 +1,8 @@
+{
+  "name": "paraph-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "web"
+  ]
+}

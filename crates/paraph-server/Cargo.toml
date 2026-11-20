@@ -1,0 +1,23 @@
+[package]
+name = "paraph-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "paraph"
+path = "src/main.rs"
+
+[dependencies]
+paraph-core = { path = "../paraph-core" }
+loro.workspace = true
+axum.workspace = true
+tokio.workspace = true
+rust-embed.workspace = true
+clap.workspace = true
+toml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+sha2.workspace = true

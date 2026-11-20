@@ -1,0 +1,21 @@
+# Paraph sample configuration
+# Override any field via environment variables prefixed with PARAPH__ using __ nesting,
+# for example: PARAPH__SERVER__LISTEN="127.0.0.1:8080"
+
+[app]
+# External base URL used for links and cookies
+public_url = "http://127.0.0.1:8080"
+
+[server]
+# TCP socket address for the HTTP and WebSocket server
+listen = "127.0.0.1:8080"
+# Maximum incoming WebSocket message size in bytes (default: 1 MiB)
+max_ws_message_bytes = 1048576
+# Maximum serialized Loro document size in bytes (default: 16 MiB)
+max_doc_bytes = 16777216
+# Seconds before an empty document room unloads from memory (default: 300 = 5 minutes)
+idle_unload_secs = 300
+
+[crdt]
+# Shallow snapshot compaction threshold in bytes (default: 10 MiB)
+shallow_threshold_bytes = 10485760

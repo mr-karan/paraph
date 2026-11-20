@@ -1,0 +1,4078 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+MARGIN — HIGH-FIDELITY UI MOCK-UP
+Design Direction: "Editorial Proof"
+================================================================================
+
+CONCEPT
+"Editorial Proof" pairs the calm authority of Swiss letterpress galley proofs
+with the crisp operational clarity of modern engineering tools (Linear, Craft,
+iA Writer). Instead of chrome-heavy word-processor ribbons, the document rests
+on an unhurried warm paper canvas while the right margin serves as a true
+proofreader's rail where suggestions and anchored discussions align cleanly
+with the prose.
+
+TYPEFACES (Google Fonts)
+- Reading / Document Body: Newsreader (optical serif, 400/500/600 + italic)
+  Gives technical RFCs and long-form drafts effortless legibility and page warmth.
+  Reading column width: 700px max-width (680-720px target), 17px / 1.72 leading.
+- UI Chrome: Plus Jakarta Sans (400/500/600/700)
+  Clean geometric-humanist sans for headers, toolbars, margin cards, dialogs,
+  badges, and metadata.
+- Code & Raw Markdown: JetBrains Mono (400/500)
+  Crisp monospace for fenced code blocks, inline code, shortcuts, and source view.
+
+PALETTE (CSS Custom Properties — Light & Dark, WCAG AA verified)
+- Light ("Warm Alabaster"):
+  App rail #F5F3EE | Page canvas #FCFBF8 | Surface #FFFFFF | Subtle #EDEAE2
+  Hairlines #E4E0D6 / #D2CDC0 | Text #1B1A17 / #545047 / #6E695E
+  Primary Accent: Deep Forest Pine #1E5C50 (hover #16483E)
+- Dark ("Deep Inkwell"):
+  App rail #111215 | Page canvas #17181C | Surface #1F2127 | Subtle #272A32
+  Hairlines #2B2F38 / #3B404C | Text #ECEAE4 / #ABA79E / #8B877E
+  Primary Accent: Soft Verdigris #42B39C (hover #56C5AE)
+
+8 WCAG AA AUTHOR COLOURS (Foreground / 12-15% Tint / Solid Cursor)
+1. Emerald (Alice Patel)   : Light #0E6B4D / rgba(14,107,77,.12)   | Dark #4AD3A4 / rgba(74,211,164,.15)
+2. Cobalt  (Bob Chen)      : Light #1C54A6 / rgba(28,84,166,.12)   | Dark #6FA9FF / rgba(111,169,255,.16)
+3. Amber   (Maya Lin)      : Light #9B5206 / rgba(155,82,6,.12)    | Dark #F4AF54 / rgba(244,175,84,.16)
+4. Berry   (Alex Rivera)   : Light #9D2457 / rgba(157,36,87,.12)   | Dark #F27BAD / rgba(242,123,173,.16)
+5. Violet  (Priya Nair)    : Light #5E3BC4 / rgba(94,59,196,.12)   | Dark #B298FF / rgba(178,152,255,.16)
+6. Teal    (Samir Okafor)  : Light #0D6A73 / rgba(13,106,115,.12)  | Dark #4DD0DC / rgba(77,208,220,.15)
+7. Coral   (Elena Rostova) : Light #B43C29 / rgba(180,60,41,.12)   | Dark #FF8875 / rgba(255,136,117,.16)
+8. Slate   (Jonas Lind)    : Light #475569 / rgba(71,85,105,.12)   | Dark #A0B2C8 / rgba(160,178,200,.17)
+
+SPACING SCALE & CORNER RADII
+- Spacing (4px grid): 4, 8, 12, 16, 20, 24, 32, 48, 64px
+- Radii: xs 4px (marks/kbd) | sm 6px (buttons/inputs) | md 10px (cards/popovers)
+         lg 14px (modals/sheets) | pill 999px (avatars/status badges/switches)
+================================================================================
+-->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Margin — Collaborative Markdown Editor Mock-up</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ==========================================================================
+   1. DESIGN TOKENS — LIGHT ("Warm Alabaster") & DARK ("Deep Inkwell")
+   ========================================================================== */
+:root {
+  /* Fonts */
+  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing scale */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Light Surfaces */
+  --bg-chrome: #1A1B1E;
+  --bg-app: #F4F2EC;
+  --bg-canvas: #FCFBF8;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECE9E0;
+  --bg-hover: #E5E1D6;
+  --bg-code: #F3F1EB;
+  --bg-review-bar: #F6F4EC;
+  --bg-banner-info: #EEF4F2;
+  --bg-banner-warn: #FBF4E4;
+
+  /* Light Borders */
+  --border-subtle: #E5E1D7;
+  --border-strong: #CFCAC0;
+  --border-focus: #1E5C50;
+
+  /* Light Text */
+  --text-primary: #1B1A17;
+  --text-secondary: #534F46;
+  --text-muted: #6C675C;
+  --text-inverse: #FCFBF8;
+
+  /* Brand & Semantic */
+  --accent: #1E5C50;
+  --accent-hover: #16483E;
+  --accent-tint: rgba(30, 92, 80, 0.10);
+  --accent-border: rgba(30, 92, 80, 0.28);
+
+  --status-ok: #136B4A;
+  --status-ok-bg: rgba(19, 107, 74, 0.11);
+  --status-warn: #985505;
+  --status-warn-bg: rgba(180, 105, 8, 0.12);
+  --status-danger: #B32E25;
+  --status-danger-bg: rgba(179, 46, 37, 0.10);
+
+  /* Comment highlight */
+  --comment-bg: rgba(242, 184, 36, 0.22);
+  --comment-bg-focus: rgba(242, 184, 36, 0.42);
+  --comment-underline: #B87900;
+
+  /* 8 WCAG AA Author Palettes (Light) */
+  --a1-fg: #0E6B4D; --a1-bg: rgba(14, 107, 77, 0.12); --a1-cur: #0E6B4D;   /* Emerald — Alice */
+  --a2-fg: #1C54A6; --a2-bg: rgba(28, 84, 166, 0.12); --a2-cur: #1C54A6;   /* Cobalt  — Bob */
+  --a3-fg: #9B5206; --a3-bg: rgba(155, 82, 6, 0.12);  --a3-cur: #B86208;   /* Amber   — Maya */
+  --a4-fg: #9D2457; --a4-bg: rgba(157, 36, 87, 0.12); --a4-cur: #9D2457;   /* Berry   — Alex */
+  --a5-fg: #5E3BC4; --a5-bg: rgba(94, 59, 196, 0.12); --a5-cur: #5E3BC4;   /* Violet  — Priya */
+  --a6-fg: #0D6A73; --a6-bg: rgba(13, 106, 115, 0.12);--a6-cur: #0D6A73;   /* Teal    — Samir */
+  --a7-fg: #B43C29; --a7-bg: rgba(180, 60, 41, 0.12); --a7-cur: #B43C29;   /* Coral   — Elena */
+  --a8-fg: #475569; --a8-bg: rgba(71, 85, 105, 0.12); --a8-cur: #475569;   /* Slate   — Jonas */
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(27, 26, 23, 0.05);
+  --shadow-sm: 0 2px 6px rgba(27, 26, 23, 0.06), 0 1px 2px rgba(27, 26, 23, 0.04);
+  --shadow-md: 0 8px 24px rgba(27, 26, 23, 0.10), 0 2px 6px rgba(27, 26, 23, 0.05);
+  --shadow-lg: 0 20px 50px rgba(27, 26, 23, 0.18), 0 4px 12px rgba(27, 26, 23, 0.08);
+
+  /* Syntax highlighting (Light) */
+  --syn-kw: #8A2B62;
+  --syn-fn: #1C54A6;
+  --syn-str: #0E6B4D;
+  --syn-num: #9B5206;
+  --syn-com: #767166;
+  --syn-type: #0D6A73;
+  --syn-punct: #6C675C;
+  --syn-head: #1E5C50;
+}
+
+[data-theme="dark"] {
+  --bg-chrome: #0B0C0E;
+  --bg-app: #111215;
+  --bg-canvas: #17181C;
+  --bg-surface: #1F2127;
+  --bg-subtle: #262931;
+  --bg-hover: #2E323C;
+  --bg-code: #131418;
+  --bg-review-bar: #1B1D23;
+  --bg-banner-info: #162523;
+  --bg-banner-warn: #272014;
+
+  --border-subtle: #2A2E37;
+  --border-strong: #3C414E;
+  --border-focus: #42B39C;
+
+  --text-primary: #ECEAE4;
+  --text-secondary: #ABA79E;
+  --text-muted: #8B877E;
+  --text-inverse: #111215;
+
+  --accent: #42B39C;
+  --accent-hover: #56C5AE;
+  --accent-tint: rgba(66, 179, 156, 0.14);
+  --accent-border: rgba(66, 179, 156, 0.34);
+
+  --status-ok: #4AD3A4;
+  --status-ok-bg: rgba(74, 211, 164, 0.14);
+  --status-warn: #F4AF54;
+  --status-warn-bg: rgba(244, 175, 84, 0.15);
+  --status-danger: #F27970;
+  --status-danger-bg: rgba(242, 121, 112, 0.15);
+
+  --comment-bg: rgba(245, 193, 66, 0.18);
+  --comment-bg-focus: rgba(245, 193, 66, 0.32);
+  --comment-underline: #F5C142;
+
+  /* 8 WCAG AA Author Palettes (Dark) */
+  --a1-fg: #4AD3A4; --a1-bg: rgba(74, 211, 164, 0.15); --a1-cur: #4AD3A4;
+  --a2-fg: #6FA9FF; --a2-bg: rgba(111, 169, 255, 0.16); --a2-cur: #6FA9FF;
+  --a3-fg: #F4AF54; --a3-bg: rgba(244, 175, 84, 0.16);  --a3-cur: #F4AF54;
+  --a4-fg: #F27BAD; --a4-bg: rgba(242, 123, 173, 0.16); --a4-cur: #F27BAD;
+  --a5-fg: #B298FF; --a5-bg: rgba(178, 152, 255, 0.16); --a5-cur: #B298FF;
+  --a6-fg: #4DD0DC; --a6-bg: rgba(77, 208, 220, 0.15);  --a6-cur: #4DD0DC;
+  --a7-fg: #FF8875; --a7-bg: rgba(255, 136, 117, 0.16); --a7-cur: #FF8875;
+  --a8-fg: #A0B2C8; --a8-bg: rgba(160, 178, 200, 0.17); --a8-cur: #A0B2C8;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.62);
+
+  --syn-kw: #F27BAD;
+  --syn-fn: #6FA9FF;
+  --syn-str: #4AD3A4;
+  --syn-num: #F4AF54;
+  --syn-com: #7E838F;
+  --syn-type: #4DD0DC;
+  --syn-punct: #8B8F9B;
+  --syn-head: #4AD3A4;
+}
+
+/* ==========================================================================
+   2. RESET & BASE
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--font-sans);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: 14px;
+  line-height: 1.5;
+}
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   3. SHOWCASE TOP SWITCHER STRIP
+   ========================================================================== */
+.showcase-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  background: var(--bg-chrome);
+  color: #E7E5DE;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  z-index: 1000;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  user-select: none;
+}
+.showcase-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #F4F2EC;
+  white-space: nowrap;
+}
+.showcase-brand .tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: #9C9990;
+  border: 1px solid rgba(255,255,255,0.14);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+.screen-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.screen-tabs::-webkit-scrollbar { display: none; }
+.screen-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: #A6A39B;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.screen-tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #F5F3EE;
+}
+.screen-tab.active {
+  background: #2C5E53;
+  color: #FFFFFF;
+}
+.screen-tab .num {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+.showcase-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ECEAE4;
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.theme-toggle:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* ==========================================================================
+   4. VIEWPORT STAGE & SHARED APP CHROME
+   ========================================================================== */
+.stage {
+  padding-top: 40px;
+  height: 100vh;
+  overflow: hidden;
+}
+.screen {
+  display: none;
+  height: calc(100vh - 40px);
+  width: 100%;
+  flex-direction: column;
+  background: var(--bg-app);
+  position: relative;
+  overflow: hidden;
+}
+.screen.active {
+  display: flex;
+}
+
+/* Shared App Header */
+.app-header {
+  height: 54px;
+  flex-shrink: 0;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  gap: 16px;
+  z-index: 20;
+}
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  transition: background 0.14s ease;
+}
+.logo-mark:hover { background: var(--bg-subtle); }
+.doc-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.doc-title-input {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-ok);
+  flex-shrink: 0;
+}
+
+/* Status Badges */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.status-badge.review {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border-color: rgba(152, 85, 5, 0.22);
+}
+.status-badge.approved {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+  border-color: rgba(19, 107, 74, 0.22);
+}
+.status-badge.outdated {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border-color: rgba(152, 85, 5, 0.28);
+}
+.status-badge.draft {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xs);
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+.btn:active { transform: translateY(0.5px); }
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+[data-theme="dark"] .btn-primary {
+  color: #0D1614;
+}
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+.btn-ghost:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border-color: transparent;
+}
+.btn-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.btn-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.btn-icon:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.btn-icon.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+/* Avatars */
+.avatar-stack {
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+}
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #FFFFFF;
+  position: relative;
+  flex-shrink: 0;
+  user-select: none;
+}
+.avatar-stack .avatar {
+  margin-left: -6px;
+  border: 2px solid var(--bg-canvas);
+  transition: transform 0.14s ease;
+}
+.avatar-stack .avatar:first-child { margin-left: 0; }
+.avatar-stack .avatar:hover { transform: translateY(-2px); z-index: 3; }
+.avatar-sm { width: 22px; height: 22px; font-size: 9.5px; }
+.avatar-lg { width: 34px; height: 34px; font-size: 12.5px; }
+.avatar .live-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22C55E;
+  border: 1.5px solid var(--bg-canvas);
+}
+.av-alice { background: #147A59; }
+.av-bob   { background: #2460B8; }
+.av-maya  { background: #B86510; }
+.av-alex  { background: #AD2D64; }
+.av-priya { background: #6A46D4; }
+.av-samir { background: #127B85; }
+.av-elena { background: #C44632; }
+.av-jonas { background: #526278; }
+
+/* Formatting Toolbar */
+.toolbar {
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  gap: 12px;
+}
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 8px;
+}
+.tb-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.tb-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.tb-btn.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+/* Segmented Controls (Rich/MD & Editing/Suggesting/Viewing) */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-subtle);
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.seg-btn:hover { color: var(--text-primary); }
+.seg-btn.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xs);
+}
+.seg-btn.active.mode-suggest {
+  color: var(--accent);
+}
+
+/* Review Bar */
+.review-bar {
+  height: 38px;
+  flex-shrink: 0;
+  background: var(--bg-review-bar);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  font-size: 12.5px;
+}
+.review-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.review-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.review-pill-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.review-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.12s ease;
+}
+.review-link-btn.accept {
+  color: var(--status-ok);
+  background: var(--status-ok-bg);
+}
+.review-link-btn.accept:hover { filter: brightness(0.95); }
+.review-link-btn.reject {
+  color: var(--status-danger);
+  background: var(--status-danger-bg);
+}
+.review-link-btn.reject:hover { filter: brightness(0.95); }
+.stepper-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.stepper-btn:hover { background: var(--bg-subtle); color: var(--text-primary); }
+
+/* ==========================================================================
+   5. DOCUMENT WORKSPACE, TYPOGRAPHY & INLINE SUGGESTIONS
+   ========================================================================== */
+.editor-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.doc-scroll {
+  overflow-y: auto;
+  padding: 40px 48px 72px 64px;
+  display: flex;
+  justify-content: center;
+}
+.doc-column {
+  width: 100%;
+  max-width: 700px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.72;
+  color: var(--text-primary);
+}
+.doc-meta-strip {
+  font-family: var(--font-sans);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 18px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.doc-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+.doc-column h1 {
+  font-family: var(--font-serif);
+  font-size: 33px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+  color: var(--text-primary);
+}
+.doc-column h2 {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 28px 0 10px;
+  color: var(--text-primary);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.doc-column p {
+  margin: 0 0 14px;
+}
+.doc-column code {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+}
+
+/* Code Block */
+.doc-code-block {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  margin: 16px 0 18px;
+  overflow: hidden;
+}
+.doc-code-head {
+  font-family: var(--font-sans);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+}
+.doc-code-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.syn-kw { color: var(--syn-kw); font-weight: 500; }
+.syn-fn { color: var(--syn-fn); }
+.syn-str { color: var(--syn-str); }
+.syn-num { color: var(--syn-num); }
+.syn-com { color: var(--syn-com); font-style: italic; }
+.syn-type { color: var(--syn-type); }
+.syn-punct { color: var(--syn-punct); }
+.syn-head { color: var(--syn-head); font-weight: 600; }
+
+/* GFM Table */
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0 20px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.doc-table th {
+  text-align: left;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+.doc-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+.doc-table tr:last-child td { border-bottom: none; }
+
+/* Task List */
+.task-list {
+  list-style: none;
+  margin: 12px 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 16px;
+}
+.task-box {
+  width: 17px;
+  height: 17px;
+  margin-top: 5px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+}
+.task-box.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+[data-theme="dark"] .task-box.checked { color: #0D1614; }
+.task-done {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+/* Inline Suggestion Spans */
+.sug-ins {
+  padding: 1px 2px;
+  border-radius: 3px;
+  transition: background 0.14s ease, opacity 0.14s ease;
+  cursor: pointer;
+}
+.sug-del {
+  opacity: 0.68;
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+}
+.sug-fmt {
+  border-bottom: 2px dotted var(--a3-fg);
+  padding-bottom: 1px;
+  cursor: pointer;
+}
+.sug-alice.sug-ins {
+  background: var(--a1-bg);
+  border-bottom: 2px solid var(--a1-fg);
+}
+.sug-bob.sug-ins {
+  background: var(--a2-bg);
+  border-bottom: 2px solid var(--a2-fg);
+}
+.sug-bob.sug-del {
+  text-decoration-color: var(--a2-fg);
+  color: var(--text-secondary);
+}
+.sug-alex.sug-del {
+  text-decoration-color: var(--a4-fg);
+  color: var(--text-secondary);
+}
+.sug-maya.sug-ins {
+  background: var(--a3-bg);
+  border-bottom: 2px solid var(--a3-fg);
+}
+.sug-maya.sug-del {
+  text-decoration-color: var(--a3-fg);
+  color: var(--text-secondary);
+}
+.sug-nested-del {
+  background: var(--a1-bg);
+  border-bottom: 2px solid var(--a1-fg);
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--a2-fg);
+  opacity: 0.78;
+  padding: 1px 2px;
+}
+.sug-nested-ins {
+  background: var(--a2-bg);
+  border-bottom: 2px solid var(--a2-fg);
+  box-shadow: inset 0 -4px 0 -2px var(--a1-bg);
+  padding: 1px 2px;
+  border-radius: 3px;
+}
+.sug-highlight {
+  box-shadow: 0 0 0 2px var(--accent-border);
+}
+
+/* Viewing Mode projection */
+.mode-viewing .sug-ins,
+.mode-viewing .sug-nested-ins {
+  display: none;
+}
+.mode-viewing .sug-del,
+.mode-viewing .sug-nested-del {
+  text-decoration: none;
+  opacity: 1;
+  color: inherit;
+  background: none;
+  border-bottom: none;
+}
+.mode-viewing .sug-fmt {
+  border-bottom: none;
+}
+.mode-viewing .diff-block-ins {
+  display: none;
+}
+.mode-viewing .diff-block-del {
+  background: none;
+  border-left: none;
+  padding: 0;
+  opacity: 1;
+}
+.mode-viewing .diff-block-del h2,
+.mode-viewing .diff-block-del p {
+  text-decoration: none;
+}
+
+/* Comment Inline Anchor */
+.comment-anchor {
+  background: var(--comment-bg);
+  border-bottom: 2px solid transparent;
+  border-radius: 3px;
+  padding: 1px 2px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.comment-anchor:hover,
+.comment-anchor.focused {
+  background: var(--comment-bg-focus);
+  border-bottom-color: var(--comment-underline);
+}
+
+/* Live Remote Cursors */
+.remote-cursor {
+  display: inline-block;
+  position: relative;
+  width: 2px;
+  height: 1.15em;
+  vertical-align: -0.18em;
+  margin: 0 1px;
+  border-radius: 1px;
+  animation: cursorBlink 1.3s ease-in-out infinite;
+}
+.remote-cursor .cursor-flag {
+  position: absolute;
+  bottom: calc(100% + 1px);
+  left: -1px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px 4px 4px 0;
+  color: #FFFFFF;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+}
+.cursor-bob { background: var(--a2-cur); }
+.cursor-bob .cursor-flag { background: var(--a2-cur); }
+.cursor-alice { background: var(--a1-cur); }
+.cursor-alice .cursor-flag { background: var(--a1-cur); }
+
+@keyframes cursorBlink {
+  0%, 48% { opacity: 1; }
+  55%, 90% { opacity: 0.35; }
+  100% { opacity: 1; }
+}
+@keyframes cardSlideIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   6. RIGHT MARGIN RAIL, SUGGESTION CARDS & COMMENTS
+   ========================================================================== */
+.margin-rail {
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  overflow-y: auto;
+  padding: 24px 18px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.margin-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.margin-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 13px;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  animation: cardSlideIn 0.22s ease both;
+  position: relative;
+}
+.margin-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.margin-card.focused {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+.margin-card.resolved-state {
+  opacity: 0.5;
+  border-style: dashed;
+}
+.card-accent-bar {
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.card-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.card-author-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.card-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.card-act-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  transition: all 0.12s ease;
+}
+.card-act-btn.ok:hover {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+  border-color: rgba(19, 107, 74, 0.35);
+}
+.card-act-btn.no:hover {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border-color: rgba(179, 46, 37, 0.35);
+}
+.card-summary {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.card-summary .op {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.diff-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+}
+.diff-chip.del {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  text-decoration: line-through;
+}
+.diff-chip.ins-bob {
+  background: var(--a2-bg);
+  color: var(--a2-fg);
+}
+.diff-chip.ins-alice {
+  background: var(--a1-bg);
+  color: var(--a1-fg);
+}
+.diff-chip.fmt {
+  background: var(--a3-bg);
+  color: var(--a3-fg);
+}
+.card-reply-input {
+  margin-top: 9px;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  font-size: 12px;
+  color: var(--text-primary);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.card-reply-input:focus {
+  background: var(--bg-surface);
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+/* Nested Suggestion Connector */
+.nested-wrap {
+  margin-left: 18px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
+  position: relative;
+  margin-top: -4px;
+}
+.nested-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--a2-fg);
+  margin-bottom: 6px;
+}
+
+/* Comment Thread Card */
+.comment-quote {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  border-left: 2.5px solid var(--comment-underline);
+  background: var(--comment-bg);
+  border-radius: 0 4px 4px 0;
+  margin-bottom: 8px;
+}
+.comment-body {
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+.mention-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.comment-replies {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.comment-reply-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.comment-reply-text {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   7. SCREEN 2 — COMMENT FOCUS, @MENTION POPOVER & RESOLVED DRAWER
+   ========================================================================== */
+.comment-focus-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 370px 310px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.composer-box {
+  margin-top: 12px;
+  border: 1.5px solid var(--border-focus);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  padding: 8px 10px;
+  position: relative;
+}
+.composer-text {
+  font-size: 13px;
+  color: var(--text-primary);
+  min-height: 36px;
+  line-height: 1.5;
+}
+.composer-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 14px;
+  background: var(--accent);
+  vertical-align: -2px;
+  animation: cursorBlink 1.1s infinite;
+}
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.mention-popover {
+  margin-top: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+.mention-pop-section {
+  padding: 6px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mention-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.mention-row:hover, .mention-row.selected {
+  background: var(--accent-tint);
+}
+.mention-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mention-role {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.mention-warn {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  font-weight: 600;
+}
+
+/* Resolved Comments Drawer */
+.resolved-drawer {
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.drawer-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.drawer-title {
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.count-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.drawer-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.resolved-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  background: var(--bg-app);
+}
+.resolved-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--status-ok);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.orphaned-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  margin-bottom: 6px;
+}
+
+/* ==========================================================================
+   8. SCREEN 3 — SHARE DIALOG
+   ========================================================================== */
+.modal-backdrop-scene {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.blurred-bg {
+  position: absolute;
+  inset: 0;
+  opacity: 0.42;
+  filter: blur(2.5px);
+  pointer-events: none;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(17, 18, 21, 0.36);
+}
+[data-theme="dark"] .scrim {
+  background: rgba(5, 6, 8, 0.62);
+}
+.share-modal {
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  max-width: 600px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: cardSlideIn 0.2s ease both;
+}
+.modal-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.modal-body {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.field-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.invite-row {
+  display: flex;
+  gap: 8px;
+}
+.text-input {
+  flex: 1;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.text-input:focus {
+  border-color: var(--border-focus);
+  background: var(--bg-surface);
+  outline: none;
+}
+.role-select {
+  height: 30px;
+  padding: 0 26px 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.invite-row .role-select { height: 36px; }
+.member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  transition: background 0.12s ease;
+}
+.member-row:hover { background: var(--bg-app); }
+.member-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.member-name { font-size: 13px; font-weight: 600; }
+.member-email { font-size: 11.5px; color: var(--text-muted); }
+.owner-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 10px;
+}
+.share-divider {
+  height: 1px;
+  background: var(--border-subtle);
+}
+.link-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.link-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.link-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.link-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.link-card-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.check-label input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+}
+
+/* ==========================================================================
+   9. SCREEN 4 — VERSION HISTORY & DIFF VIEW
+   ========================================================================== */
+.history-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.history-subbar {
+  height: 40px;
+  flex-shrink: 0;
+  background: var(--bg-review-bar);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+.diff-block-del {
+  border-left: 3px solid var(--a3-fg);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    rgba(155, 82, 6, 0.05) 6px,
+    rgba(155, 82, 6, 0.05) 12px
+  );
+  padding: 8px 14px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin: 16px 0;
+  opacity: 0.72;
+}
+.diff-block-del h2, .diff-block-del p {
+  text-decoration: line-through;
+  text-decoration-color: var(--a3-fg);
+  margin: 4px 0;
+  border: none;
+}
+.diff-block-ins {
+  border-left: 3px solid var(--a1-fg);
+  background: var(--a1-bg);
+  padding: 8px 14px;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin: 14px 0;
+}
+.timeline-rail {
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.timeline-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.timeline-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ver-item {
+  position: relative;
+  padding: 10px 12px 10px 26px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.ver-item:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+.ver-item.selected {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+.ver-dot {
+  position: absolute;
+  left: 10px;
+  top: 15px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.ver-item.selected .ver-dot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+.ver-item.named .ver-dot { background: var(--status-warn); }
+.ver-line {
+  position: absolute;
+  left: 13.5px;
+  top: 25px;
+  bottom: -10px;
+  width: 1px;
+  background: var(--border-subtle);
+}
+.ver-item:last-child .ver-line { display: none; }
+.ver-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ver-id { font-size: 12.5px; font-weight: 700; }
+.ver-time { font-size: 11px; color: var(--text-muted); }
+.ver-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+.ver-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stat-plus { color: var(--status-ok); font-family: var(--font-mono); font-weight: 600; }
+.stat-minus { color: var(--status-danger); font-family: var(--font-mono); font-weight: 600; }
+.signoff-badge {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   10. SCREEN 5 — REVIEW & SIGN-OFF
+   ========================================================================== */
+.reviewer-banner {
+  flex-shrink: 0;
+  background: var(--bg-banner-info);
+  border-bottom: 1px solid var(--accent-border);
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.reviewer-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.reviewer-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.outdated-strip {
+  flex-shrink: 0;
+  background: var(--bg-banner-warn);
+  border-bottom: 1px solid rgba(152, 85, 5, 0.24);
+  padding: 8px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--status-warn);
+}
+.diff-since-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--status-warn);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.diff-since-link:hover { opacity: 0.8; }
+.review-panel-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+.review-panel-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+}
+.review-panel-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reviewer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+}
+.reviewer-pick-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.reviewer-pick-option:hover { background: var(--bg-subtle); }
+
+/* ==========================================================================
+   11. SCREEN 6 — RAW MARKDOWN MODE (CODEMIRROR-LIKE)
+   ========================================================================== */
+.md-info-bar {
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--bg-banner-info);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cm-shell {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+  display: flex;
+  justify-content: center;
+  padding: 16px 24px 40px;
+}
+.cm-editor {
+  width: 100%;
+  max-width: 980px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.72;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-code);
+  overflow: hidden;
+  align-self: flex-start;
+  box-shadow: var(--shadow-xs);
+}
+.cm-line {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 14px;
+  min-height: 23px;
+}
+.cm-line:hover { background: rgba(128, 128, 128, 0.05); }
+.cm-line.active-line { background: var(--accent-tint); }
+.cm-gutter {
+  text-align: right;
+  padding-right: 12px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  user-select: none;
+  border-right: 1px solid var(--border-subtle);
+  margin-right: 14px;
+  opacity: 0.72;
+}
+.cm-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+.cm-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 12px;
+}
+.cm-badge {
+  font-family: var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+.cm-badge.comment {
+  background: var(--comment-bg-focus);
+  color: var(--status-warn);
+}
+.cm-badge.sug-bob {
+  background: var(--a2-bg);
+  color: var(--a2-fg);
+}
+.cm-badge.sug-alice {
+  background: var(--a1-bg);
+  color: var(--a1-fg);
+}
+.cm-badge.sug-maya {
+  background: var(--a3-bg);
+  color: var(--a3-fg);
+}
+.cm-statusbar {
+  height: 28px;
+  flex-shrink: 0;
+  background: var(--bg-app);
+  border-top: 1px solid var(--border-subtle);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   12. SCREEN 7 — DOCS HOME
+   ========================================================================== */
+.home-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 36px 40px 64px;
+  background: var(--bg-app);
+}
+.home-container {
+  max-width: 1060px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.home-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.home-h1 {
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.home-sub {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  margin: 4px 0 0;
+}
+.home-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.search-wrap {
+  position: relative;
+  width: 340px;
+}
+.search-wrap svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 13px;
+}
+.tag-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tag-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: all 0.14s ease;
+}
+.tag-pill:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.tag-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+[data-theme="dark"] .tag-pill.active { color: #0D1614; }
+
+.doc-list-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+.doc-list-head, .doc-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) 170px 140px 120px 105px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+}
+.doc-list-head {
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.doc-list-row {
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.doc-list-row:last-child { border-bottom: none; }
+.doc-list-row:hover { background: var(--bg-app); }
+.doc-row-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.doc-row-excerpt {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.empty-cta-card {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 24px 28px;
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.empty-cta-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.empty-cta-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--accent-tint);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   13. SCREEN 8 — MOBILE (390x844 PHONE FRAME)
+   ========================================================================== */
+.mobile-stage {
+  flex: 1;
+  background: var(--bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 48px;
+  padding: 8px 24px;
+  overflow-y: auto;
+}
+.mobile-caption {
+  max-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mobile-caption h2 {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.25;
+}
+.mobile-caption p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.6;
+}
+.mobile-spec-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.mobile-spec-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phone-frame {
+  width: 390px;
+  height: 844px;
+  max-height: calc(100vh - 56px);
+  border-radius: 44px;
+  background: #141518;
+  padding: 10px;
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(255,255,255,0.12) inset;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.phone-screen {
+  flex: 1;
+  background: var(--bg-canvas);
+  border-radius: 35px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.phone-statusbar {
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  position: relative;
+}
+.phone-island {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  transform: translateX(-50%);
+  width: 96px;
+  height: 22px;
+  border-radius: 14px;
+  background: #0B0C0E;
+}
+.phone-header {
+  height: 46px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.phone-doc {
+  flex: 1;
+  padding: 16px;
+  overflow-y: auto;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+.phone-doc h2 {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  margin: 0 0 8px;
+}
+.phone-doc p { margin: 0 0 12px; }
+.phone-sheet {
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.12);
+  padding: 8px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  margin: 0 auto 2px;
+}
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.touch-btn {
+  height: 44px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+}
+.touch-btn.reject {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border-color: rgba(179, 46, 37, 0.25);
+}
+.touch-btn.accept {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+[data-theme="dark"] .touch-btn.accept { color: #0D1614; }
+.phone-kbd-bar {
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--bg-app);
+  border-top: 1px solid var(--border-subtle);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.phone-home-bar {
+  height: 18px;
+  flex-shrink: 0;
+  background: var(--bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.phone-home-bar span {
+  width: 118px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-strong);
+}
+
+/* Toast Notification */
+.toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: var(--bg-chrome);
+  color: #F4F2EC;
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 2000;
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.toast-undo {
+  color: #6CE0C8;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+</style>
+</head>
+<body>
+
+<!-- ========================================================================
+     GLOBAL SCREEN SWITCHER BAR
+     ======================================================================== -->
+<nav class="showcase-bar" aria-label="Mock-up screen switcher">
+  <div class="showcase-brand">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="#56C5AE" stroke-width="1.8"/>
+      <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="#56C5AE" stroke-width="1.5"/>
+      <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="#F4F2EC" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="#F4F2EC" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="15.5" cy="7.5" r="1.2" fill="#F4AF54"/>
+    </svg>
+    <span>Margin</span>
+    <span class="tag">Editorial Proof</span>
+  </div>
+
+  <div class="screen-tabs" role="tablist">
+    <button class="screen-tab active" role="tab" aria-selected="true" data-screen="s1"><span class="num">1</span> Suggesting</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s2"><span class="num">2</span> Comment focus</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s3"><span class="num">3</span> Share</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s4"><span class="num">4</span> History</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s5"><span class="num">5</span> Review &amp; sign-off</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s6"><span class="num">6</span> Raw Markdown</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s7"><span class="num">7</span> Docs home</button>
+    <button class="screen-tab" role="tab" aria-selected="false" data-screen="s8"><span class="num">8</span> Mobile</button>
+  </div>
+
+  <div class="showcase-actions">
+    <button class="theme-toggle" id="themeToggle" type="button" title="Toggle light/dark theme (T)">
+      <svg id="themeIconSun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      <svg id="themeIconMoon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      <span id="themeLabel">Dark</span>
+    </button>
+  </div>
+</nav>
+
+<main class="stage">
+
+<!-- ========================================================================
+     SCREEN 1: DOCUMENT — SUGGESTING MODE
+     ======================================================================== -->
+<section class="screen active" id="s1" aria-label="Document in Suggesting mode">
+  <header class="app-header">
+    <div class="header-left">
+      <button class="logo-mark" type="button" data-goto="s7" title="Back to Docs home">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+          <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/>
+        </svg>
+      </button>
+      <div class="doc-title-wrap">
+        <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+        <span class="save-dot" title="Synced via Yjs"></span>
+        <button class="status-badge review" type="button" data-goto="s5" title="View review status">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1.5"/></svg>
+          In review 1/2
+        </button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <div class="avatar-stack" title="Active collaborators: Maya, Alex, Bob, Alice">
+        <div class="avatar av-maya" title="Maya Lin (Owner · Editing)">ML<span class="live-dot"></span></div>
+        <div class="avatar av-alex" title="Alex Rivera (Edit · Viewing)">AR</div>
+        <div class="avatar av-bob" title="Bob Chen (Suggest · Active)">BC<span class="live-dot"></span></div>
+        <div class="avatar av-alice" title="Alice Patel (Edit · Active)">AP<span class="live-dot"></span></div>
+      </div>
+      <button class="btn btn-primary" type="button" data-goto="s3">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        Share
+      </button>
+      <button class="btn-icon" type="button" data-goto="s4" title="Version history (⌘⌥H)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+      </button>
+      <button class="btn btn-ghost btn-sm" type="button" data-goto="s2" title="Open comments">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        3
+      </button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <button class="tb-btn" type="button" title="Bold (⌘B)"><strong>B</strong></button>
+      <button class="tb-btn" type="button" title="Italic (⌘I)"><em>I</em></button>
+      <button class="tb-btn" type="button" title="Strikethrough"><s>S</s></button>
+      <button class="tb-btn" type="button" title="Inline code" style="font-family:var(--font-mono);font-size:11.5px">&lt;/&gt;</button>
+      <button class="tb-btn" type="button" title="Insert link">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </button>
+      <span class="toolbar-sep"></span>
+      <button class="tb-btn" type="button" title="Heading 1">H1</button>
+      <button class="tb-btn" type="button" title="Heading 2">H2</button>
+      <button class="tb-btn" type="button" title="Bullet list">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg>
+      </button>
+      <button class="tb-btn" type="button" title="Task list">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="6" height="6" rx="1"/><path d="m4.5 8 1.2 1.2L8 7"/><line x1="13" y1="8" x2="21" y2="8"/><rect x="3" y="14" width="6" height="6" rx="1"/><line x1="13" y1="17" x2="21" y2="17"/></svg>
+      </button>
+      <button class="tb-btn" type="button" title="Table">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="10" y1="10" x2="10" y2="20"/></svg>
+      </button>
+      <button class="tb-btn" type="button" title="Code block">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="8 6 2 12 8 18"/><polyline points="16 6 22 12 16 18"/></svg>
+      </button>
+    </div>
+
+    <div class="toolbar-group" style="gap:10px">
+      <div class="segmented" aria-label="Editor surface">
+        <button class="seg-btn active" type="button">Rich</button>
+        <button class="seg-btn" type="button" data-goto="s6">MD</button>
+      </div>
+      <div class="segmented" id="s1ModeSwitch" aria-label="Interaction mode">
+        <button class="seg-btn" type="button" data-mode="editing">Editing</button>
+        <button class="seg-btn active mode-suggest" type="button" data-mode="suggesting">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          Suggesting
+        </button>
+        <button class="seg-btn" type="button" data-mode="viewing">Viewing</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="review-bar" id="s1ReviewBar">
+    <div class="review-bar-left">
+      <span class="review-pill-count"><span class="pulse-dot"></span> <span id="s1SugCount">3 suggestions</span></span>
+      <span style="color:var(--border-strong)">·</span>
+      <button class="stepper-btn" type="button" title="Previous suggestion (⌥K)" aria-label="Previous suggestion">↑</button>
+      <button class="stepper-btn" type="button" title="Next suggestion (⌥J)" aria-label="Next suggestion">↓</button>
+      <span style="color:var(--border-strong)">·</span>
+      <button class="review-link-btn accept" type="button" id="acceptAllBtn">✓ Accept all</button>
+      <button class="review-link-btn reject" type="button" id="rejectAllBtn">✕ Reject all</button>
+    </div>
+    <div class="review-bar-right">
+      <span style="color:var(--status-ok);font-weight:600">✓ Alex Rivera signed v7</span>
+      <span>·</span>
+      <span>1 nested edit by Bob</span>
+    </div>
+  </div>
+
+  <div class="editor-workspace" id="s1Workspace">
+    <div class="doc-scroll">
+      <article class="doc-column">
+        <div class="doc-meta-strip">
+          <span>Authored by <strong>Maya Lin</strong></span>
+          <span>·</span>
+          <span>Updated 2m ago</span>
+          <span class="doc-tag">#rfc</span>
+          <span class="doc-tag">#storage</span>
+          <span class="doc-tag">#postgres</span>
+        </div>
+
+        <h1>RFC-012: Storage engine for event history</h1>
+
+        <h2>Summary</h2>
+        <p>
+          We will standardize on Postgres
+          <span class="sug-del sug-bob" data-sug="sug-1" title="Bob Chen replaced '14' with '16'">14</span><span class="sug-ins sug-bob" data-sug="sug-1" title="Bob Chen replaced '14' with '16'">16</span><span class="remote-cursor cursor-bob" aria-label="Bob Chen's cursor"><span class="cursor-flag">Bob Chen</span></span>
+          with BRIN-indexed monthly partitions for all append-only event streams
+          <span class="comment-anchor" data-goto="s2" title="Maya Lin & Alex Rivera (2 messages)">starting in Q3</span>.
+          Combining time-ordered partitions with incremental
+          <span class="sug-fmt" data-sug="sug-3" title="Maya Lin suggested formatting: Bold"><strong>write-ahead log compaction</strong></span>
+          keeps 90-day p99 range scans under 18ms while holding operational overhead to a single stateful binary.
+        </p>
+
+        <h2>Failover &amp; Retention</h2>
+        <p>
+          Point-in-time recovery targets a 60-second RPO across regions.
+          <span class="sug-ins sug-alice" data-sug="sug-2" title="Alice Patel suggested insertion">Automated nightly snapshots use <code>pg_dump</code> with zstd level-6 compression, and restore drills run </span><span class="sug-nested-del" data-sug="sug-2a" title="Bob Chen edited inside Alice's suggestion">monthly</span><span class="sug-nested-ins" data-sug="sug-2a" title="Bob Chen edited inside Alice's suggestion">weekly</span><span class="sug-ins sug-alice" data-sug="sug-2" title="Alice Patel suggested insertion"> across all staging clusters.</span><span class="remote-cursor cursor-alice" aria-label="Alice Patel's cursor"><span class="cursor-flag">Alice Patel</span></span>
+          Cold partitions older than 180 days detach cleanly to object storage without acquiring table-wide locks.
+        </p>
+
+        <h2>Engine Comparison</h2>
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Engine</th>
+              <th>Sustained Writes</th>
+              <th>Storage Overhead</th>
+              <th>Backup &amp; PITR</th>
+              <th>Verdict</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>PostgreSQL 16 + BRIN</strong></td>
+              <td>48k events/s</td>
+              <td>1.18× raw JSONB</td>
+              <td>Native WAL + zstd</td>
+              <td style="color:var(--status-ok);font-weight:600">Recommended</td>
+            </tr>
+            <tr>
+              <td>SQLite (WAL mode)</td>
+              <td>14k events/s</td>
+              <td>1.09× raw</td>
+              <td>Litestream S3</td>
+              <td style="color:var(--text-secondary)">Homelab fallback</td>
+            </tr>
+            <tr>
+              <td>Pebble KV (embedded)</td>
+              <td>92k events/s</td>
+              <td>0.74× snappy</td>
+              <td>Custom snapshotter</td>
+              <td style="color:var(--text-muted)">Rejected (no SQL)</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="doc-code-block">
+          <div class="doc-code-head">
+            <span>internal/store/pg_append.go</span>
+            <span>Go · GFM fenced block</span>
+          </div>
+          <pre><code><span class="syn-kw">func</span> (s <span class="syn-punct">*</span><span class="syn-type">PGStore</span>) <span class="syn-fn">AppendBatch</span>(ctx <span class="syn-type">context.Context</span>, evs []<span class="syn-type">Event</span>) <span class="syn-type">error</span> {
+    batch <span class="syn-punct">:=</span> <span class="syn-punct">&amp;</span>pgx.<span class="syn-type">Batch</span>{}
+    <span class="syn-kw">for</span> _, e <span class="syn-punct">:=</span> <span class="syn-kw">range</span> evs {
+        batch.<span class="syn-fn">Queue</span>(<span class="syn-str">"INSERT INTO event_log (ts, doc_id, payload) VALUES ($1, $2, $3)"</span>,
+            e.Timestamp, e.DocID, e.Payload)
+    }
+    <span class="syn-kw">return</span> s.pool.<span class="syn-fn">SendBatch</span>(ctx, batch).<span class="syn-fn">Close</span>() <span class="syn-com">// flushes in 1 round-trip</span>
+}</code></pre>
+        </div>
+
+        <h2>Rollout Checklist</h2>
+        <ul class="task-list">
+          <li class="task-item">
+            <span class="task-box checked" aria-hidden="true">✓</span>
+            <span class="task-done">Benchmark BRIN vs B-tree index footprint at 200M rows</span>
+          </li>
+          <li class="task-item">
+            <span class="task-box checked" aria-hidden="true">✓</span>
+            <span class="task-done">Verify zero-downtime partition detach under pgx v5 load</span>
+          </li>
+          <li class="task-item">
+            <span class="task-box" aria-hidden="true"></span>
+            <span>Wire weekly staging restore drill into CI runner</span>
+          </li>
+          <li class="task-item">
+            <span class="task-box" aria-hidden="true"></span>
+            <span>Complete security sign-off from Priya Nair before Q3 cutover</span>
+          </li>
+        </ul>
+      </article>
+    </div>
+
+    <!-- Right Margin Rail -->
+    <aside class="margin-rail" aria-label="Suggestions and comments">
+      <div class="margin-rail-header">
+        <span>Margin · 3 suggestions · 1 thread</span>
+        <span style="font-weight:500;text-transform:none;letter-spacing:0">Aligned</span>
+      </div>
+
+      <!-- Card 1: Replacement (Bob Chen) -->
+      <div class="margin-card" data-card-sug="sug-1">
+        <div class="card-accent-bar" style="background:var(--a2-fg)"></div>
+        <div class="card-head">
+          <div class="card-author">
+            <div class="avatar avatar-sm av-bob">BC</div>
+            <span class="card-author-name">Bob Chen</span>
+            <span class="card-time">2m ago</span>
+          </div>
+          <div class="card-actions">
+            <button class="card-act-btn ok" type="button" data-action="accept" data-target="sug-1" title="Accept suggestion">✓</button>
+            <button class="card-act-btn no" type="button" data-action="reject" data-target="sug-1" title="Reject suggestion">✕</button>
+          </div>
+        </div>
+        <div class="card-summary">
+          <span class="op">Replace</span> <span class="diff-chip del">14</span> → <span class="diff-chip ins-bob">16</span>
+        </div>
+        <input class="card-reply-input" type="text" placeholder="Reply to Bob…" aria-label="Reply to Bob's suggestion">
+      </div>
+
+      <!-- Card 2: Comment Thread (Maya + Alex) -->
+      <div class="margin-card" style="cursor:pointer" data-goto="s2">
+        <div class="card-accent-bar" style="background:var(--comment-underline)"></div>
+        <div class="card-head">
+          <div class="card-author">
+            <div class="avatar avatar-sm av-maya">ML</div>
+            <span class="card-author-name">Maya Lin</span>
+            <span class="card-time">14m ago</span>
+          </div>
+          <div class="card-actions">
+            <button class="card-act-btn ok" type="button" title="Resolve thread" data-toast="Thread resolved">✓</button>
+          </div>
+        </div>
+        <div class="comment-quote">"starting in Q3"</div>
+        <div class="comment-body">
+          Should <span class="mention-pill">@alex</span> verify the Q2 partition migration window before we lock the date?
+        </div>
+        <div class="comment-replies">
+          <div class="comment-reply-item">
+            <div class="avatar avatar-sm av-alex">AR</div>
+            <div>
+              <div style="font-size:11.5px;margin-bottom:2px"><strong>Alex Rivera</strong> <span class="card-time">9m ago</span></div>
+              <div class="comment-reply-text">Yes — dry run finished cleanly on staging. Q3 cutover is realistic.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Formatting Suggestion (Maya Lin) -->
+      <div class="margin-card" data-card-sug="sug-3">
+        <div class="card-accent-bar" style="background:var(--a3-fg)"></div>
+        <div class="card-head">
+          <div class="card-author">
+            <div class="avatar avatar-sm av-maya">ML</div>
+            <span class="card-author-name">Maya Lin</span>
+            <span class="card-time">8m ago</span>
+          </div>
+          <div class="card-actions">
+            <button class="card-act-btn ok" type="button" data-action="accept" data-target="sug-3" title="Accept formatting">✓</button>
+            <button class="card-act-btn no" type="button" data-action="reject" data-target="sug-3" title="Reject formatting">✕</button>
+          </div>
+        </div>
+        <div class="card-summary">
+          <span class="op">Format:</span> <span class="diff-chip fmt">Add Bold</span> on “write-ahead log compaction”
+        </div>
+      </div>
+
+      <!-- Card 4: Insertion (Alice Patel) + Indented Nested Edit (Bob Chen) -->
+      <div class="margin-card" data-card-sug="sug-2">
+        <div class="card-accent-bar" style="background:var(--a1-fg)"></div>
+        <div class="card-head">
+          <div class="card-author">
+            <div class="avatar avatar-sm av-alice">AP</div>
+            <span class="card-author-name">Alice Patel</span>
+            <span class="card-time">5m ago</span>
+          </div>
+          <div class="card-actions">
+            <button class="card-act-btn ok" type="button" data-action="accept" data-target="sug-2" title="Accept Alice's insertion">✓</button>
+            <button class="card-act-btn no" type="button" data-action="reject" data-target="sug-2" title="Reject Alice's insertion">✕</button>
+          </div>
+        </div>
+        <div class="card-summary">
+          <span class="op">Add</span> <span class="diff-chip ins-alice">“Automated nightly snapshots use pg_dump with zstd…”</span>
+        </div>
+      </div>
+
+      <div class="nested-wrap">
+        <div class="nested-label">↳ Edit on Alice's suggestion</div>
+        <div class="margin-card" data-card-sug="sug-2a">
+          <div class="card-accent-bar" style="background:var(--a2-fg)"></div>
+          <div class="card-head">
+            <div class="card-author">
+              <div class="avatar avatar-sm av-bob">BC</div>
+              <span class="card-author-name">Bob Chen</span>
+              <span class="card-time">1m ago</span>
+            </div>
+            <div class="card-actions">
+              <button class="card-act-btn ok" type="button" data-action="accept" data-target="sug-2a" title="Accept nested edit">✓</button>
+              <button class="card-act-btn no" type="button" data-action="reject" data-target="sug-2a" title="Reject nested edit">✕</button>
+            </div>
+          </div>
+          <div class="card-summary">
+            <span class="op">Replace</span> <span class="diff-chip del">monthly</span> → <span class="diff-chip ins-bob">weekly</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 2: COMMENT FOCUS + @MENTION POPOVER + RESOLVED DRAWER
+     ======================================================================== -->
+<section class="screen" id="s2" aria-label="Comment focus and resolved comments drawer">
+  <header class="app-header">
+    <div class="header-left">
+      <button class="logo-mark" type="button" data-goto="s1" title="Back to document">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+          <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div class="doc-title-wrap">
+        <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+        <span class="status-badge review">In review 1/2</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="avatar-stack">
+        <div class="avatar av-maya">ML<span class="live-dot"></span></div>
+        <div class="avatar av-alex">AR</div>
+        <div class="avatar av-bob">BC<span class="live-dot"></span></div>
+      </div>
+      <button class="btn" type="button" data-goto="s3">Share</button>
+      <button class="btn btn-sm" style="background:var(--accent-tint);color:var(--accent);border-color:var(--accent-border)" type="button">
+        💬 3 open · 3 resolved
+      </button>
+    </div>
+  </header>
+
+  <div class="comment-focus-layout">
+    <!-- Document Context -->
+    <div class="doc-scroll" style="padding:36px 36px 64px">
+      <article class="doc-column">
+        <h1>RFC-012: Storage engine for event history</h1>
+        <h2>Summary</h2>
+        <p>
+          We will standardize on Postgres
+          <span class="sug-del sug-bob">14</span><span class="sug-ins sug-bob">16</span>
+          with BRIN-indexed monthly partitions for all append-only event streams
+          <span class="comment-anchor focused">starting in Q3</span>.
+          Combining time-ordered partitions with incremental <strong>write-ahead log compaction</strong>
+          keeps 90-day p99 range scans under 18ms while holding operational overhead to a single stateful binary.
+        </p>
+        <h2>Failover &amp; Retention</h2>
+        <p>
+          Point-in-time recovery targets a 60-second RPO across regions. Automated nightly snapshots use <code>pg_dump</code> with zstd level-6 compression, and restore drills run weekly across all staging clusters.
+        </p>
+        <p style="color:var(--text-secondary)">
+          Cold partitions older than 180 days detach cleanly to object storage without acquiring table-wide locks. Retention thresholds are configurable per workspace via <code>MARGIN_RETENTION_DAYS</code>.
+        </p>
+      </article>
+    </div>
+
+    <!-- Focused Comment Thread + Open @Mention Popover -->
+    <aside class="margin-rail" style="padding:20px 16px">
+      <div class="margin-rail-header">
+        <span>Focused thread</span>
+        <span style="color:var(--status-warn)">Anchored</span>
+      </div>
+
+      <div class="margin-card focused">
+        <div class="card-accent-bar" style="background:var(--comment-underline)"></div>
+        <div class="card-head">
+          <div class="card-author">
+            <div class="avatar avatar-sm av-maya">ML</div>
+            <span class="card-author-name">Maya Lin</span>
+            <span class="card-time">14m ago</span>
+          </div>
+          <button class="btn btn-sm" style="color:var(--status-ok);border-color:rgba(19,107,74,0.3);background:var(--status-ok-bg)" type="button" data-toast="Thread resolved · Moved to Resolved drawer">
+            ✓ Resolve
+          </button>
+        </div>
+
+        <div class="comment-quote">"starting in Q3"</div>
+        <div class="comment-body">
+          Should <span class="mention-pill">@alex</span> verify the Q2 partition migration window before we lock the date?
+        </div>
+
+        <div class="comment-replies">
+          <div class="comment-reply-item">
+            <div class="avatar avatar-sm av-alex">AR</div>
+            <div>
+              <div style="font-size:11.5px;margin-bottom:2px"><strong>Alex Rivera</strong> <span class="card-time">9m ago</span></div>
+              <div class="comment-reply-text">Yes — dry run finished cleanly on staging. Q3 cutover is realistic as long as telemetry freeze wraps by June 24.</div>
+            </div>
+          </div>
+
+          <div class="comment-reply-item">
+            <div class="avatar avatar-sm av-bob">BC</div>
+            <div>
+              <div style="font-size:11.5px;margin-bottom:2px"><strong>Bob Chen</strong> <span class="card-time">4m ago</span></div>
+              <div class="comment-reply-text">Agreed. Let's also confirm compliance sign-off on the 180-day S3 offload policy.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Reply Composer -->
+        <div class="composer-box">
+          <div class="composer-text">
+            Looping in <span class="mention-pill">@pr</span><span class="composer-caret"></span> to confirm the retention audit window.
+          </div>
+          <div class="composer-footer">
+            <span style="font-size:11px;color:var(--text-muted)">Markdown supported · ⌘↵</span>
+            <button class="btn btn-primary btn-sm" type="button" data-toast="Reply posted to thread">Reply</button>
+          </div>
+        </div>
+
+        <!-- Open @mention Popover -->
+        <div class="mention-popover" role="listbox" aria-label="Mention a teammate">
+          <div class="mention-pop-section">Doc members</div>
+          <div class="mention-row">
+            <div class="mention-row-left">
+              <div class="avatar avatar-sm av-alex">AR</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Alex Rivera</div>
+                <div style="font-size:11px;color:var(--text-muted)">alex@acme.dev</div>
+              </div>
+            </div>
+            <span class="mention-role">Edit</span>
+          </div>
+          <div class="mention-row">
+            <div class="mention-row-left">
+              <div class="avatar avatar-sm av-alice">AP</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Alice Patel</div>
+                <div style="font-size:11px;color:var(--text-muted)">alice@acme.dev</div>
+              </div>
+            </div>
+            <span class="mention-role">Edit</span>
+          </div>
+
+          <div class="mention-pop-section">Workspace (OIDC)</div>
+          <div class="mention-row selected" aria-selected="true">
+            <div class="mention-row-left">
+              <div class="avatar avatar-sm av-priya">PN</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Priya Nair</div>
+                <div style="font-size:11px;color:var(--text-muted)">priya@acme.dev · Security</div>
+              </div>
+            </div>
+            <span class="mention-warn">No access</span>
+          </div>
+          <div style="padding:7px 10px;background:var(--bg-banner-warn);font-size:11px;color:var(--status-warn);border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center">
+            <span>Priya can't view this doc yet</span>
+            <strong style="text-decoration:underline;cursor:pointer">Grant Comment</strong>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Resolved Comments Drawer -->
+    <aside class="resolved-drawer" aria-label="Resolved comments drawer">
+      <div class="drawer-head">
+        <div class="drawer-title">
+          Resolved comments
+          <span class="count-pill">3</span>
+        </div>
+        <button class="btn-icon" style="width:26px;height:26px" type="button" data-goto="s1" title="Close drawer">✕</button>
+      </div>
+      <div class="drawer-list">
+        <div class="resolved-item">
+          <div class="resolved-meta">
+            <span>✓ Resolved by Alex · 2h ago</span>
+            <button class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;font-size:11px" type="button" data-toast="Reopened thread in document margin">Reopen</button>
+          </div>
+          <div class="comment-quote">"1.18× raw JSONB"</div>
+          <div class="comment-body" style="font-size:12px">
+            <strong>Bob Chen:</strong> Does this include TOAST compression overhead?
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:5px">
+            <strong>Maya Lin:</strong> Yes, measured with lz4 TOAST enabled on PG 16.
+          </div>
+        </div>
+
+        <div class="resolved-item">
+          <div class="resolved-meta">
+            <span>✓ Resolved by Maya · Yesterday</span>
+            <button class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;font-size:11px" type="button" data-toast="Reopened unanchored thread at top of margin">Reopen</button>
+          </div>
+          <div class="orphaned-badge">⊘ Original text deleted</div>
+          <div class="comment-quote">"Should we also support MySQL 8?"</div>
+          <div class="comment-body" style="font-size:12px">
+            <strong>Alex Rivera:</strong> Out of scope per v1 non-goals — removing section.
+          </div>
+        </div>
+
+        <div class="resolved-item">
+          <div class="resolved-meta">
+            <span>✓ Resolved by Alice · Nov 19</span>
+            <button class="btn btn-ghost btn-sm" style="height:22px;padding:0 6px;font-size:11px" type="button" data-toast="Reopened thread in document margin">Reopen</button>
+          </div>
+          <div class="comment-quote">"60-second RPO across regions"</div>
+          <div class="comment-body" style="font-size:12px">
+            <strong>Alice Patel:</strong> Confirmed streaming WAL archive hits ~18s median lag.
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 3: SHARE DIALOG
+     ======================================================================== -->
+<section class="screen" id="s3" aria-label="Share dialog">
+  <div class="modal-backdrop-scene">
+    <!-- Subtle blurred editor context behind modal -->
+    <div class="blurred-bg" aria-hidden="true">
+      <div class="app-header">
+        <div class="doc-title-input">RFC-012: Storage engine for event history</div>
+      </div>
+      <div style="max-width:700px;margin:48px auto;font-family:var(--font-serif);font-size:17px;padding:0 24px">
+        <h1 style="font-size:32px;margin:0 0 14px">RFC-012: Storage engine for event history</h1>
+        <p>We will standardize on Postgres 16 with BRIN-indexed monthly partitions for all append-only event streams starting in Q3. Combining time-ordered partitions with incremental write-ahead log compaction keeps 90-day p99 range scans under 18ms.</p>
+        <p>Point-in-time recovery targets a 60-second RPO across regions. Automated nightly snapshots use pg_dump with zstd level-6 compression.</p>
+      </div>
+    </div>
+    <div class="scrim"></div>
+
+    <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+      <div class="modal-head">
+        <div class="modal-title" id="shareModalTitle">Share “RFC-012: Storage engine for event history”</div>
+        <button class="btn-icon" type="button" data-goto="s1" title="Close dialog">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Invite People -->
+        <div>
+          <div class="field-label">Invite people</div>
+          <div class="invite-row">
+            <input class="text-input" type="text" placeholder="Add name or email…" value="priya@acme.dev" aria-label="Invite email or name">
+            <select class="role-select" aria-label="Invite role">
+              <option>Edit</option>
+              <option selected>Suggest</option>
+              <option>Comment</option>
+              <option>View</option>
+            </select>
+            <button class="btn btn-primary" style="height:36px;padding:0 16px" type="button" data-toast="Invited priya@acme.dev with Suggest access">Invite</button>
+          </div>
+        </div>
+
+        <!-- People With Access (All 5 roles shown) -->
+        <div>
+          <div class="field-label">
+            <span>People with access</span>
+            <span style="text-transform:none;font-weight:500;letter-spacing:0">5 members</span>
+          </div>
+          <div class="member-list">
+            <div class="member-row">
+              <div class="member-info">
+                <div class="avatar av-maya">ML</div>
+                <div>
+                  <div class="member-name">Maya Lin <span style="color:var(--text-muted);font-weight:500">(you)</span></div>
+                  <div class="member-email">maya@acme.dev</div>
+                </div>
+              </div>
+              <span class="owner-tag">Owner</span>
+            </div>
+
+            <div class="member-row">
+              <div class="member-info">
+                <div class="avatar av-alex">AR</div>
+                <div>
+                  <div class="member-name">Alex Rivera</div>
+                  <div class="member-email">alex@acme.dev</div>
+                </div>
+              </div>
+              <select class="role-select" aria-label="Role for Alex Rivera">
+                <option selected>Edit</option>
+                <option>Suggest</option>
+                <option>Comment</option>
+                <option>View</option>
+              </select>
+            </div>
+
+            <div class="member-row">
+              <div class="member-info">
+                <div class="avatar av-bob">BC</div>
+                <div>
+                  <div class="member-name">Bob Chen</div>
+                  <div class="member-email">bob@acme.dev</div>
+                </div>
+              </div>
+              <select class="role-select" aria-label="Role for Bob Chen">
+                <option>Edit</option>
+                <option selected>Suggest</option>
+                <option>Comment</option>
+                <option>View</option>
+              </select>
+            </div>
+
+            <div class="member-row">
+              <div class="member-info">
+                <div class="avatar av-alice">AP</div>
+                <div>
+                  <div class="member-name">Alice Patel</div>
+                  <div class="member-email">alice@acme.dev</div>
+                </div>
+              </div>
+              <select class="role-select" aria-label="Role for Alice Patel">
+                <option>Edit</option>
+                <option>Suggest</option>
+                <option selected>Comment</option>
+                <option>View</option>
+              </select>
+            </div>
+
+            <div class="member-row">
+              <div class="member-info">
+                <div class="avatar av-samir">SO</div>
+                <div>
+                  <div class="member-name">Samir Okafor</div>
+                  <div class="member-email">samir@acme.dev</div>
+                </div>
+              </div>
+              <select class="role-select" aria-label="Role for Samir Okafor">
+                <option>Edit</option>
+                <option>Suggest</option>
+                <option>Comment</option>
+                <option selected>View</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="share-divider"></div>
+
+        <!-- Link Sharing Section -->
+        <div>
+          <div class="field-label">
+            <span>Share links</span>
+            <button class="btn btn-sm" type="button" data-toast="Created new capability link">+ New link</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <div class="link-card">
+              <div class="link-card-top">
+                <div class="link-title">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  External Reviewers
+                </div>
+                <div class="link-controls">
+                  <select class="role-select" aria-label="External Reviewers link role">
+                    <option>Edit</option>
+                    <option selected>Suggest</option>
+                    <option>Comment</option>
+                    <option>View</option>
+                  </select>
+                  <select class="role-select" aria-label="External Reviewers expiry">
+                    <option>24 hours</option>
+                    <option selected>Expires: 7 days</option>
+                    <option>Expires: 30 days</option>
+                    <option>Never expires</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bottom">
+                <label class="check-label">
+                  <input type="checkbox" checked>
+                  Require OIDC sign-in
+                </label>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="btn btn-sm copy-link-btn" type="button" data-url="https://margin.acme.dev/s/k9x2-rfc012">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    Copy link
+                  </button>
+                  <button class="btn btn-ghost btn-sm" style="color:var(--status-danger)" type="button" data-toast="Link revoked">Revoke</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="link-card">
+              <div class="link-card-top">
+                <div class="link-title">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2.2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  Read-only Public Link
+                </div>
+                <div class="link-controls">
+                  <select class="role-select" aria-label="Public link role">
+                    <option selected>View</option>
+                    <option>Comment</option>
+                  </select>
+                  <select class="role-select" aria-label="Public link expiry">
+                    <option selected>Never expires</option>
+                    <option>Expires: 7 days</option>
+                    <option>Expires: 30 days</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bottom">
+                <label class="check-label">
+                  <input type="checkbox">
+                  Require OIDC sign-in
+                </label>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <button class="btn btn-sm copy-link-btn" type="button" data-url="https://margin.acme.dev/s/pub-rfc012">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    Copy link
+                  </button>
+                  <button class="btn btn-ghost btn-sm" style="color:var(--status-danger)" type="button" data-toast="Link revoked">Revoke</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 4: VERSION HISTORY & AUTHOR-COLOURED DIFF
+     ======================================================================== -->
+<section class="screen" id="s4" aria-label="Version history and diff view">
+  <header class="app-header">
+    <div class="header-left">
+      <button class="btn btn-sm" type="button" data-goto="s1">← Back to editor</button>
+      <div class="doc-title-wrap">
+        <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+        <span class="status-badge draft" id="histCompareBadge">Comparing v8 → v7</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="btn btn-primary" type="button" id="restoreBtn" data-toast="Restored document to v7 (new snapshot v9 created)">
+        ↺ Restore v7
+      </button>
+    </div>
+  </header>
+
+  <div class="history-subbar">
+    <div style="display:flex;align-items:center;gap:14px">
+      <label class="check-label" style="font-weight:600;color:var(--text-primary)">
+        <input type="checkbox" checked id="toggleDiffCheck">
+        Show author-coloured diffs
+      </label>
+      <span style="color:var(--border-strong)">|</span>
+      <span style="display:inline-flex;align-items:center;gap:10px;font-size:12px;color:var(--text-secondary)">
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--a2-fg);margin-right:4px"></span>Bob Chen</span>
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--a1-fg);margin-right:4px"></span>Alice Patel</span>
+        <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--a3-fg);margin-right:4px"></span>Maya Lin</span>
+      </span>
+    </div>
+    <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted)">
+      Snapshot <strong style="color:var(--text-primary)">v7</strong> · sha256:9f4a…c2e · <span class="stat-plus">+42</span> <span class="stat-minus">-16</span>
+    </div>
+  </div>
+
+  <div class="history-layout">
+    <!-- Diff Canvas -->
+    <div class="doc-scroll" id="historyDiffDoc">
+      <article class="doc-column">
+        <h1>RFC-012: Storage engine for event history</h1>
+
+        <h2>Summary</h2>
+        <p>
+          We will standardize on Postgres
+          <span class="sug-del sug-bob">14</span><span class="sug-ins sug-bob">16</span>
+          with BRIN-indexed monthly partitions for all append-only event streams starting in Q3.
+          Combining time-ordered partitions with incremental <strong>write-ahead log compaction</strong>
+          keeps 90-day p99 range scans under <span class="sug-del sug-maya" style="text-decoration-color:var(--a3-fg)">35ms</span><span class="sug-ins sug-maya">18ms</span>
+          while holding operational overhead to a single stateful binary.
+        </p>
+
+        <h2>Failover &amp; Retention</h2>
+        <div class="diff-block-ins">
+          <div style="font-family:var(--font-sans);font-size:11px;font-weight:700;color:var(--a1-fg);margin-bottom:4px">+ Added by Alice Patel · Today, 15:52</div>
+          <p style="margin:0">
+            Point-in-time recovery targets a 60-second RPO across regions. Automated nightly snapshots use <code>pg_dump</code> with zstd level-6 compression, and restore drills run <span class="sug-del sug-bob">monthly</span><span class="sug-ins sug-bob">weekly</span> across all staging clusters.
+          </p>
+        </div>
+
+        <div class="diff-block-del">
+          <div style="font-family:var(--font-sans);font-size:11px;font-weight:700;color:var(--a3-fg);margin-bottom:2px;text-decoration:none">− Removed by Maya Lin · Today, 16:08</div>
+          <h2>Open Questions</h2>
+          <p>Should we maintain a secondary MySQL 8 compatibility adapter for legacy internal dashboards?</p>
+        </div>
+
+        <h2>Engine Comparison</h2>
+        <table class="doc-table">
+          <thead>
+            <tr><th>Engine</th><th>Sustained Writes</th><th>Storage Overhead</th><th>Verdict</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>PostgreSQL 16 + BRIN</strong></td>
+              <td><span class="sug-del sug-bob">31k</span> <span class="sug-ins sug-bob">48k</span> events/s</td>
+              <td>1.18× raw JSONB</td>
+              <td style="color:var(--status-ok);font-weight:600">Recommended</td>
+            </tr>
+            <tr>
+              <td>SQLite (WAL mode)</td>
+              <td>14k events/s</td>
+              <td>1.09× raw</td>
+              <td>Homelab fallback</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+    </div>
+
+    <!-- Right Timeline Panel -->
+    <aside class="timeline-rail" aria-label="Version timeline">
+      <div class="timeline-head">
+        <div class="segmented" style="width:100%">
+          <button class="seg-btn active" style="flex:1;justify-content:center" type="button">All versions</button>
+          <button class="seg-btn" style="flex:1;justify-content:center" type="button">★ Named</button>
+        </div>
+        <button class="btn btn-sm" style="width:100%" type="button" data-toast="Named current version v8">★ Name current version…</button>
+      </div>
+
+      <div class="timeline-list" id="versionTimeline">
+        <div class="ver-item" data-ver="v8" data-label="Current (v8)">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id">v8 · Current</span>
+            <span class="ver-time">Today, 16:20</span>
+          </div>
+          <div class="ver-meta">
+            <span>Maya Lin, Bob Chen</span>
+            <span><span class="stat-plus">+12</span> <span class="stat-minus">-4</span></span>
+          </div>
+        </div>
+
+        <div class="ver-item named selected" data-ver="v7" data-label="v7">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id">★ v7</span>
+            <span class="ver-time">Today, 14:05</span>
+          </div>
+          <div class="ver-name">“Ready for engineering review”</div>
+          <div class="ver-meta">
+            <span>Maya Lin</span>
+            <span><span class="stat-plus">+42</span> <span class="stat-minus">-16</span></span>
+          </div>
+          <div class="signoff-badge">✓ Approved by Alex Rivera</div>
+        </div>
+
+        <div class="ver-item" data-ver="v6" data-label="v6">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id">v6 · Auto-save</span>
+            <span class="ver-time">Today, 11:48</span>
+          </div>
+          <div class="ver-meta">
+            <span>Alice Patel</span>
+            <span><span class="stat-plus">+28</span> <span class="stat-minus">-6</span></span>
+          </div>
+        </div>
+
+        <div class="ver-item" data-ver="v5" data-label="v5">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id">v5 · Auto-save</span>
+            <span class="ver-time">Yesterday, 19:42</span>
+          </div>
+          <div class="ver-meta">
+            <span>Maya Lin</span>
+            <span><span class="stat-plus">+84</span> <span class="stat-minus">-12</span></span>
+          </div>
+        </div>
+
+        <div class="ver-item named" data-ver="v4" data-label="v4">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id">★ v4</span>
+            <span class="ver-time">Yesterday, 15:10</span>
+          </div>
+          <div class="ver-name">“Benchmark results added”</div>
+          <div class="ver-meta">
+            <span>Bob Chen</span>
+            <span><span class="stat-plus">+64</span> <span class="stat-minus">-3</span></span>
+          </div>
+        </div>
+
+        <div class="ver-item" data-ver="v2" data-label="v2–v3">
+          <span class="ver-dot"></span><span class="ver-line"></span>
+          <div class="ver-top">
+            <span class="ver-id" style="color:var(--text-secondary)">▸ Nov 18 (2 auto-saves)</span>
+          </div>
+          <div class="ver-meta"><span>Maya Lin, Alex Rivera</span></div>
+        </div>
+
+        <div class="ver-item" data-ver="v1" data-label="v1">
+          <span class="ver-dot"></span>
+          <div class="ver-top">
+            <span class="ver-id">v1 · Created</span>
+            <span class="ver-time">Nov 18, 09:15</span>
+          </div>
+          <div class="ver-meta"><span>Maya Lin</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 5: REVIEW & SIGN-OFF FLOW
+     ======================================================================== -->
+<section class="screen" id="s5" aria-label="Review and sign-off flow">
+  <header class="app-header">
+    <div class="header-left">
+      <button class="logo-mark" type="button" data-goto="s1" title="Back to document">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+          <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div class="doc-title-wrap">
+        <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+        <span class="status-badge outdated">
+          ⚠ Approved (outdated, +4 edits)
+        </span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="btn" style="border-color:var(--accent);color:var(--accent);background:var(--accent-tint)" type="button">
+        Request review ▾
+      </button>
+      <button class="btn" type="button" data-goto="s3">Share</button>
+    </div>
+  </header>
+
+  <!-- Outdated approval notice with Diff since approval link -->
+  <div class="outdated-strip">
+    <div style="display:flex;align-items:center;gap:10px">
+      <strong>Approved (outdated, +4 edits):</strong>
+      <span>Alex Rivera approved snapshot <code>v7</code> 2 hours ago, before 4 subsequent edits were committed.</span>
+    </div>
+    <button class="diff-since-link" type="button" data-goto="s4">
+      Diff since approval →
+    </button>
+  </div>
+
+  <!-- Reviewer's Action Banner -->
+  <div class="reviewer-banner">
+    <div class="reviewer-banner-left">
+      <div class="avatar avatar-sm av-maya">ML</div>
+      <div>
+        <strong>Maya Lin requested your review</strong>
+        <span style="color:var(--text-secondary)"> · Snapshot <code>v8</code> (re-review after Postgres 16 &amp; weekly drill updates)</span>
+      </div>
+    </div>
+    <div class="reviewer-banner-actions">
+      <button class="btn" style="color:var(--status-warn);border-color:rgba(152,85,5,0.32)" type="button" data-toast="Changes requested · Maya Lin notified">
+        △ Request changes
+      </button>
+      <button class="btn btn-primary" type="button" data-toast="Approved snapshot v8 · Immutable attestation recorded">
+        ✓ Approve
+      </button>
+    </div>
+  </div>
+
+  <div class="editor-workspace">
+    <!-- Document showing edits since approval -->
+    <div class="doc-scroll">
+      <article class="doc-column">
+        <div class="doc-meta-strip">
+          <span class="status-badge approved">✓ Alex Rivera · Approved v7</span>
+          <span class="status-badge review">◷ Priya Nair · Review pending</span>
+          <span>·</span>
+          <span>4 edits since last sign-off</span>
+        </div>
+
+        <h1>RFC-012: Storage engine for event history</h1>
+
+        <h2>Summary</h2>
+        <p>
+          We will standardize on Postgres
+          <span class="sug-ins sug-bob" title="Edit #1 since v7">16</span>
+          with BRIN-indexed monthly partitions for all append-only event streams starting in Q3.
+          Combining time-ordered partitions with incremental <strong>write-ahead log compaction</strong>
+          keeps 90-day p99 range scans under <span class="sug-ins sug-maya" title="Edit #2 since v7">18ms</span>
+          while holding operational overhead to a single stateful binary.
+        </p>
+
+        <h2>Failover &amp; Retention</h2>
+        <p>
+          Point-in-time recovery targets a 60-second RPO across regions.
+          <span class="sug-ins sug-alice" title="Edit #3 since v7">Automated nightly snapshots use <code>pg_dump</code> with zstd level-6 compression, and restore drills run </span><span class="sug-ins sug-bob" title="Edit #4 since v7">weekly</span><span class="sug-ins sug-alice"> across all staging clusters.</span>
+          Cold partitions older than 180 days detach cleanly to object storage without acquiring table-wide locks.
+        </p>
+
+        <h2>Sign-Off Audit Trail</h2>
+        <table class="doc-table">
+          <thead>
+            <tr><th>Reviewer</th><th>Status</th><th>Snapshot</th><th>Hash</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Alex Rivera</strong></td>
+              <td><span class="status-badge outdated">Approved (outdated)</span></td>
+              <td><code>v7</code> · Today 14:05</td>
+              <td style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted)">sha256:9f4a…c2e</td>
+            </tr>
+            <tr>
+              <td><strong>Priya Nair</strong></td>
+              <td><span class="status-badge review">Pending review</span></td>
+              <td>Requested on <code>v8</code></td>
+              <td style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted)">—</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+    </div>
+
+    <!-- Right Rail: Request Review Picker -->
+    <aside class="margin-rail" aria-label="Reviewer picker">
+      <div class="review-panel-card">
+        <div class="review-panel-head">
+          <span>Request review</span>
+          <span class="count-pill">2 selected</span>
+        </div>
+        <div class="review-panel-body">
+          <input class="text-input" style="height:32px;font-size:12.5px" type="text" placeholder="Search teammates to request…" aria-label="Search reviewers">
+
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);margin-top:2px">
+            Assigned reviewers
+          </div>
+          <div class="reviewer-row">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="avatar avatar-sm av-alex">AR</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Alex Rivera</div>
+                <div style="font-size:11px;color:var(--status-warn)">Outdated (+4 edits)</div>
+              </div>
+            </div>
+            <button class="btn btn-sm" type="button" data-toast="Re-requested review from Alex Rivera">Re-request</button>
+          </div>
+          <div class="reviewer-row">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="avatar avatar-sm av-priya">PN</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Priya Nair</div>
+                <div style="font-size:11px;color:var(--text-muted)">Security · Pending</div>
+              </div>
+            </div>
+            <button class="btn-icon" style="width:24px;height:24px" type="button" title="Remove reviewer">✕</button>
+          </div>
+
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);margin-top:4px">
+            Suggested collaborators
+          </div>
+          <div class="reviewer-pick-option">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="avatar avatar-sm av-bob">BC</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Bob Chen</div>
+                <div style="font-size:11px;color:var(--text-muted)">2 suggestions on this doc</div>
+              </div>
+            </div>
+            <span style="font-size:11.5px;font-weight:600;color:var(--accent)">+ Add</span>
+          </div>
+          <div class="reviewer-pick-option">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="avatar avatar-sm av-alice">AP</div>
+              <div>
+                <div style="font-size:12.5px;font-weight:600">Alice Patel</div>
+                <div style="font-size:11px;color:var(--text-muted)">Co-author · Infrastructure</div>
+              </div>
+            </div>
+            <span style="font-size:11.5px;font-weight:600;color:var(--accent)">+ Add</span>
+          </div>
+
+          <textarea class="text-input" style="height:56px;padding:8px 10px;resize:none;font-size:12px" placeholder="Optional note for reviewers…">Please focus on the weekly restore drill SLA and 180-day S3 detach policy.</textarea>
+
+          <button class="btn btn-primary" style="width:100%" type="button" data-toast="Review request sent to Alex Rivera and Priya Nair">
+            Send review request
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 6: RAW MARKDOWN MODE (CODEMIRROR-LIKE)
+     ======================================================================== -->
+<section class="screen" id="s6" aria-label="Raw Markdown source mode">
+  <header class="app-header">
+    <div class="header-left">
+      <button class="logo-mark" type="button" data-goto="s7" title="Back to Docs home">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+          <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div class="doc-title-wrap">
+        <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+        <span class="status-badge review">In review 1/2</span>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <div class="segmented" aria-label="Editor surface toggle">
+        <button class="seg-btn" type="button" data-goto="s1">Rich</button>
+        <button class="seg-btn active" type="button">● MD</button>
+      </div>
+      <div class="segmented">
+        <button class="seg-btn active" type="button">Editing</button>
+        <button class="seg-btn" type="button" data-goto="s1">Suggesting</button>
+        <button class="seg-btn" type="button">Viewing</button>
+      </div>
+      <button class="btn btn-sm" type="button" data-toast="Exported clean GFM file: rfc-012-storage-engine.md">Export .md</button>
+    </div>
+  </header>
+
+  <div class="md-info-bar">
+    <span>
+      <strong>Live Raw Markdown (CodeMirror 6):</strong> Untouched blocks preserve all <strong>3 comments</strong> &amp; <strong>3 suggestions</strong> via minimal CRDT structural diff.
+    </span>
+    <button class="btn btn-ghost btn-sm" type="button" data-goto="s1">Switch to Rich (⌘⇧M)</button>
+  </div>
+
+  <div class="cm-shell">
+    <div class="cm-editor" role="region" aria-label="Markdown source code">
+      <div class="cm-line"><span class="cm-gutter">1</span><span class="cm-content"><span class="syn-head"># RFC-012: Storage engine for event history</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">2</span><span class="cm-content"></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">3</span><span class="cm-content"><span class="syn-head">## Summary</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">4</span><span class="cm-content">We will standardize on Postgres 14 with BRIN-indexed monthly partitions for all</span><span class="cm-badges"><span class="cm-badge sug-bob" title="Bob Chen: Replace 14 → 16">✎ 1 Bob</span></span></div>
+      <div class="cm-line"><span class="cm-gutter">5</span><span class="cm-content">append-only event streams starting in Q3. Combining time-ordered partitions with</span><span class="cm-badges"><span class="cm-badge comment" title="Maya Lin & Alex Rivera (2 replies)">💬 1</span></span></div>
+      <div class="cm-line"><span class="cm-gutter">6</span><span class="cm-content">incremental <span class="syn-kw">**write-ahead log compaction**</span> keeps 90-day p99 range scans under</span><span class="cm-badges"><span class="cm-badge sug-maya" title="Maya Lin: Format Add Bold">✎ 1 Maya</span></span></div>
+      <div class="cm-line"><span class="cm-gutter">7</span><span class="cm-content">18ms while holding operational overhead to a single stateful binary.</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">8</span><span class="cm-content"></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">9</span><span class="cm-content"><span class="syn-head">## Failover &amp; Retention</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line active-line"><span class="cm-gutter">10</span><span class="cm-content">Point-in-time recovery targets a 60-second RPO across regions.<span class="composer-caret"></span> Cold partitions</span><span class="cm-badges"><span class="cm-badge sug-alice" title="Alice Patel insertion + Bob Chen nested edit">✎ 2 nested</span></span></div>
+      <div class="cm-line"><span class="cm-gutter">11</span><span class="cm-content">older than 180 days detach cleanly to object storage without acquiring locks.</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">12</span><span class="cm-content"></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">13</span><span class="cm-content"><span class="syn-head">## Engine Comparison</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">14</span><span class="cm-content"><span class="syn-punct">|</span> Engine <span class="syn-punct">|</span> Sustained Writes <span class="syn-punct">|</span> Storage Overhead <span class="syn-punct">|</span> Verdict <span class="syn-punct">|</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">15</span><span class="cm-content"><span class="syn-punct">| :--- | :--- | :--- | :--- |</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">16</span><span class="cm-content"><span class="syn-punct">|</span> <span class="syn-kw">**PostgreSQL 16 + BRIN**</span> <span class="syn-punct">|</span> 48k events/s <span class="syn-punct">|</span> 1.18× raw JSONB <span class="syn-punct">|</span> Recommended <span class="syn-punct">|</span></span><span class="cm-badges"><span class="cm-badge comment" title="Resolved thread on TOAST overhead">✓ 1</span></span></div>
+      <div class="cm-line"><span class="cm-gutter">17</span><span class="cm-content"><span class="syn-punct">|</span> SQLite (WAL mode) <span class="syn-punct">|</span> 14k events/s <span class="syn-punct">|</span> 1.09× raw <span class="syn-punct">|</span> Homelab fallback <span class="syn-punct">|</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">18</span><span class="cm-content"><span class="syn-punct">|</span> Pebble KV (embedded) <span class="syn-punct">|</span> 92k events/s <span class="syn-punct">|</span> 0.74× snappy <span class="syn-punct">|</span> Rejected (no SQL) <span class="syn-punct">|</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">19</span><span class="cm-content"></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">20</span><span class="cm-content"><span class="syn-com">```go</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">21</span><span class="cm-content"><span class="syn-kw">func</span> (s <span class="syn-punct">*</span><span class="syn-type">PGStore</span>) <span class="syn-fn">AppendBatch</span>(ctx <span class="syn-type">context.Context</span>, evs []<span class="syn-type">Event</span>) <span class="syn-type">error</span> {</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">22</span><span class="cm-content">    batch <span class="syn-punct">:=</span> <span class="syn-punct">&amp;</span>pgx.<span class="syn-type">Batch</span>{}</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">23</span><span class="cm-content">    <span class="syn-kw">for</span> _, e <span class="syn-punct">:=</span> <span class="syn-kw">range</span> evs {</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">24</span><span class="cm-content">        batch.<span class="syn-fn">Queue</span>(<span class="syn-str">"INSERT INTO event_log (ts, doc_id, payload) VALUES ($1, $2, $3)"</span>, e.Timestamp, e.DocID, e.Payload)</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">25</span><span class="cm-content">    }</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">26</span><span class="cm-content">    <span class="syn-kw">return</span> s.pool.<span class="syn-fn">SendBatch</span>(ctx, batch).<span class="syn-fn">Close</span>()</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">27</span><span class="cm-content">}</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">28</span><span class="cm-content"><span class="syn-com">```</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">29</span><span class="cm-content"></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">30</span><span class="cm-content"><span class="syn-head">## Rollout Checklist</span></span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">31</span><span class="cm-content"><span class="syn-str">- [x]</span> Benchmark BRIN vs B-tree index footprint at 200M rows</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">32</span><span class="cm-content"><span class="syn-str">- [x]</span> Verify zero-downtime partition detach under pgx v5 load</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">33</span><span class="cm-content"><span class="syn-num">- [ ]</span> Wire weekly staging restore drill into CI runner</span><span class="cm-badges"></span></div>
+      <div class="cm-line"><span class="cm-gutter">34</span><span class="cm-content"><span class="syn-num">- [ ]</span> Complete security sign-off from Priya Nair before Q3 cutover</span><span class="cm-badges"></span></div>
+    </div>
+  </div>
+
+  <div class="cm-statusbar">
+    <span>GFM · UTF-8 · Accepted baseline projection</span>
+    <span>Ln 10, Col 63 · 34 lines · Yjs synced (18ms)</span>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 7: DOCS HOME (FLAT LIST, SEARCH, TAGS, NEW DOC CTA)
+     ======================================================================== -->
+<section class="screen" id="s7" aria-label="Docs home">
+  <header class="app-header">
+    <div class="header-left">
+      <div class="logo-mark" style="color:var(--accent)">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+          <rect x="2" y="2" width="16" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+          <line x1="13" y1="2.5" x2="13" y2="17.5" stroke="currentColor" stroke-width="1.4"/>
+          <line x1="5.2" y1="7" x2="10.2" y2="7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="5.2" y1="10.5" x2="9.4" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/>
+        </svg>
+      </div>
+      <span style="font-weight:700;font-size:15px;letter-spacing:-0.015em">Margin</span>
+      <span style="color:var(--border-strong)">/</span>
+      <span class="status-badge draft">Acme Core Eng · Self-hosted</span>
+    </div>
+    <div class="header-right">
+      <button class="btn btn-sm" type="button" data-toast="Import .md dialog opened">Import .md</button>
+      <div class="avatar av-maya" title="Maya Lin (maya@acme.dev)">ML</div>
+    </div>
+  </header>
+
+  <div class="home-scroll">
+    <div class="home-container">
+      <div class="home-top">
+        <div>
+          <h1 class="home-h1">Documents</h1>
+          <p class="home-sub">Flat workspace · 5 active Markdown documents · Real-time CRDT sync</p>
+        </div>
+        <button class="btn btn-primary" style="height:36px;padding:0 16px" type="button" data-toast="Created new blank Markdown document">
+          + New doc
+        </button>
+      </div>
+
+      <div class="home-controls">
+        <div class="search-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input class="search-input" id="homeSearch" type="search" placeholder="Search titles, tags, or authors…" aria-label="Search documents">
+        </div>
+        <div class="tag-filters" id="homeTags" role="group" aria-label="Filter by tag">
+          <button class="tag-pill active" type="button" data-tag="all">All</button>
+          <button class="tag-pill" type="button" data-tag="rfc">#rfc</button>
+          <button class="tag-pill" type="button" data-tag="storage">#storage</button>
+          <button class="tag-pill" type="button" data-tag="runbook">#runbook</button>
+          <button class="tag-pill" type="button" data-tag="postmortem">#postmortem</button>
+          <button class="tag-pill" type="button" data-tag="product">#product</button>
+        </div>
+      </div>
+
+      <div class="doc-list-card">
+        <div class="doc-list-head">
+          <span>Document</span>
+          <span>Tags</span>
+          <span>Status</span>
+          <span>Owner</span>
+          <span style="text-align:right">Last edited</span>
+        </div>
+
+        <div id="homeDocRows">
+          <div class="doc-list-row" data-goto="s1" data-tags="rfc storage" data-search="rfc-012 storage engine event history maya lin postgres">
+            <div>
+              <div class="doc-row-title">
+                RFC-012: Storage engine for event history
+                <span style="font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-tint);padding:1px 7px;border-radius:99px">3 suggestions</span>
+              </div>
+              <div class="doc-row-excerpt">Standardizing on Postgres 16 with BRIN-indexed monthly partitions and zstd backups…</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="doc-tag">#rfc</span><span class="doc-tag">#storage</span></div>
+            <div><span class="status-badge review">In review 1/2</span></div>
+            <div style="display:flex;align-items:center;gap:7px">
+              <div class="avatar avatar-sm av-maya">ML</div>
+              <span style="font-size:12.5px">Maya Lin</span>
+            </div>
+            <div style="text-align:right;font-size:12px;color:var(--text-muted)">2m ago</div>
+          </div>
+
+          <div class="doc-list-row" data-goto="s1" data-tags="runbook storage" data-search="postgres failover pitr runbook alice patel">
+            <div>
+              <div class="doc-row-title">Runbook: Postgres PITR &amp; Region Failover</div>
+              <div class="doc-row-excerpt">Step-by-step promotion procedure for primary WAL replay and standby verification…</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="doc-tag">#runbook</span><span class="doc-tag">#storage</span></div>
+            <div><span class="status-badge approved">✓ Approved 2/2</span></div>
+            <div style="display:flex;align-items:center;gap:7px">
+              <div class="avatar avatar-sm av-alice">AP</div>
+              <span style="font-size:12.5px">Alice Patel</span>
+            </div>
+            <div style="text-align:right;font-size:12px;color:var(--text-muted)">3h ago</div>
+          </div>
+
+          <div class="doc-list-row" data-goto="s1" data-tags="rfc product" data-search="rfc-011 capability share links oidc alex rivera">
+            <div>
+              <div class="doc-row-title">RFC-011: Capability Share Links &amp; OIDC Sessions</div>
+              <div class="doc-row-excerpt">SHA-256 hashed link tokens with optional OIDC enforcement and role-scoped rooms…</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="doc-tag">#rfc</span><span class="doc-tag">#product</span></div>
+            <div><span class="status-badge outdated">Outdated (+2)</span></div>
+            <div style="display:flex;align-items:center;gap:7px">
+              <div class="avatar avatar-sm av-alex">AR</div>
+              <span style="font-size:12.5px">Alex Rivera</span>
+            </div>
+            <div style="text-align:right;font-size:12px;color:var(--text-muted)">Yesterday</div>
+          </div>
+
+          <div class="doc-list-row" data-goto="s1" data-tags="postmortem storage" data-search="postmortem 2026-11 wal disk pressure bob chen">
+            <div>
+              <div class="doc-row-title">Postmortem: Nov 14 WAL Archiver Disk Pressure</div>
+              <div class="doc-row-excerpt">Root cause timeline, zstd compression tuning, and alerting threshold changes…</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="doc-tag">#postmortem</span><span class="doc-tag">#storage</span></div>
+            <div><span class="status-badge approved">✓ Approved 2/2</span></div>
+            <div style="display:flex;align-items:center;gap:7px">
+              <div class="avatar avatar-sm av-bob">BC</div>
+              <span style="font-size:12.5px">Bob Chen</span>
+            </div>
+            <div style="text-align:right;font-size:12px;color:var(--text-muted)">Nov 16</div>
+          </div>
+
+          <div class="doc-list-row" data-goto="s1" data-tags="product" data-search="q3 release notes self-hosted deployment priya nair">
+            <div>
+              <div class="doc-row-title">Q3 Release Notes: Single-Binary Homelab Deploy</div>
+              <div class="doc-row-excerpt">Draft announcement covering SQLite WAL mode, Caddy reverse proxy recipes, and CLI…</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap"><span class="doc-tag">#product</span></div>
+            <div><span class="status-badge draft">Draft</span></div>
+            <div style="display:flex;align-items:center;gap:7px">
+              <div class="avatar avatar-sm av-priya">PN</div>
+              <span style="font-size:12.5px">Priya Nair</span>
+            </div>
+            <div style="text-align:right;font-size:12px;color:var(--text-muted)">Nov 12</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty / Quick-Start "New Doc" Call to Action -->
+      <div class="empty-cta-card">
+        <div class="empty-cta-left">
+          <div class="empty-cta-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          </div>
+          <div>
+            <div style="font-size:15px;font-weight:700;margin-bottom:2px">Start a new Markdown document</div>
+            <div style="font-size:12.5px;color:var(--text-muted)">Write an RFC, design doc, or runbook with live Suggesting mode and clean GFM export. No folders required.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-shrink:0">
+          <button class="btn" type="button" data-toast="Created new doc from RFC template">Use RFC template</button>
+          <button class="btn btn-primary" type="button" data-toast="Created blank Markdown doc">+ New doc</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========================================================================
+     SCREEN 8: MOBILE VIEWPORT (390x844 PHONE FRAME)
+     ======================================================================== -->
+<section class="screen" id="s8" aria-label="Mobile document view">
+  <div class="mobile-stage">
+    <div class="phone-frame" aria-label="Mobile phone frame 390 by 844">
+      <div class="phone-screen">
+        <!-- iOS Status Bar -->
+        <div class="phone-statusbar">
+          <span>9:41</span>
+          <div class="phone-island" aria-hidden="true"></div>
+          <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px">
+            <svg width="14" height="10" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="0.8"/><rect x="4.5" y="4.5" width="3" height="7.5" rx="0.8"/><rect x="9" y="2" width="3" height="10" rx="0.8"/><rect x="13.5" y="0" width="2.5" height="12" rx="0.8" opacity="0.35"/></svg>
+            <svg width="20" height="10" viewBox="0 0 24 12" fill="none"><rect x="1" y="1" width="19" height="10" rx="2.5" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="3" width="13" height="6" rx="1" fill="currentColor"/><path d="M22 4v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </span>
+        </div>
+
+        <!-- Compact Mobile Header -->
+        <div class="phone-header">
+          <div style="display:flex;align-items:center;gap:7px;min-width:0">
+            <button class="btn-icon" style="width:28px;height:28px" type="button" data-goto="s7" aria-label="Back">←</button>
+            <span style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">RFC-012: Storage…</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <div class="avatar-stack" style="padding:0">
+              <div class="avatar avatar-sm av-alex">AR</div>
+              <div class="avatar avatar-sm av-bob">BC</div>
+            </div>
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:var(--accent-tint);color:var(--accent);font-size:12px;font-weight:700" title="Suggesting mode">✎</span>
+            <span style="display:inline-flex;align-items:center;gap:3px;height:26px;padding:0 7px;border-radius:6px;background:var(--bg-subtle);font-size:11.5px;font-weight:700">💬 3</span>
+          </div>
+        </div>
+
+        <!-- Mobile Reading Canvas (16px serif, 100% width) -->
+        <div class="phone-doc">
+          <h2>Summary</h2>
+          <p>
+            We will standardize on Postgres
+            <span class="sug-del sug-bob sug-highlight">14</span><span class="sug-ins sug-bob sug-highlight">16</span>
+            with BRIN-indexed monthly partitions for all append-only event streams
+            <span class="comment-anchor">starting in Q3</span>.
+          </p>
+          <p>
+            Combining time-ordered partitions with incremental
+            <span class="sug-fmt"><strong>write-ahead log compaction</strong></span>
+            keeps 90-day p99 scans under 18ms.
+          </p>
+          <h2>Failover &amp; Retention</h2>
+          <p style="color:var(--text-secondary)">
+            Point-in-time recovery targets a 60-second RPO across regions.
+            <span class="sug-ins sug-alice">Automated nightly snapshots use <code>pg_dump</code>…</span>
+          </p>
+        </div>
+
+        <!-- Collapsed Margin Bottom Sheet (1 card open) -->
+        <div class="phone-sheet" id="mobileSheet">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="avatar avatar-sm av-bob" id="mobAvatar">BC</div>
+              <div>
+                <div style="font-size:13px;font-weight:700" id="mobAuthor">Bob Chen</div>
+                <div style="font-size:11px;color:var(--text-muted)" id="mobTime">Suggestion · 2m ago</div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px">
+              <button class="stepper-btn" id="mobPrev" type="button" aria-label="Previous card">‹</button>
+              <span style="font-size:11.5px;font-weight:600;color:var(--text-secondary);min-width:36px;text-align:center" id="mobCounter">1 of 3</span>
+              <button class="stepper-btn" id="mobNext" type="button" aria-label="Next card">›</button>
+            </div>
+          </div>
+
+          <div id="mobBody" style="font-size:13.5px;padding:8px 10px;border-radius:8px;background:var(--bg-app);border:1px solid var(--border-subtle)">
+            <strong>Replace</strong> <span class="diff-chip del">14</span> → <span class="diff-chip ins-bob">16</span>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">“Postgres 16 adds native lz4 TOAST and faster BRIN autosummarize.”</div>
+          </div>
+
+          <div class="sheet-actions">
+            <button class="touch-btn reject" type="button" data-toast="Rejected Bob's suggestion">✕ Reject</button>
+            <button class="touch-btn accept" type="button" data-toast="Accepted Bob's suggestion">✓ Accept</button>
+          </div>
+
+          <input class="card-reply-input" style="margin-top:0;height:36px;font-size:13px" type="text" placeholder="Reply to Bob…" aria-label="Reply in bottom sheet">
+        </div>
+
+        <!-- Visual Viewport Sticky Toolbar -->
+        <div class="phone-kbd-bar">
+          <div style="display:flex;align-items:center;gap:2px">
+            <button class="tb-btn" type="button" title="Undo">↶</button>
+            <button class="tb-btn" type="button" title="Redo">↷</button>
+            <span class="toolbar-sep" style="margin:0 4px"></span>
+            <button class="tb-btn" type="button" title="Heading">H</button>
+            <button class="tb-btn" type="button" title="List">•</button>
+            <button class="tb-btn" type="button" title="Checklist">☑</button>
+            <button class="tb-btn" type="button" title="Add comment">💬</button>
+          </div>
+          <button class="btn btn-sm" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-tint)" type="button">
+            Suggest ▾
+          </button>
+        </div>
+
+        <div class="phone-home-bar" aria-hidden="true"><span></span></div>
+      </div>
+    </div>
+
+    <!-- Subtle Editorial Annotation Beside Phone -->
+    <div class="mobile-caption">
+      <span class="status-badge draft" style="align-self:flex-start">Mobile · 390 × 844</span>
+      <h2>Zero-clutter touch review</h2>
+      <p>Below 768px, the proofreader's margin collapses completely so the serif column claims full width at 16px — preventing iOS zoom while keeping redlines crisp.</p>
+      <ul class="mobile-spec-list">
+        <li><span style="color:var(--accent);font-weight:700">01</span> Tap any inline span to slide up its bottom sheet</li>
+        <li><span style="color:var(--accent);font-weight:700">02</span> 44px touch targets for Accept &amp; Reject</li>
+        <li><span style="color:var(--accent);font-weight:700">03</span> Step through cards with ‹ › without leaving scroll position</li>
+        <li><span style="color:var(--accent);font-weight:700">04</span> Formatting + Mode toolbar docks above the soft keyboard</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- Toast Notification -->
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <span id="toastMsg">Action completed</span>
+  <button class="toast-undo" id="toastUndo" type="button" style="display:none">Undo</button>
+</div>
+
+<script>
+(function () {
+  const html = document.documentElement;
+  const tabs = document.querySelectorAll('.screen-tab');
+  const screens = document.querySelectorAll('.screen');
+
+  function activateScreen(id) {
+    screens.forEach(s => s.classList.toggle('active', s.id === id));
+    tabs.forEach(t => {
+      const on = t.dataset.screen === id;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+  tabs.forEach(t => t.addEventListener('click', () => activateScreen(t.dataset.screen)));
+  document.querySelectorAll('[data-goto]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      const ctrl = e.target.closest('button, input, select');
+      if (ctrl && ctrl !== el) return;
+      activateScreen(el.dataset.goto);
+    });
+  });
+
+  // Theme Toggle
+  const themeBtn = document.getElementById('themeToggle');
+  const themeLabel = document.getElementById('themeLabel');
+  const sunIcon = document.getElementById('themeIconSun');
+  const moonIcon = document.getElementById('themeIconMoon');
+
+  function setTheme(theme) {
+    html.setAttribute('data-theme', theme);
+    const isDark = theme === 'dark';
+    themeLabel.textContent = isDark ? 'Light' : 'Dark';
+    sunIcon.style.display = isDark ? 'inline' : 'none';
+    moonIcon.style.display = isDark ? 'none' : 'inline';
+  }
+  setTheme('light');
+  themeBtn.addEventListener('click', () => {
+    setTheme(html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+
+  // Toast helper
+  let toastTimer = null;
+  const toastEl = document.getElementById('toast');
+  const toastMsg = document.getElementById('toastMsg');
+  const toastUndo = document.getElementById('toastUndo');
+  let undoCb = null;
+
+  function showToast(msg, onUndo) {
+    toastMsg.textContent = msg;
+    undoCb = onUndo || null;
+    toastUndo.style.display = onUndo ? 'inline' : 'none';
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+  }
+  toastUndo.addEventListener('click', () => {
+    if (undoCb) undoCb();
+    toastEl.classList.remove('show');
+  });
+  document.querySelectorAll('[data-toast]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showToast(btn.dataset.toast);
+    });
+  });
+
+  // Screen 1: Mode switcher (Editing / Suggesting / Viewing)
+  const modeBtns = document.querySelectorAll('#s1ModeSwitch .seg-btn');
+  const s1Workspace = document.getElementById('s1Workspace');
+  const s1ReviewBar = document.getElementById('s1ReviewBar');
+  modeBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      modeBtns.forEach(b => b.classList.remove('active', 'mode-suggest'));
+      btn.classList.add('active');
+      const mode = btn.dataset.mode;
+      if (mode === 'suggesting') btn.classList.add('mode-suggest');
+      s1Workspace.classList.toggle('mode-viewing', mode === 'viewing');
+      s1ReviewBar.style.display = mode === 'viewing' ? 'none' : 'flex';
+      showToast('Switched to ' + mode.charAt(0).toUpperCase() + mode.slice(1) + ' mode');
+    });
+  });
+
+  // Screen 1: Accept / Reject interactive suggestions with Undo
+  const s1SugCount = document.getElementById('s1SugCount');
+  function updateRemainingCount() {
+    const activeTop = ['sug-1', 'sug-2', 'sug-3'].filter(id => {
+      const c = document.querySelector('[data-card-sug="' + id + '"]');
+      return c && !c.classList.contains('resolved-state');
+    }).length;
+    s1SugCount.textContent = activeTop + (activeTop === 1 ? ' suggestion' : ' suggestions');
+  }
+
+  document.querySelectorAll('[data-action]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.target;
+      const act = btn.dataset.action;
+      const card = document.querySelector('[data-card-sug="' + id + '"]');
+      if (!card) return;
+      card.classList.add('resolved-state');
+      updateRemainingCount();
+      showToast((act === 'accept' ? 'Accepted' : 'Rejected') + ' suggestion', () => {
+        card.classList.remove('resolved-state');
+        updateRemainingCount();
+      });
+    });
+  });
+
+  document.getElementById('acceptAllBtn').addEventListener('click', () => {
+    const cards = document.querySelectorAll('#s1 [data-card-sug]');
+    cards.forEach(c => c.classList.add('resolved-state'));
+    updateRemainingCount();
+    showToast('Accepted all 3 suggestions in 1 Yjs transaction', () => {
+      cards.forEach(c => c.classList.remove('resolved-state'));
+      updateRemainingCount();
+    });
+  });
+  document.getElementById('rejectAllBtn').addEventListener('click', () => {
+    const cards = document.querySelectorAll('#s1 [data-card-sug]');
+    cards.forEach(c => c.classList.add('resolved-state'));
+    updateRemainingCount();
+    showToast('Rejected all 3 suggestions in 1 Yjs transaction', () => {
+      cards.forEach(c => c.classList.remove('resolved-state'));
+      updateRemainingCount();
+    });
+  });
+
+  // Hover card highlights inline span
+  document.querySelectorAll('#s1 [data-card-sug]').forEach(card => {
+    const id = card.dataset.cardSug;
+    const spans = document.querySelectorAll('#s1 [data-sug="' + id + '"]');
+    card.addEventListener('mouseenter', () => spans.forEach(s => s.classList.add('sug-highlight')));
+    card.addEventListener('mouseleave', () => spans.forEach(s => s.classList.remove('sug-highlight')));
+  });
+
+  // Screen 3: Copy link buttons
+  document.querySelectorAll('.copy-link-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const orig = btn.innerHTML;
+      btn.textContent = '✓ Copied';
+      showToast('Copied ' + btn.dataset.url);
+      setTimeout(() => { btn.innerHTML = orig; }, 1600);
+    });
+  });
+
+  // Screen 4: Version timeline selection & diff toggle
+  const verItems = document.querySelectorAll('#versionTimeline .ver-item');
+  const histCompareBadge = document.getElementById('histCompareBadge');
+  const restoreBtn = document.getElementById('restoreBtn');
+  verItems.forEach(item => {
+    item.addEventListener('click', () => {
+      verItems.forEach(v => v.classList.remove('selected'));
+      item.classList.add('selected');
+      const v = item.dataset.ver;
+      histCompareBadge.textContent = v === 'v8' ? 'Viewing current (v8)' : 'Comparing v8 → ' + v;
+      restoreBtn.textContent = '↺ Restore ' + v;
+      restoreBtn.dataset.toast = 'Restored document to ' + v + ' (new snapshot v9 created)';
+    });
+  });
+  document.getElementById('toggleDiffCheck').addEventListener('change', (e) => {
+    document.getElementById('historyDiffDoc').classList.toggle('mode-viewing', !e.target.checked);
+  });
+
+  // Screen 7: Docs home search & tag filter
+  const homeSearch = document.getElementById('homeSearch');
+  const tagButtons = document.querySelectorAll('#homeTags .tag-pill');
+  const docRows = document.querySelectorAll('#homeDocRows .doc-list-row');
+  let activeTag = 'all';
+
+  function filterDocs() {
+    const q = homeSearch.value.trim().toLowerCase();
+    docRows.forEach(row => {
+      const tags = row.dataset.tags || '';
+      const text = row.dataset.search || '';
+      const tagOk = activeTag === 'all' || tags.includes(activeTag);
+      const qOk = !q || text.includes(q);
+      row.style.display = (tagOk && qOk) ? 'grid' : 'none';
+    });
+  }
+  homeSearch.addEventListener('input', filterDocs);
+  tagButtons.forEach(b => b.addEventListener('click', () => {
+    tagButtons.forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    activeTag = b.dataset.tag;
+    filterDocs();
+  }));
+
+  // Screen 8: Mobile bottom sheet pager
+  const mobileCards = [
+    {
+      av: 'BC', cls: 'av-bob', author: 'Bob Chen', time: 'Suggestion · 2m ago',
+      html: '<strong>Replace</strong> <span class="diff-chip del">14</span> → <span class="diff-chip ins-bob">16</span><div style="font-size:12px;color:var(--text-muted);margin-top:4px">“Postgres 16 adds native lz4 TOAST and faster BRIN autosummarize.”</div>'
+    },
+    {
+      av: 'AP', cls: 'av-alice', author: 'Alice Patel', time: 'Suggestion · 5m ago (+1 nested)',
+      html: '<strong>Add</strong> <span class="diff-chip ins-alice">“Automated nightly snapshots use pg_dump…”</span><div style="font-size:12px;color:var(--a2-fg);margin-top:4px">↳ Bob edited “monthly” → “weekly” inside this insertion.</div>'
+    },
+    {
+      av: 'ML', cls: 'av-maya', author: 'Maya Lin', time: 'Comment · 14m ago (2 replies)',
+      html: '<div class="comment-quote" style="margin-bottom:5px">"starting in Q3"</div><div>Should <span class="mention-pill">@alex</span> verify the Q2 partition migration window?</div>'
+    }
+  ];
+  let mobIdx = 0;
+  function renderMobCard() {
+    const c = mobileCards[mobIdx];
+    const av = document.getElementById('mobAvatar');
+    av.className = 'avatar avatar-sm ' + c.cls;
+    av.textContent = c.av;
+    document.getElementById('mobAuthor').textContent = c.author;
+    document.getElementById('mobTime').textContent = c.time;
+    document.getElementById('mobBody').innerHTML = c.html;
+    document.getElementById('mobCounter').textContent = (mobIdx + 1) + ' of ' + mobileCards.length;
+  }
+  document.getElementById('mobPrev').addEventListener('click', () => {
+    mobIdx = (mobIdx + mobileCards.length - 1) % mobileCards.length;
+    renderMobCard();
+  });
+  document.getElementById('mobNext').addEventListener('click', () => {
+    mobIdx = (mobIdx + 1) % mobileCards.length;
+    renderMobCard();
+  });
+
+  // Keyboard shortcuts: 1-8 for screens, T for theme
+  document.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (e.key >= '1' && e.key <= '8') activateScreen('s' + e.key);
+    if (e.key === 't' || e.key === 'T') themeBtn.click();
+  });
+})();
+</script>
+</body>
+</html>

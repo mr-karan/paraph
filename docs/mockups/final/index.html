@@ -1,0 +1,3885 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+PARAPH: HIGH-FIDELITY UI MOCK-UP (FINAL)
+Design Direction: "Editorial Proof"
+================================================================================
+- Reading Prose: Newsreader (optical serif, 400/500/600 + italic), 16.5px / 1.70, 700px measure
+- UI Chrome & Tables: Plus Jakarta Sans (400/500/600/700), tabular-nums
+- Code & Raw Markdown: JetBrains Mono (400/500), ligatures disabled
+- Light ("Warm Vellum"): #F3F0E8 app | #FBF9F5 page | #FFFFFF surface | #1E5C50 Pine accent
+- Dark ("Deep Carbon Inkwell"): #0E1013 app | #15181D page | #1C2027 surface | #42B39C Verdigris accent
+- 8 WCAG AA Author Palettes (Emerald, Cobalt, Amber, Berry, Violet, Teal, Coral, Slate)
+- Full spec: docs/design.md
+================================================================================
+-->
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paraph: Collaborative Markdown Editor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* ==========================================================================
+       1. DESIGN TOKENS: LIGHT ("Warm Vellum") & DARK ("Deep Carbon Inkwell")
+       ========================================================================== */
+    :root,
+    [data-theme="light"] {
+      --font-reading: 'Newsreader', Georgia, 'Times New Roman', serif;
+      --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      /* Spacing Scale */
+      --sp-1: 2px;
+      --sp-2: 4px;
+      --sp-3: 6px;
+      --sp-4: 8px;
+      --sp-5: 12px;
+      --sp-6: 16px;
+      --sp-7: 20px;
+      --sp-8: 24px;
+      --sp-9: 32px;
+      --sp-10: 40px;
+      --sp-11: 48px;
+      --sp-12: 64px;
+
+      /* Radii */
+      --r-xs: 4px;
+      --r-sm: 6px;
+      --r-md: 8px;
+      --r-lg: 12px;
+      --r-pill: 999px;
+      --r-phone: 40px;
+
+      /* Layout */
+      --reading-width: 700px;
+      --margin-rail-width: 336px;
+
+      /* Surfaces: Light ("Warm Vellum") */
+      --bg-proto: #18191C;
+      --fg-proto: #E4E4E7;
+      --bg-app: #F3F0E8;
+      --bg-page: #FBF9F5;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #ECE8DF;
+      --bg-hover: #E4DFD4;
+      --bg-code: #F4F1EA;
+      --bg-review-bar: #F6F3EC;
+      --bg-scrim: rgba(20, 22, 26, 0.34);
+
+      /* Ink */
+      --ink-primary: #181715;
+      --ink-secondary: #4F4C46;
+      --ink-tertiary: #68645B;
+
+      /* Borders & Shadows */
+      --border-subtle: #E2DDD3;
+      --border-strong: #CBC4B6;
+      --border-focus: #1E5C50;
+      --shadow-xs: 0 1px 2px rgba(24, 23, 21, 0.05);
+      --shadow-sm: 0 2px 8px rgba(24, 23, 21, 0.06), 0 1px 2px rgba(24, 23, 21, 0.04);
+      --shadow-md: 0 8px 24px rgba(24, 23, 21, 0.09), 0 2px 6px rgba(24, 23, 21, 0.05);
+      --shadow-lg: 0 20px 48px rgba(24, 23, 21, 0.16), 0 4px 12px rgba(24, 23, 21, 0.08);
+
+      /* Primary Operational Accent: Deep Forest Pine */
+      --accent: #1E5C50;
+      --accent-hover: #16483E;
+      --accent-fg: #FFFFFF;
+      --accent-tint: rgba(30, 92, 80, 0.10);
+      --accent-border: rgba(30, 92, 80, 0.30);
+
+      /* Semantic Status */
+      --status-ok-fg: #0E6B4D;
+      --status-ok-bg: rgba(14, 107, 77, 0.11);
+      --status-ok-bd: rgba(14, 107, 77, 0.28);
+
+      --status-warn-fg: #934D04;
+      --status-warn-bg: rgba(180, 105, 8, 0.12);
+      --status-warn-bd: rgba(147, 77, 4, 0.28);
+
+      --status-danger-fg: #B4341B;
+      --status-danger-bg: rgba(180, 52, 27, 0.11);
+      --status-danger-bd: rgba(180, 52, 27, 0.28);
+
+      /* Comment Highlight */
+      --comment-bg: rgba(234, 179, 8, 0.20);
+      --comment-bg-focus: rgba(234, 179, 8, 0.38);
+      --comment-bd: #B77E06;
+      --comment-fg: #7A5102;
+
+      /* 8 WCAG AA Author Palettes (Light) */
+      --a1-fg: #0E6B4D; --a1-bg: rgba(14, 107, 77, 0.12);  --a1-bd: rgba(14, 107, 77, 0.34);  --a1-cur: #0E6B4D; --a1-av: #0F7252; /* Emerald: Alice */
+      --a2-fg: #1A54B2; --a2-bg: rgba(26, 84, 178, 0.12);  --a2-bd: rgba(26, 84, 178, 0.34);  --a2-cur: #1A54B2; --a2-av: #1E5BBF; /* Cobalt: Bob */
+      --a3-fg: #934D04; --a3-bg: rgba(147, 77, 4, 0.12);   --a3-bd: rgba(147, 77, 4, 0.34);   --a3-cur: #934D04; --a3-av: #A35708; /* Amber: Maya */
+      --a4-fg: #9D2457; --a4-bg: rgba(157, 36, 87, 0.12);  --a4-bd: rgba(157, 36, 87, 0.34);  --a4-cur: #9D2457; --a4-av: #A8285E; /* Berry: Alex */
+      --a5-fg: #5E3BC4; --a5-bg: rgba(94, 59, 196, 0.12);  --a5-bd: rgba(94, 59, 196, 0.34);  --a5-cur: #5E3BC4; --a5-av: #6642CF; /* Violet: Priya */
+      --a6-fg: #0C6670; --a6-bg: rgba(12, 102, 112, 0.12); --a6-bd: rgba(12, 102, 112, 0.34); --a6-cur: #0C6670; --a6-av: #0E717C; /* Teal: Samir */
+      --a7-fg: #B4341B; --a7-bg: rgba(180, 52, 27, 0.12);  --a7-bd: rgba(180, 52, 27, 0.34);  --a7-cur: #B4341B; --a7-av: #BE3B22; /* Coral: Elena */
+      --a8-fg: #475569; --a8-bg: rgba(71, 85, 105, 0.12);  --a8-bd: rgba(71, 85, 105, 0.34);  --a8-cur: #475569; --a8-av: #4D5D73; /* Slate: Jonas */
+      --cursor-flag-ink: #FFFFFF;
+
+      /* Syntax Highlighting (Light) */
+      --syn-kw: #8A2B62;
+      --syn-ty: #0C6670;
+      --syn-fn: #1A54B2;
+      --syn-str: #0E6B4D;
+      --syn-num: #934D04;
+      --syn-cm: #6E6A61;
+      --syn-md-h: #1E5C50;
+      --syn-md-punct: #767268;
+    }
+
+    [data-theme="dark"] {
+      --bg-proto: #090A0C;
+      --fg-proto: #D4D6DF;
+      --bg-app: #0E1013;
+      --bg-page: #15181D;
+      --bg-surface: #1C2027;
+      --bg-subtle: #242933;
+      --bg-hover: #2C323F;
+      --bg-code: #111419;
+      --bg-review-bar: #181C22;
+      --bg-scrim: rgba(6, 7, 10, 0.62);
+
+      --ink-primary: #ECEAE4;
+      --ink-secondary: #A6A8B2;
+      --ink-tertiary: #878A96;
+
+      --border-subtle: #272C37;
+      --border-strong: #383F4E;
+      --border-focus: #42B39C;
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+      --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65), 0 4px 14px rgba(0, 0, 0, 0.42);
+
+      /* Primary Operational Accent: Soft Verdigris */
+      --accent: #42B39C;
+      --accent-hover: #56C5AE;
+      --accent-fg: #0C1715;
+      --accent-tint: rgba(66, 179, 156, 0.14);
+      --accent-border: rgba(66, 179, 156, 0.36);
+
+      --status-ok-fg: #4AD3A4;
+      --status-ok-bg: rgba(74, 211, 164, 0.14);
+      --status-ok-bd: rgba(74, 211, 164, 0.32);
+
+      --status-warn-fg: #F4AF54;
+      --status-warn-bg: rgba(244, 175, 84, 0.15);
+      --status-warn-bd: rgba(244, 175, 84, 0.32);
+
+      --status-danger-fg: #FF8875;
+      --status-danger-bg: rgba(255, 136, 117, 0.15);
+      --status-danger-bd: rgba(255, 136, 117, 0.34);
+
+      --comment-bg: rgba(245, 184, 46, 0.17);
+      --comment-bg-focus: rgba(245, 184, 46, 0.32);
+      --comment-bd: #E5A922;
+      --comment-fg: #F5C451;
+
+      /* 8 WCAG AA Author Palettes (Dark) */
+      --a1-fg: #4AD3A4; --a1-bg: rgba(74, 211, 164, 0.15);  --a1-bd: rgba(74, 211, 164, 0.40);  --a1-cur: #4AD3A4; --a1-av: #15805D;
+      --a2-fg: #72A8FF; --a2-bg: rgba(114, 168, 255, 0.16); --a2-bd: rgba(114, 168, 255, 0.40); --a2-cur: #72A8FF; --a2-av: #2864C7;
+      --a3-fg: #F4AF54; --a3-bg: rgba(244, 175, 84, 0.16);  --a3-bd: rgba(244, 175, 84, 0.40);  --a3-cur: #F4AF54; --a3-av: #B0600C;
+      --a4-fg: #F27BAD; --a4-bg: rgba(242, 123, 173, 0.16); --a4-bd: rgba(242, 123, 173, 0.40); --a4-cur: #F27BAD; --a4-av: #AD2D64;
+      --a5-fg: #B298FF; --a5-bg: rgba(178, 152, 255, 0.16); --a5-bd: rgba(178, 152, 255, 0.40); --a5-cur: #B298FF; --a5-av: #6C47D6;
+      --a6-fg: #4DD0DC; --a6-bg: rgba(77, 208, 220, 0.15);  --a6-bd: rgba(77, 208, 220, 0.40);  --a6-cur: #4DD0DC; --a6-av: #127B85;
+      --a7-fg: #FF8875; --a7-bg: rgba(255, 136, 117, 0.16); --a7-bd: rgba(255, 136, 117, 0.40); --a7-cur: #FF8875; --a7-av: #C24028;
+      --a8-fg: #A0B2C8; --a8-bg: rgba(160, 178, 200, 0.17); --a8-bd: rgba(160, 178, 200, 0.40); --a8-cur: #A0B2C8; --a8-av: #526278;
+      --cursor-flag-ink: #0E1013;
+
+      /* Syntax Highlighting (Dark) */
+      --syn-kw: #F27BAD;
+      --syn-ty: #4DD0DC;
+      --syn-fn: #72A8FF;
+      --syn-str: #4AD3A4;
+      --syn-num: #F4AF54;
+      --syn-cm: #7E8391;
+      --syn-md-h: #42B39C;
+      --syn-md-punct: #838896;
+    }
+
+    /* Author Variable Scopes */
+    .a1 { --afg: var(--a1-fg); --abg: var(--a1-bg); --abd: var(--a1-bd); --acur: var(--a1-cur); --aav: var(--a1-av); }
+    .a2 { --afg: var(--a2-fg); --abg: var(--a2-bg); --abd: var(--a2-bd); --acur: var(--a2-cur); --aav: var(--a2-av); }
+    .a3 { --afg: var(--a3-fg); --abg: var(--a3-bg); --abd: var(--a3-bd); --acur: var(--a3-cur); --aav: var(--a3-av); }
+    .a4 { --afg: var(--a4-fg); --abg: var(--a4-bg); --abd: var(--a4-bd); --acur: var(--a4-cur); --aav: var(--a4-av); }
+    .a5 { --afg: var(--a5-fg); --abg: var(--a5-bg); --abd: var(--a5-bd); --acur: var(--a5-cur); --aav: var(--a5-av); }
+    .a6 { --afg: var(--a6-fg); --abg: var(--a6-bg); --abd: var(--a6-bd); --acur: var(--a6-cur); --aav: var(--a6-av); }
+    .a7 { --afg: var(--a7-fg); --abg: var(--a7-bg); --abd: var(--a7-bd); --acur: var(--a7-cur); --aav: var(--a7-av); }
+    .a8 { --afg: var(--a8-fg); --abg: var(--a8-bg); --abd: var(--a8-bd); --acur: var(--a8-cur); --aav: var(--a8-av); }
+
+    /* ==========================================================================
+       2. RESET & BASE
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--ink-primary);
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 900px;
+    }
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 2px;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .icon {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: -2px;
+    }
+    .icon-sm { width: 13px; height: 13px; }
+    .icon-lg { width: 19px; height: 19px; }
+
+    /* ==========================================================================
+       3. PROTOTYPE SWITCHER BAR (34px)
+       ========================================================================== */
+    .proto-bar {
+      height: 34px;
+      flex-shrink: 0;
+      background: var(--bg-proto);
+      color: var(--fg-proto);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11.5px;
+      user-select: none;
+      z-index: 1000;
+      position: relative;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #F4F2EC;
+      white-space: nowrap;
+    }
+    .proto-brand .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #42B39C;
+      display: inline-block;
+    }
+    .proto-tabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .proto-tabs::-webkit-scrollbar { display: none; }
+    .proto-tab {
+      padding: 4px 9px;
+      border-radius: var(--r-xs);
+      color: #A2A4AE;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms ease, color 120ms ease;
+      white-space: nowrap;
+    }
+    .proto-tab:hover {
+      color: #F4F4F5;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .proto-tab.active {
+      color: #FFFFFF;
+      background: #1E5C50;
+      font-weight: 600;
+    }
+    .proto-num {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #F4F4F5;
+      font-size: 11px;
+      font-weight: 600;
+      transition: background 120ms ease;
+    }
+    .theme-toggle:hover { background: rgba(255, 255, 255, 0.16); }
+
+    /* ==========================================================================
+       4. STAGE & SHARED APP CHROME
+       ========================================================================== */
+    .stage {
+      flex: 1;
+      height: 866px;
+      min-height: 0;
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+    .screen {
+      display: none;
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      background: var(--bg-app);
+      position: relative;
+      overflow: hidden;
+    }
+    .screen.active { display: flex; }
+
+    /* App Header */
+    .app-header {
+      height: 48px;
+      flex-shrink: 0;
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      gap: 14px;
+      z-index: 30;
+    }
+    .header-left, .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .header-left { min-width: 0; }
+    .brand-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 7px;
+      border-radius: var(--r-sm);
+      color: var(--ink-primary);
+      font-weight: 700;
+      font-size: 13.5px;
+      letter-spacing: -0.015em;
+      transition: background 120ms ease;
+    }
+    .brand-btn:hover { background: var(--bg-subtle); }
+    .crumb-sep { color: var(--ink-tertiary); font-size: 13px; user-select: none; }
+    .doc-title-input {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+      padding: 3px 6px;
+      border-radius: var(--r-xs);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-title-input:hover { background: var(--bg-subtle); }
+
+    /* Status Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      line-height: 1.4;
+      font-variant-numeric: tabular-nums;
+    }
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .badge-review {
+      color: var(--status-warn-fg);
+      background: var(--status-warn-bg);
+      border-color: var(--status-warn-bd);
+    }
+    .badge-ok {
+      color: var(--status-ok-fg);
+      background: var(--status-ok-bg);
+      border-color: var(--status-ok-bd);
+    }
+    .badge-danger {
+      color: var(--status-danger-fg);
+      background: var(--status-danger-bg);
+      border-color: var(--status-danger-bd);
+    }
+
+    /* Avatars */
+    .presence-cluster {
+      display: flex;
+      align-items: center;
+      margin-right: 4px;
+    }
+    .avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--aav, var(--ink-secondary));
+      color: #FFFFFF;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid var(--bg-page);
+      position: relative;
+      flex-shrink: 0;
+      letter-spacing: -0.01em;
+      user-select: none;
+    }
+    .presence-cluster .avatar + .avatar { margin-left: -6px; }
+    .avatar-sm { width: 21px; height: 21px; font-size: 9.5px; border-width: 1.5px; }
+    .avatar-md { width: 30px; height: 30px; font-size: 11.5px; }
+    .avatar-live::after {
+      content: '';
+      position: absolute;
+      bottom: -1px;
+      right: -1px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22C55E;
+      border: 1.5px solid var(--bg-page);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--r-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-xs);
+      transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); }
+    .btn:active { transform: translateY(0.5px); }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--ink-secondary);
+    }
+    .btn-ghost:hover { background: var(--bg-subtle); border-color: transparent; color: var(--ink-primary); }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-sm { height: 25px; padding: 0 9px; font-size: 11.5px; }
+    .btn-icon { width: 28px; height: 28px; padding: 0; }
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+
+    /* Formatting Toolbar */
+    .editor-toolbar {
+      height: 38px;
+      flex-shrink: 0;
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      gap: 10px;
+      z-index: 25;
+    }
+    .tool-group { display: flex; align-items: center; gap: 2px; }
+    .tool-divider { width: 1px; height: 16px; background: var(--border-subtle); margin: 0 6px; }
+    .tool-btn {
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
+      border-radius: var(--r-xs);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      transition: background 100ms ease, color 100ms ease;
+    }
+    .tool-btn:hover { background: var(--bg-subtle); color: var(--ink-primary); }
+
+    /* Segmented Controls */
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-subtle);
+      padding: 2px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-subtle);
+      gap: 2px;
+    }
+    .seg-btn {
+      height: 23px;
+      padding: 0 9px;
+      border-radius: var(--r-xs);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+    }
+    .seg-btn:hover { color: var(--ink-primary); }
+    .seg-btn.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-xs);
+    }
+    .seg-btn.mode-suggesting.active {
+      color: var(--accent);
+      box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--accent-border);
+    }
+
+    /* Review Strip */
+    .review-strip {
+      height: 34px;
+      flex-shrink: 0;
+      background: var(--bg-review-bar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      font-size: 12px;
+      z-index: 20;
+    }
+    .review-strip-left, .review-strip-right { display: flex; align-items: center; gap: 8px; }
+    .sug-summary-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      font-variant-numeric: tabular-nums;
+    }
+    .sug-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .strip-link {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: var(--r-xs);
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .strip-link:hover { background: var(--bg-hover); color: var(--ink-primary); }
+    .strip-link.accept { color: var(--status-ok-fg); }
+    .strip-link.accept:hover { background: var(--status-ok-bg); }
+    .strip-link.reject { color: var(--status-danger-fg); }
+    .strip-link.reject:hover { background: var(--status-danger-bg); }
+
+    /* ==========================================================================
+       5. CONTINUOUS READING SHEET + 336px MARGINALIA RAIL
+       ========================================================================== */
+    .workspace-split {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      overflow-y: auto;
+      background: var(--bg-app);
+    }
+    .document-sheet {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      min-height: 100%;
+      height: max-content;
+      box-shadow: var(--shadow-xs);
+    }
+    .reading-col {
+      width: 780px;
+      padding: 26px 40px 56px 40px;
+      flex-shrink: 0;
+    }
+    .reading-measure {
+      max-width: var(--reading-width);
+      width: 100%;
+    }
+    .margin-rail {
+      width: var(--margin-rail-width);
+      flex-shrink: 0;
+      background: var(--bg-app);
+      border-left: 1px solid var(--border-subtle);
+      padding: 20px 16px 32px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+    /* Screen 1 uses 1D solver absolute placement inside .margin-rail.aligned-rail */
+    .margin-rail.aligned-rail {
+      display: block;
+      padding: 0;
+    }
+    .margin-rail.aligned-rail > .m-card {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      transition: top 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 140ms ease, box-shadow 140ms ease, opacity 160ms ease;
+    }
+    .margin-rail.aligned-rail > .m-card.is-hidden {
+      display: none;
+    }
+
+    /* ==========================================================================
+       6. DOCUMENT TYPOGRAPHY, INLINE SUGGESTIONS & LIVE CURSORS
+       ========================================================================== */
+    .prose {
+      font-family: var(--font-reading);
+      font-size: 16.5px;
+      line-height: 1.70;
+      color: var(--ink-primary);
+      font-optical-sizing: auto;
+    }
+    .prose h1 {
+      font-family: var(--font-reading);
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px 0;
+      color: var(--ink-primary);
+    }
+    .doc-meta-row {
+      font-family: var(--font-ui);
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .doc-meta-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: var(--r-xs);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+    .prose h2 {
+      font-family: var(--font-reading);
+      font-size: 19.5px;
+      font-weight: 600;
+      line-height: 1.32;
+      letter-spacing: -0.015em;
+      margin: 22px 0 8px 0;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .prose h2 .sec-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+    .prose p { margin: 0 0 14px 0; }
+    .prose code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--bg-code);
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      font-variant-ligatures: none;
+    }
+
+    /* Inline Suggestion Spans */
+    .sug-span {
+      position: relative;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: box-shadow 120ms ease;
+    }
+    .sug-span.hovered,
+    .sug-span:hover {
+      box-shadow: 0 0 0 2px var(--abd);
+    }
+    .sug-ins {
+      background: var(--abg);
+      border-bottom: 2px solid var(--afg);
+      padding: 0 2px;
+      color: var(--ink-primary);
+    }
+    .sug-del {
+      background: var(--abg);
+      color: var(--ink-secondary);
+      text-decoration: line-through;
+      text-decoration-color: var(--afg);
+      text-decoration-thickness: 2px;
+      padding: 0 2px;
+      opacity: 0.72;
+    }
+    .sug-fmt {
+      background: var(--abg);
+      border-bottom: 2px dotted var(--afg);
+      font-weight: 600;
+      padding: 0 2px;
+    }
+    /* Nested Suggestion: Alice (Emerald a1) parent + Bob (Cobalt a2) child */
+    .sug-nested-del {
+      background: linear-gradient(0deg, var(--a1-bg), var(--a2-bg));
+      border-bottom: 2px solid var(--a1-fg);
+      text-decoration: line-through;
+      text-decoration-color: var(--a2-fg);
+      text-decoration-thickness: 2px;
+      color: var(--ink-secondary);
+      padding: 0 2px;
+    }
+    .sug-nested-ins {
+      background: var(--a2-bg);
+      border-bottom: 2px solid var(--a2-fg);
+      box-shadow: inset 0 -4px 0 -2px var(--a1-bd);
+      padding: 0 2px;
+    }
+
+    /* Viewing Mode Clean Baseline */
+    .viewing-clean .sug-ins,
+    .viewing-clean .sug-nested-ins,
+    .viewing-clean .remote-cursor {
+      display: none !important;
+    }
+    .viewing-clean .sug-del,
+    .viewing-clean .sug-nested-del {
+      background: transparent !important;
+      text-decoration: none !important;
+      opacity: 1 !important;
+      color: inherit !important;
+      padding: 0 !important;
+      border-bottom: none !important;
+    }
+    .viewing-clean .sug-fmt {
+      background: transparent !important;
+      border-bottom: none !important;
+      font-weight: 400 !important;
+    }
+
+    /* Comment Anchor */
+    .comment-anchor {
+      background: var(--comment-bg);
+      border-bottom: 2px solid var(--comment-bd);
+      padding: 0 2px;
+      border-radius: 2px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .comment-anchor:hover,
+    .comment-anchor.active {
+      background: var(--comment-bg-focus);
+    }
+
+    /* Live Remote Cursors: Zero Text Occlusion */
+    .remote-cursor {
+      display: inline-block;
+      width: 0;
+      height: 1.12em;
+      border-left: 2px solid var(--acur);
+      vertical-align: -0.14em;
+      position: relative;
+      margin: 0 1px;
+      animation: caretPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes caretPulse {
+      0%, 75%, 100% { opacity: 1; }
+      88% { opacity: 0.42; }
+    }
+    .cursor-flag {
+      position: absolute;
+      bottom: calc(100% + 1px);
+      left: -2px;
+      background: var(--acur);
+      color: var(--cursor-flag-ink);
+      font-family: var(--font-ui);
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 3px 3px 3px 0;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: var(--shadow-xs);
+      letter-spacing: 0.01em;
+      z-index: 12;
+    }
+    /* Flipped below-line cursor flag for trailing lines so overhead words are never covered */
+    .cursor-flag.flag-below {
+      bottom: auto;
+      top: calc(100% + 1px);
+      border-radius: 0 3px 3px 3px;
+    }
+
+    /* Code Block */
+    .doc-codeblock {
+      margin: 12px 0 16px 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.54;
+    }
+    .doc-codebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 12px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+    .doc-codeblock pre {
+      margin: 0;
+      padding: 10px 14px;
+      overflow-x: auto;
+      font-variant-ligatures: none;
+    }
+
+    /* GFM Table */
+    .doc-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px 0;
+      font-family: var(--font-ui);
+      font-size: 12.5px;
+      line-height: 1.45;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+    }
+    .doc-table th, .doc-table td {
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--border-subtle);
+      text-align: left;
+    }
+    .doc-table th {
+      background: var(--bg-subtle);
+      font-weight: 600;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .doc-table tr:last-child td { border-bottom: none; }
+    .doc-table td.num, .doc-table th.num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Task List */
+    .doc-tasklist {
+      list-style: none;
+      margin: 8px 0 0 0;
+      padding: 0;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .doc-tasklist li { display: flex; align-items: center; gap: 9px; color: var(--ink-primary); }
+    .doc-tasklist li.done { color: var(--ink-secondary); }
+    .task-box {
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .task-box.checked {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    /* ==========================================================================
+       7. MARGINALIA CARDS & NESTED SUGGESTIONS
+       ========================================================================== */
+    .m-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 12px;
+      box-shadow: var(--shadow-xs);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      position: relative;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .m-card::before {
+      content: '';
+      position: absolute;
+      left: -17px;
+      top: 16px;
+      width: 16px;
+      height: 1px;
+      background: var(--border-strong);
+      opacity: 0.85;
+    }
+    .m-card.sug-card { border-left: 3px solid var(--afg); }
+    .m-card.comment-card { border-left: 3px solid var(--comment-bd); }
+    .m-card:hover,
+    .m-card.hovered {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .m-card.focused {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1.5px var(--accent-border), var(--shadow-md);
+    }
+    .m-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .m-author { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .m-author-name { font-weight: 600; font-size: 12px; color: var(--ink-primary); white-space: nowrap; }
+    .m-time { font-size: 11px; color: var(--ink-tertiary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .m-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .act-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-page);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-secondary);
+      transition: all 100ms ease;
+    }
+    .act-btn.accept:hover { background: var(--status-ok-bg); border-color: var(--status-ok-bd); color: var(--status-ok-fg); }
+    .act-btn.reject:hover { background: var(--status-danger-bg); border-color: var(--status-danger-bd); color: var(--status-danger-fg); }
+    .m-summary { font-size: 11.5px; line-height: 1.45; color: var(--ink-secondary); }
+    .m-summary strong { color: var(--ink-primary); font-weight: 600; }
+    .diff-pill-del {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 0.5px 4px;
+      border-radius: 3px;
+      background: var(--abg);
+      color: var(--afg);
+      text-decoration: line-through;
+    }
+    .diff-pill-ins {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 0.5px 4px;
+      border-radius: 3px;
+      background: var(--abg);
+      color: var(--afg);
+      font-weight: 500;
+    }
+
+    /* Nested Child Suggestion */
+    .nested-card-wrap {
+      margin-top: 8px;
+      padding-left: 14px;
+      position: relative;
+    }
+    .nested-card-wrap::before {
+      content: '';
+      position: absolute;
+      left: 4px;
+      top: -4px;
+      bottom: 14px;
+      width: 8px;
+      border-left: 1.5px solid var(--border-strong);
+      border-bottom: 1.5px solid var(--border-strong);
+      border-bottom-left-radius: 4px;
+    }
+    .nested-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--afg);
+      border-radius: var(--r-sm);
+      padding: 7px 9px;
+    }
+    .nested-label {
+      font-size: 10.5px;
+      color: var(--ink-tertiary);
+      margin-bottom: 4px;
+    }
+
+    /* Comment Thread Elements */
+    .comment-quote {
+      font-family: var(--font-reading);
+      font-style: italic;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 2px 8px;
+      border-left: 2px solid var(--comment-bd);
+      background: var(--bg-page);
+      border-radius: 0 var(--r-xs) var(--r-xs) 0;
+      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .comment-body { font-size: 12px; line-height: 1.48; color: var(--ink-primary); margin-bottom: 6px; }
+    .mention {
+      display: inline-flex;
+      align-items: center;
+      font-weight: 600;
+      font-size: 11.5px;
+      color: var(--a4-fg);
+      background: var(--a4-bg);
+      padding: 0 5px;
+      border-radius: var(--r-xs);
+    }
+    .mention.m-violet { color: var(--a5-fg); background: var(--a5-bg); }
+    .comment-reply { padding-top: 7px; margin-top: 7px; border-top: 1px solid var(--border-subtle); }
+    .micro-reply-trigger {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ==========================================================================
+       8. SCREEN 2: COMMENT FOCUS + @MENTION POPOVER + RESOLVED DRAWER
+       ========================================================================== */
+    .s2-layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 348px 320px;
+      background: var(--bg-app);
+      overflow: hidden;
+    }
+    .s2-doc-pane {
+      background: var(--bg-page);
+      border-right: 1px solid var(--border-subtle);
+      padding: 26px 36px 40px 40px;
+      overflow-y: auto;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .s2-margin-pane {
+      padding: 20px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .composer-box {
+      margin-top: 8px;
+      background: var(--bg-page);
+      border: 1.5px solid var(--border-focus);
+      border-radius: var(--r-sm);
+      padding: 7px 9px;
+    }
+    .composer-text { font-size: 12px; line-height: 1.48; color: var(--ink-primary); min-height: 34px; }
+    .composer-caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 13px;
+      background: var(--border-focus);
+      vertical-align: -2px;
+      animation: caretPulse 1.1s infinite;
+    }
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--ink-tertiary);
+    }
+    .mention-popover {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-md);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .mention-pop-head {
+      padding: 5px 10px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--ink-tertiary);
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+    }
+    .mention-item {
+      width: 100%;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      font-size: 12px;
+      transition: background 100ms ease;
+    }
+    .mention-item:hover, .mention-item.selected { background: var(--accent-tint); }
+    .mention-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .mention-handle { font-size: 11px; color: var(--ink-tertiary); }
+
+    .resolved-drawer {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .drawer-head {
+      height: 44px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .drawer-list {
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .resolved-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 11px;
+      font-size: 12px;
+    }
+    .resolved-meta {
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 7px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    /* ==========================================================================
+       9. SCREEN 3: SHARE DIALOG OVER LIVE TYPESET EDITOR
+       ========================================================================== */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-scrim);
+      backdrop-filter: blur(3px);
+      -webkit-backdrop-filter: blur(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 60;
+      padding: 20px;
+    }
+    .share-dialog {
+      width: 600px;
+      max-width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+    .dialog-head {
+      padding: 15px 20px 13px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .dialog-title { font-size: 14.5px; font-weight: 700; color: var(--ink-primary); margin: 0 0 2px 0; }
+    .dialog-sub { font-size: 12px; color: var(--ink-tertiary); }
+    .dialog-section { padding: 14px 20px; border-bottom: 1px solid var(--border-subtle); }
+    .dialog-section:last-child { border-bottom: none; }
+    .invite-bar { display: flex; gap: 8px; }
+    .text-input {
+      flex: 1;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-page);
+      font-size: 12.5px;
+      color: var(--ink-primary);
+    }
+    .text-input::placeholder { color: var(--ink-tertiary); }
+    .role-select {
+      height: 32px;
+      padding: 0 24px 0 9px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-page);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, var(--ink-tertiary) 50%), linear-gradient(135deg, var(--ink-tertiary) 50%, transparent 50%);
+      background-position: calc(100% - 12px) 13px, calc(100% - 8px) 13px;
+      background-size: 4px 4px, 4px 4px;
+      background-repeat: no-repeat;
+      cursor: pointer;
+    }
+    .role-select-sm {
+      height: 26px;
+      font-size: 11.5px;
+      background-position: calc(100% - 11px) 10px, calc(100% - 7px) 10px;
+    }
+    .sec-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-tertiary);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .member-list { display: flex; flex-direction: column; gap: 5px; }
+    .member-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+    .member-info { display: flex; align-items: center; gap: 10px; }
+    .member-name { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); }
+    .member-email { font-size: 11.5px; color: var(--ink-tertiary); }
+    .link-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .link-card-top, .link-card-bot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .link-card-bot {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+    }
+    .chk-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .chk-label input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+
+    /* ==========================================================================
+       10. SCREEN 4: VERSION HISTORY & AUTHOR DIFF
+       ========================================================================== */
+    .history-layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 368px;
+      background: var(--bg-app);
+    }
+    .history-canvas {
+      overflow-y: auto;
+      display: flex;
+      justify-content: center;
+      padding: 24px 32px;
+    }
+    .history-sheet {
+      width: 780px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 28px 40px 36px 40px;
+      box-shadow: var(--shadow-xs);
+      height: max-content;
+    }
+    .deleted-block {
+      margin: 12px 0;
+      padding: 9px 13px;
+      border-left: 3px solid var(--a3-fg);
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--a3-bg),
+        var(--a3-bg) 6px,
+        transparent 6px,
+        transparent 12px
+      );
+      border-radius: 0 var(--r-xs) var(--r-xs) 0;
+      color: var(--ink-secondary);
+      text-decoration: line-through;
+      text-decoration-color: var(--a3-fg);
+      font-size: 15px;
+    }
+    .inserted-block {
+      margin: 10px 0;
+      padding-left: 12px;
+      border-left: 3px solid var(--a1-fg);
+    }
+    .timeline-pane {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .timeline-top {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .timeline-list {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ver-item {
+      padding: 10px 12px 10px 26px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      position: relative;
+      cursor: pointer;
+      transition: border-color 120ms ease;
+    }
+    .ver-item::before {
+      content: '';
+      position: absolute;
+      left: 11px;
+      top: 15px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--border-strong);
+    }
+    .ver-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .ver-item.selected::before { background: var(--accent); }
+    .ver-item.signed::before { background: var(--status-ok-fg); }
+    .ver-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .ver-name { font-size: 12.5px; font-weight: 600; color: var(--ink-primary); margin-top: 3px; }
+    .ver-meta { font-size: 11.5px; color: var(--ink-tertiary); margin-top: 4px; display: flex; align-items: center; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    .signoff-marker {
+      margin-top: 7px;
+      padding: 5px 8px;
+      border-radius: var(--r-xs);
+      background: var(--status-ok-bg);
+      border: 1px solid var(--status-ok-bd);
+      color: var(--status-ok-fg);
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ==========================================================================
+       11. SCREEN 5: REVIEW & SIGN-OFF
+       ========================================================================== */
+    .reviewer-banner {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-strong);
+      padding: 9px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      box-shadow: var(--shadow-xs);
+      z-index: 22;
+    }
+    .rb-left, .rb-right { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+    .reviewer-popover {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .reviewer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      border-radius: var(--r-sm);
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+    }
+
+    /* ==========================================================================
+       12. SCREEN 6: RAW MARKDOWN MODE
+       ========================================================================== */
+    .md-info-bar {
+      height: 32px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .cm-workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 336px;
+      background: var(--bg-page);
+    }
+    .cm-editor {
+      overflow-y: auto;
+      padding: 14px 0 28px 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.58;
+      font-variant-ligatures: none;
+    }
+    .cm-line {
+      display: grid;
+      grid-template-columns: 46px 80px minmax(0, 1fr);
+      align-items: baseline;
+      padding: 0 24px 0 0;
+      min-height: 20px;
+      cursor: pointer;
+    }
+    .cm-line:hover { background: var(--bg-subtle); }
+    .cm-line.active-line {
+      background: var(--bg-subtle);
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    .cm-ln {
+      text-align: right;
+      padding-right: 12px;
+      color: var(--ink-tertiary);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      user-select: none;
+    }
+    .cm-gutter-badges {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 8px;
+      user-select: none;
+    }
+    .g-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-family: var(--font-ui);
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: var(--r-xs);
+      font-variant-numeric: tabular-nums;
+    }
+    .g-badge.g-sug { background: var(--a2-bg); color: var(--a2-fg); border: 1px solid var(--a2-bd); }
+    .g-badge.g-sug-em { background: var(--a1-bg); color: var(--a1-fg); border: 1px solid var(--a1-bd); }
+    .g-badge.g-sug-be { background: var(--a4-bg); color: var(--a4-fg); border: 1px solid var(--a4-bd); }
+    .g-badge.g-com { background: var(--comment-bg-focus); color: var(--comment-fg); border: 1px solid var(--comment-bd); }
+    .cm-code { white-space: pre-wrap; word-break: break-word; color: var(--ink-primary); }
+    .syn-h { color: var(--syn-md-h); font-weight: 600; }
+    .syn-p { color: var(--syn-md-punct); }
+    .syn-kw { color: var(--syn-kw); font-weight: 500; }
+    .syn-ty { color: var(--syn-ty); }
+    .syn-fn { color: var(--syn-fn); }
+    .syn-str { color: var(--syn-str); }
+    .syn-num { color: var(--syn-num); }
+    .syn-cm { color: var(--syn-cm); font-style: italic; }
+
+    /* ==========================================================================
+       13. SCREEN 7: DOCS HOME
+       ========================================================================== */
+    .home-wrap { flex: 1; min-height: 0; overflow-y: auto; background: var(--bg-page); }
+    .home-container { max-width: 980px; margin: 0 auto; padding: 28px 32px 44px 32px; }
+    .home-hero { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
+    .home-title { font-family: var(--font-reading); font-size: 28px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 2px 0; }
+    .search-filter-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .search-box {
+      flex: 1;
+      height: 36px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-sm);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--shadow-xs);
+    }
+    .search-box input { flex: 1; border: none; background: transparent; font-size: 13px; outline: none; }
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--ink-tertiary);
+    }
+    .tag-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tag-chip {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 3px 10px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      transition: all 120ms ease;
+    }
+    .tag-chip:hover { border-color: var(--border-strong); color: var(--ink-primary); }
+    .tag-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    .doc-list {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-lg);
+      background: var(--bg-surface);
+      overflow: hidden;
+      box-shadow: var(--shadow-xs);
+    }
+    .doc-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.8fr) 150px 110px 160px 118px;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: background 100ms ease;
+    }
+    .doc-row:last-child { border-bottom: none; }
+    .doc-row:hover { background: var(--bg-page); }
+    .doc-row-head {
+      background: var(--bg-subtle);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-tertiary);
+      padding: 8px 16px;
+      cursor: default;
+    }
+    .doc-row-head:hover { background: var(--bg-subtle); }
+    .doc-row-title { font-weight: 600; font-size: 13px; color: var(--ink-primary); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .doc-row-sub { font-size: 11.5px; color: var(--ink-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .empty-cta-card {
+      margin-top: 14px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: var(--r-lg);
+      padding: 16px 20px;
+      background: var(--bg-app);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    /* ==========================================================================
+       14. SCREEN 8: MOBILE (390x844 PHONE FRAME)
+       ========================================================================== */
+    .mobile-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, var(--bg-page), var(--bg-app) 72%);
+      padding: 6px 24px;
+    }
+    .phone-frame {
+      width: 404px;
+      height: 852px;
+      padding: 7px;
+      border-radius: var(--r-phone);
+      background: #1B1C20;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.30), inset 0 0 0 1.5px rgba(255, 255, 255, 0.14);
+      flex-shrink: 0;
+      position: relative;
+    }
+    .phone-screen {
+      width: 390px;
+      height: 838px;
+      border-radius: 33px;
+      background: var(--bg-page);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      border: 1px solid var(--border-subtle);
+    }
+    .phone-statusbar {
+      height: 34px;
+      padding: 6px 22px 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+      position: relative;
+      font-variant-numeric: tabular-nums;
+    }
+    .phone-island {
+      width: 92px;
+      height: 22px;
+      background: #0B0C0E;
+      border-radius: var(--r-pill);
+      position: absolute;
+      left: 50%;
+      top: 6px;
+      transform: translateX(-50%);
+    }
+    .mob-header {
+      height: 44px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mob-body {
+      flex: 1;
+      padding: 14px 16px;
+      overflow-y: auto;
+      font-family: var(--font-reading);
+      font-size: 16px;
+      line-height: 1.60;
+    }
+    .mob-body h1 { font-size: 21px; line-height: 1.24; margin: 0 0 8px 0; }
+    .mob-body h2 { font-size: 16.5px; margin: 12px 0 5px 0; }
+    .mob-sheet {
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-strong);
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.14);
+      padding: 8px 16px 12px 16px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .sheet-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 0 auto 8px auto; }
+    .mob-touch-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .mob-touch-btn {
+      height: 44px;
+      border-radius: var(--r-md);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--border-strong);
+    }
+    .mob-toolbar {
+      height: 44px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border-subtle);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .mob-home-ind {
+      height: 16px;
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .mob-home-ind span { width: 118px; height: 4px; border-radius: 99px; background: var(--ink-primary); opacity: 0.28; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #18191C;
+      color: #F4F4F5;
+      padding: 8px 14px;
+      border-radius: var(--r-md);
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 2000;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+    .toast button { color: #56C5AE; font-weight: 700; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <!-- INLINE SVG SPRITE: Custom Paraph Brand Mark + UI Icons -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="icon-paraph" viewBox="0 0 20 20" fill="none">
+      <path d="M9.5 3.5H14.5M11.5 3.5V13.5M14.5 3.5V13.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M9.5 3.5C7.1 3.5 5.4 5.0 5.4 7.1C5.4 9.2 7.1 10.6 9.5 10.6H11.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M3.5 16.4C6.8 14.9 11.4 14.8 16.5 16.1" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.2 8.4L6.5 11.7L13 4.6"/>
+    </symbol>
+    <symbol id="icon-x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8"/>
+    </symbol>
+    <symbol id="icon-comment" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 3.8C2.5 3.1 3.1 2.5 3.8 2.5H12.2C12.9 2.5 13.5 3.1 13.5 3.8V10.2C13.5 10.9 12.9 11.5 12.2 11.5H6.2L3.2 13.8V11.5H3.8C3.1 11.5 2.5 10.9 2.5 10.2V3.8Z"/>
+    </symbol>
+    <symbol id="icon-history" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 8A5.5 5.5 0 1 0 4.1 4.1L2.5 5.6"/>
+      <path d="M2.5 2.8V5.6H5.3"/>
+      <path d="M8 5.2V8.2L10.2 9.5"/>
+    </symbol>
+    <symbol id="icon-share" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11.8" cy="3.5" r="1.8"/><circle cx="4.2" cy="8" r="1.8"/><circle cx="11.8" cy="12.5" r="1.8"/>
+      <path d="M5.8 7.1L10.2 4.4M5.8 8.9L10.2 11.6"/>
+    </symbol>
+    <symbol id="icon-edit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10.8 2.6L13.4 5.2L5.6 13H3V10.4L10.8 2.6Z"/>
+    </symbol>
+    <symbol id="icon-suggest" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9.8 2.8L13.2 6.2L6.4 13H3V9.6L9.8 2.8Z"/><path d="M2.5 14.2H13.5"/>
+    </symbol>
+    <symbol id="icon-eye" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1.6 8C2.9 5.1 5.3 3.6 8 3.6C10.7 3.6 13.1 5.1 14.4 8C13.1 10.9 10.7 12.4 8 12.4C5.3 12.4 2.9 10.9 1.6 8Z"/>
+      <circle cx="8" cy="8" r="1.9"/>
+    </symbol>
+    <symbol id="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="8" cy="8" r="2.8"/>
+      <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4"/>
+    </symbol>
+    <symbol id="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8A5.5 5.5 0 1 0 13.2 9.8Z"/>
+    </symbol>
+    <symbol id="icon-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.6 13.6"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <path d="M8 3.2V12.8M3.2 8H12.8"/>
+    </symbol>
+    <symbol id="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/>
+      <path d="M10.5 5.5V3.8C10.5 3.1 9.9 2.5 9.2 2.5H3.8C3.1 2.5 2.5 3.1 2.5 3.8V9.2C2.5 9.9 3.1 10.5 3.8 10.5H5.5"/>
+    </symbol>
+    <symbol id="icon-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <path d="M6.6 9.4L9.4 6.6M5.2 10.8L4.1 11.9A2.2 2.2 0 0 1 1.0 8.8L3.2 6.6A2.2 2.2 0 0 1 6.3 6.6M10.8 5.2L11.9 4.1A2.2 2.2 0 0 1 15.0 7.2L12.8 9.4A2.2 2.2 0 0 1 9.7 9.4"/>
+    </symbol>
+    <symbol id="icon-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.2 5.5H10.2A3.3 3.3 0 1 1 10.2 12.1H5.5"/><path d="M5.6 3.1L3.2 5.5L5.6 7.9"/>
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2L13 4V7.8C13 11 10.9 13.2 8 14.2C5.1 13.2 3 11 3 7.8V4L8 2Z"/><path d="M5.8 8.1L7.3 9.6L10.4 6.4"/>
+    </symbol>
+    <symbol id="icon-alert" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2.4L14 13H2L8 2.4Z"/><path d="M8 6.6V9.4M8 11.3H8.01"/>
+    </symbol>
+    <symbol id="icon-arrow-left" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12.8 8H3.2M6.8 4.4L3.2 8L6.8 11.6"/>
+    </symbol>
+    <symbol id="icon-chevron-left" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 3.8L5.8 8L10 12.2"/>
+    </symbol>
+    <symbol id="icon-chevron-right" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 3.8L10.2 8L6 12.2"/>
+    </symbol>
+    <symbol id="icon-arrow-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 12.5V3.5M4.5 7L8 3.5L11.5 7"/>
+    </symbol>
+    <symbol id="icon-arrow-down" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 3.5V12.5M4.5 9L8 12.5L11.5 9"/>
+    </symbol>
+    <symbol id="icon-undo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 6H9.8A3.2 3.2 0 1 1 9.8 12.4H6.5"/><path d="M5.8 3.6L3.4 6L5.8 8.4"/>
+    </symbol>
+    <symbol id="icon-redo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12.5 6H6.2A3.2 3.2 0 1 0 6.2 12.4H9.5"/><path d="M10.2 3.6L12.6 6L10.2 8.4"/>
+    </symbol>
+    <symbol id="icon-table" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.5"/>
+      <line x1="2.2" y1="6.5" x2="13.8" y2="6.5"/><line x1="2.2" y1="9.8" x2="13.8" y2="9.8"/><line x1="7.5" y1="3" x2="7.5" y2="13"/>
+    </symbol>
+    <symbol id="icon-code" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5.4 4.8L2.2 8L5.4 11.2M10.6 4.8L13.8 8L10.6 11.2"/>
+    </symbol>
+    <symbol id="icon-list-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 4.8L4 6.3L6.5 3.6M8.2 5H13.5M2.5 10.8L4 12.3L6.5 9.6M8.2 11H13.5"/>
+    </symbol>
+    <symbol id="icon-upload" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 10.5V3M5 5.8L8 2.8L11 5.8M2.8 11.5V12.8H13.2V11.5"/>
+    </symbol>
+  </svg>
+
+  <!-- PROTOTYPE SWITCHER BAR -->
+  <nav class="proto-bar" aria-label="Prototype screen switcher">
+    <div class="proto-brand">
+      <span class="dot"></span>
+      <span>PARAPH · EDITORIAL PROOF</span>
+    </div>
+    <div class="proto-tabs" role="tablist">
+      <button class="proto-tab active" role="tab" aria-selected="true" data-screen="1"><span class="proto-num">01</span>Suggesting mode</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="2"><span class="proto-num">02</span>Comment focus</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="3"><span class="proto-num">03</span>Share dialog</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="4"><span class="proto-num">04</span>Version history</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="5"><span class="proto-num">05</span>Review &amp; sign-off</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="6"><span class="proto-num">06</span>Raw Markdown</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="7"><span class="proto-num">07</span>Docs home</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="8"><span class="proto-num">08</span>Mobile</button>
+    </div>
+    <div>
+      <button class="theme-toggle" id="themeToggle" type="button" title="Toggle theme (T)">
+        <svg class="icon icon-sm" id="themeIcon"><use href="#icon-moon"/></svg>
+        <span id="themeLabel">Dark theme</span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="stage">
+    <!-- ======================================================================
+         SCREEN 01: DOCUMENT, SUGGESTING MODE
+         ====================================================================== -->
+    <section class="screen active" id="screen-1" aria-label="Document in Suggesting mode">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7" title="Docs home">
+            <svg class="icon icon-lg"><use href="#icon-paraph"/></svg>
+            <span>Paraph</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input" tabindex="0">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster" aria-label="Active collaborators">
+            <span class="avatar a3 avatar-live" title="Maya Lin (Owner)">ML</span>
+            <span class="avatar a1 avatar-live" title="Alice Park (Suggesting)">AP</span>
+            <span class="avatar a2 avatar-live" title="Bob Chen (Suggesting)">BC</span>
+            <span class="avatar a4" title="Alex Rivera (Approved v7)">AR</span>
+          </div>
+          <button class="btn btn-ghost" type="button" data-goto="4">
+            <svg class="icon"><use href="#icon-history"/></svg><span>History</span>
+          </button>
+          <button class="btn btn-ghost" type="button" data-goto="2">
+            <svg class="icon"><use href="#icon-comment"/></svg><span>Comments</span><span class="count-pill">2</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3">
+            <svg class="icon"><use href="#icon-share"/></svg><span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="editor-toolbar" role="toolbar" aria-label="Formatting and mode">
+        <div class="tool-group">
+          <button class="tool-btn" type="button" title="Undo"><svg class="icon"><use href="#icon-undo"/></svg></button>
+          <button class="tool-btn" type="button" title="Redo"><svg class="icon"><use href="#icon-redo"/></svg></button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button">Paragraph ▾</button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button"><strong>B</strong></button>
+          <button class="tool-btn" type="button"><em>I</em></button>
+          <button class="tool-btn" type="button"><s>S</s></button>
+          <button class="tool-btn" type="button" title="Inline code"><svg class="icon"><use href="#icon-code"/></svg></button>
+          <button class="tool-btn" type="button" title="Link"><svg class="icon"><use href="#icon-link"/></svg></button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button">H1</button>
+          <button class="tool-btn" type="button">H2</button>
+          <button class="tool-btn" type="button" title="Task list"><svg class="icon"><use href="#icon-list-check"/></svg></button>
+          <button class="tool-btn" type="button" title="Table"><svg class="icon"><use href="#icon-table"/></svg></button>
+        </div>
+        <div class="tool-group" style="gap:10px;">
+          <div class="seg-group" role="group" aria-label="Editor surface">
+            <button class="seg-btn active" type="button">Rich</button>
+            <button class="seg-btn" type="button" data-goto="6">Markdown</button>
+          </div>
+          <div class="seg-group" role="group" aria-label="Interaction mode" id="s1ModeGroup">
+            <button class="seg-btn" type="button" data-mode="editing"><svg class="icon icon-sm"><use href="#icon-edit"/></svg>Editing</button>
+            <button class="seg-btn mode-suggesting active" type="button" data-mode="suggesting"><svg class="icon icon-sm"><use href="#icon-suggest"/></svg>Suggesting</button>
+            <button class="seg-btn" type="button" data-mode="viewing"><svg class="icon icon-sm"><use href="#icon-eye"/></svg>Viewing</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="review-strip">
+        <div class="review-strip-left">
+          <span class="sug-summary-label">
+            <span class="sug-pulse"></span>
+            <span id="s1SugCount">3 suggestions</span>
+          </span>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link" type="button" id="s1PrevSug"><svg class="icon icon-sm"><use href="#icon-arrow-up"/></svg>Prev</button>
+          <button class="strip-link" type="button" id="s1NextSug"><svg class="icon icon-sm"><use href="#icon-arrow-down"/></svg>Next</button>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link accept" type="button" id="s1AcceptAll"><svg class="icon icon-sm"><use href="#icon-check"/></svg>Accept all</button>
+          <button class="strip-link reject" type="button" id="s1RejectAll"><svg class="icon icon-sm"><use href="#icon-x"/></svg>Reject all</button>
+        </div>
+        <div class="review-strip-right">
+          <span style="color:var(--status-ok-fg);font-weight:600;display:inline-flex;align-items:center;gap:5px;">
+            <svg class="icon icon-sm"><use href="#icon-shield"/></svg>Alex Rivera signed v7
+          </span>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link" type="button" data-goto="5">Review &amp; sign-off →</button>
+        </div>
+      </div>
+
+      <div class="workspace-split" id="s1Scroll">
+        <div class="document-sheet">
+          <article class="reading-col" id="s1Article">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">#storage</span>
+                <span><strong>Owner:</strong> Maya Lin</span>
+                <span>·</span>
+                <span><strong>Reviewers:</strong> Alex Rivera, Alice Park</span>
+                <span>·</span>
+                <span class="tabular">Updated 1m ago</span>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Paraph persists every room as an append-only Loro update log on
+                <span class="sug-span a2" id="anchor-bob-replace" data-sug="s-bob-replace"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span><span class="remote-cursor a2" aria-label="Bob Chen cursor"><span class="cursor-flag">Bob Chen</span></span>
+                via <code>sqlx</code>, keeping full collaborative history inside a single static Rust binary with zero external broker dependencies.
+              </p>
+
+              <p>
+                Active <code>axum</code> WebSocket rooms coalesce incoming Loro deltas inside a
+                <span class="comment-anchor active" id="anchor-maya-wal" data-sug="c-maya-wal">250ms WAL batch window</span>
+                before flushing frames to durable storage. Single-host homelab installs run embedded SQLite in WAL mode using the identical <code>EventStore</code> trait.
+              </p>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <p>
+                Background compaction workers seal periodic
+                <span class="sug-span sug-fmt a4" id="anchor-alex-fmt" data-sug="s-alex-fmt">byte-deterministic Loro snapshots</span>
+                so state-vector hashes match across Linux and macOS nodes and shallow checkouts stay bounded.
+              </p>
+
+              <p>
+                Operators stream hot backups without pausing active rooms.
+                <span class="sug-span sug-ins a1" id="anchor-alice-ins" data-sug="s-alice-ins">Automated nightly <code>pg_dump</code> verification drills run <span class="sug-span sug-nested-del" data-sug="s-bob-nested">monthly</span><span class="sug-span sug-nested-ins a2" data-sug="s-bob-nested">weekly</span> against off-host object storage.</span><span class="remote-cursor a1" aria-label="Alice Park cursor"><span class="cursor-flag flag-below">Alice Park</span></span>
+              </p>
+
+              <div class="doc-codeblock">
+                <div class="doc-codebar">
+                  <span>rust · crates/paraph-server/src/store.rs</span>
+                  <span>sqlx + loro-crdt</span>
+                </div>
+                <pre><code><span class="syn-kw">#[async_trait]</span>
+<span class="syn-kw">pub trait</span> <span class="syn-ty">EventStore</span>: <span class="syn-ty">Send</span> + <span class="syn-ty">Sync</span> {
+    <span class="syn-kw">async fn</span> <span class="syn-fn">append_batch</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, ops: &amp;[<span class="syn-ty">Bytes</span>]) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt;;
+    <span class="syn-kw">async fn</span> <span class="syn-fn">compact</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, snap: <span class="syn-ty">Bytes</span>, vv: [<span class="syn-ty">u8</span>; <span class="syn-num">32</span>]) -&gt; <span class="syn-ty">Result</span>&lt;()&gt;;
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Engine Trade-offs</h2>
+
+              <table class="doc-table">
+                <thead>
+                  <tr>
+                    <th>Storage Backend</th>
+                    <th class="num">Write p99</th>
+                    <th class="num">10k-op Snapshot</th>
+                    <th class="num">Idle RSS</th>
+                    <th>Static musl</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>PostgreSQL 16</strong> (<code>sqlx</code>)</td>
+                    <td class="num">0.9 ms</td>
+                    <td class="num">11 ms</td>
+                    <td class="num">24 MB</td>
+                    <td>Yes (pure Rust)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>SQLite 3.47</strong> (WAL mode)</td>
+                    <td class="num">0.3 ms</td>
+                    <td class="num">14 ms</td>
+                    <td class="num">19 MB</td>
+                    <td>Yes (bundled)</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <h2><span class="sec-num">04</span>v1 Rollout Checklist</h2>
+              <ul class="doc-tasklist">
+                <li class="done">
+                  <span class="task-box checked"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg></span>
+                  <span>Verify <code>loro-crdt</code> 1.18 shallow snapshot parity across server and WASM</span>
+                </li>
+                <li class="done">
+                  <span class="task-box checked"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg></span>
+                  <span>Validate Suggest-role CRDT transaction rules in shared Rust crate</span>
+                </li>
+                <li>
+                  <span class="task-box"></span>
+                  <span>Benchmark ZFS <code>recordsize=16K</code> WAL fsync latency before RC1</span>
+                </li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- 336px Marginalia Rail: Positioned by 1D Non-Overlapping Interval Solver -->
+          <aside class="margin-rail aligned-rail" id="s1MarginRail" aria-label="Suggestions and comments margin">
+            <div class="m-card sug-card a2" data-anchor-id="anchor-bob-replace" data-sug-card="s-bob-replace">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a2">BC</span>
+                  <span class="m-author-name">Bob Chen</span>
+                  <span class="m-time">· 2m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" data-resolve-card="s-bob-replace" data-resolve-action="Accepted" title="Accept"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" data-resolve-card="s-bob-replace" data-resolve-action="Rejected" title="Reject"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Replace:</strong>
+                <span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span>
+              </div>
+              <div class="micro-reply-trigger">
+                <span>“PG 16 bulk WAL writes cut p99 by 38%.”</span>
+                <span style="font-weight:600;">Reply</span>
+              </div>
+            </div>
+
+            <div class="m-card comment-card" data-anchor-id="anchor-maya-wal" data-sug-card="c-maya-wal">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a3">ML</span>
+                  <span class="m-author-name">Maya Lin</span>
+                  <span class="m-time">· 14m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="btn btn-sm" type="button" style="height:22px;padding:0 7px;font-size:11px;" data-resolve-card="c-maya-wal" data-resolve-action="Resolved">
+                    <svg class="icon icon-sm"><use href="#icon-check"/></svg>Resolve
+                  </button>
+                </div>
+              </div>
+              <div class="comment-quote">“250ms WAL batch window”</div>
+              <div class="comment-body">
+                Should <span class="mention">@Alex Rivera</span> confirm whether 250ms meets our RPO target if a container OOMs mid-burst?
+              </div>
+              <div class="comment-reply">
+                <div class="m-author" style="margin-bottom:4px;">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <span class="m-author-name">Alex Rivera</span>
+                  <span class="m-time">· 9m ago</span>
+                </div>
+                <div class="comment-body" style="margin-bottom:0;">
+                  Yes, IndexedDB buffers local Loro updates, so reconnect replays any un-flushed sub-250ms tail cleanly.
+                </div>
+              </div>
+              <div class="micro-reply-trigger" style="cursor:pointer;" data-goto="2">
+                <span>Reply or @mention…</span>
+                <span style="color:var(--accent);font-weight:600;">Focus thread →</span>
+              </div>
+            </div>
+
+            <div class="m-card sug-card a4" data-anchor-id="anchor-alex-fmt" data-sug-card="s-alex-fmt">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <span class="m-author-name">Alex Rivera</span>
+                  <span class="m-time">· 6m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" data-resolve-card="s-alex-fmt" data-resolve-action="Accepted" title="Accept"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" data-resolve-card="s-alex-fmt" data-resolve-action="Rejected" title="Reject"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Format:</strong> Add <code>Bold</code> on “byte-deterministic Loro snapshots”
+              </div>
+            </div>
+
+            <div class="m-card sug-card a1" data-anchor-id="anchor-alice-ins" data-sug-card="s-alice-ins">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a1">AP</span>
+                  <span class="m-author-name">Alice Park</span>
+                  <span class="m-time">· 4m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" data-resolve-card="s-alice-ins" data-resolve-action="Accepted" title="Accept"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" data-resolve-card="s-alice-ins" data-resolve-action="Rejected" title="Reject"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Add sentence:</strong> <span class="diff-pill-ins">“Automated nightly pg_dump verification drills…”</span>
+              </div>
+              <div class="nested-card-wrap" data-sug-card="s-bob-nested">
+                <div class="nested-card a2">
+                  <div class="nested-label">↳ Inside Alice’s suggestion</div>
+                  <div class="m-card-head" style="margin-bottom:4px;">
+                    <div class="m-author">
+                      <span class="avatar avatar-sm a2">BC</span>
+                      <span class="m-author-name">Bob Chen</span>
+                      <span class="m-time">· 1m ago</span>
+                    </div>
+                    <div class="m-actions">
+                      <button class="act-btn accept" type="button" data-toast="Merged Bob's edit into Alice's suggestion" title="Merge"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                      <button class="act-btn reject" type="button" data-toast="Reverted nested edit to 'monthly'" title="Revert"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="m-summary">
+                    <strong>Replace:</strong> <span class="diff-pill-del">monthly</span> → <span class="diff-pill-ins">weekly</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 02: COMMENT FOCUS + @MENTION POPOVER + RESOLVED DRAWER
+         ====================================================================== -->
+    <section class="screen" id="screen-2" aria-label="Focused comment thread and resolved drawer">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-paraph"/></svg><span>Paraph</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a3 avatar-live">ML</span>
+            <span class="avatar a1 avatar-live">AP</span>
+            <span class="avatar a2 avatar-live">BC</span>
+          </div>
+          <button class="btn" type="button" style="border-color:var(--accent);color:var(--accent);">
+            <svg class="icon"><use href="#icon-comment"/></svg><span>2 open · 4 resolved</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3">
+            <svg class="icon"><use href="#icon-share"/></svg><span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="s2-layout">
+        <div class="s2-doc-pane">
+          <div class="reading-measure prose">
+            <h1>RFC-012: Storage engine for event history</h1>
+            <div class="doc-meta-row">
+              <span class="doc-meta-tag">#rfc</span>
+              <span class="doc-meta-tag">#storage</span>
+              <span><strong>Owner:</strong> Maya Lin</span>
+              <span>·</span>
+              <span>Thread <code>#thr_01J9WAL</code></span>
+            </div>
+
+            <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+            <p>
+              Paraph persists every room as an append-only Loro update log on
+              <span class="sug-span a2"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span>
+              via <code>sqlx</code>, keeping full collaborative history inside a single static Rust binary.
+            </p>
+            <p>
+              Active <code>axum</code> WebSocket rooms coalesce incoming Loro deltas inside a
+              <span class="comment-anchor active" style="box-shadow:0 0 0 2px var(--comment-bd);">250ms WAL batch window</span>
+              before flushing frames to durable storage. Single-host homelab installs run embedded SQLite in WAL mode using the identical <code>EventStore</code> trait.
+            </p>
+
+            <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+            <div class="doc-codeblock">
+              <div class="doc-codebar"><span>rust · crates/paraph-server/src/room.rs</span><span>Loro stable cursors</span></div>
+              <pre><code><span class="syn-cm">// Comment anchors bind to Loro stable cursors, never raw byte offsets.</span>
+<span class="syn-kw">pub async fn</span> <span class="syn-fn">flush_wal</span>(&amp;<span class="syn-kw">mut self</span>) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt; {
+    <span class="syn-kw">let</span> batch = <span class="syn-kw">self</span>.pending.<span class="syn-fn">drain_max</span>(<span class="syn-num">200</span>);
+    <span class="syn-kw">self</span>.store.<span class="syn-fn">append_batch</span>(<span class="syn-kw">self</span>.doc_id, &amp;batch).<span class="syn-kw">await</span>
+}</code></pre>
+            </div>
+
+            <h2><span class="sec-num">03</span>Storage Notes</h2>
+            <p>
+              Under sustained 20-editor keystroke replay, <span class="comment-anchor">ZFS datasets with 128K default recordsize</span> amplify small SQLite WAL frame writes by 3.4× unless tuned to 16K.
+            </p>
+          </div>
+        </div>
+
+        <aside class="s2-margin-pane" aria-label="Focused comment thread">
+          <div class="m-card comment-card focused">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a3">ML</span>
+                <span class="m-author-name">Maya Lin</span>
+                <span class="m-time">· 14m ago</span>
+              </div>
+              <button class="btn btn-sm" type="button" data-toast="Resolved thread and moved to history">
+                <svg class="icon icon-sm"><use href="#icon-check"/></svg><span>Resolve</span>
+              </button>
+            </div>
+            <div class="comment-quote">“250ms WAL batch window”</div>
+            <div class="comment-body">
+              Should <span class="mention">@Alex Rivera</span> confirm whether 250ms meets our RPO target if a container OOMs mid-burst?
+            </div>
+            <div class="comment-reply">
+              <div class="m-author" style="margin-bottom:4px;">
+                <span class="avatar avatar-sm a4">AR</span>
+                <span class="m-author-name">Alex Rivera</span>
+                <span class="m-time">· 9m ago</span>
+              </div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Yes, IndexedDB buffers local Loro updates, so reconnect replays any un-flushed sub-250ms tail cleanly.
+              </div>
+            </div>
+            <div class="comment-reply">
+              <div class="m-author" style="margin-bottom:4px;">
+                <span class="avatar avatar-sm a2">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· 4m ago</span>
+              </div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Benchmarked on NVMe: dropping from 250ms to 50ms triples <code>fdatasync</code> calls with negligible gain.
+              </div>
+            </div>
+
+            <div class="composer-box">
+              <div class="composer-text" id="s2ComposerText">
+                Makes sense. Looping in <span class="mention m-violet">@pr</span><span class="composer-caret"></span>
+              </div>
+              <div class="composer-foot">
+                <span>Markdown · <code>@mention</code></span>
+                <button class="btn btn-sm btn-primary" type="button" data-toast="Reply posted">Reply ↵</button>
+              </div>
+            </div>
+
+            <div class="mention-popover" role="listbox" aria-label="Mention collaborator">
+              <div class="mention-pop-head">
+                <span>MEMBERS</span>
+                <span>↑↓ · ↵</span>
+              </div>
+              <button class="mention-item selected" type="button" role="option" aria-selected="true" data-mention="Priya Nair">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a5">PN</span>
+                  <div>
+                    <div style="font-weight:600;color:var(--ink-primary);">Priya Nair</div>
+                    <div class="mention-handle">@priya · Database SRE</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Comment</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Alex Rivera">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <div>
+                    <div style="font-weight:600;">Alex Rivera</div>
+                    <div class="mention-handle">@alex · Principal SRE</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Edit</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Alice Park">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a1">AP</span>
+                  <div>
+                    <div style="font-weight:600;">Alice Park</div>
+                    <div class="mention-handle">@alice · Storage Lead</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Suggest</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Jonas Lind">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a8">JL</span>
+                  <div>
+                    <div style="font-weight:600;">Jonas Lind</div>
+                    <div class="mention-handle">@jonas · OIDC directory</div>
+                  </div>
+                </div>
+                <span class="badge badge-review" style="font-size:10px;">No access</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="m-card comment-card" style="opacity:0.86;">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a1">AP</span>
+                <span class="m-author-name">Alice Park</span>
+                <span class="m-time">· 31m ago</span>
+              </div>
+              <span class="count-pill">2 replies</span>
+            </div>
+            <div class="comment-quote">“ZFS datasets with 128K default recordsize”</div>
+            <div class="comment-body" style="margin-bottom:0;">
+              Added <code>recordsize=16K</code> note to the operator runbook.
+            </div>
+          </div>
+        </aside>
+
+        <aside class="resolved-drawer" aria-label="Resolved comments drawer">
+          <div class="drawer-head">
+            <div style="display:flex;align-items:center;gap:7px;">
+              <svg class="icon"><use href="#icon-check"/></svg>
+              <span>Resolved</span>
+              <span class="count-pill">4</span>
+            </div>
+          </div>
+          <div class="drawer-list">
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a4">AR</span>
+                <span class="m-author-name">Alex Rivera</span>
+                <span class="m-time">· 1h ago</span>
+              </div>
+              <div class="comment-quote">“embedded SQLite in WAL mode”</div>
+              <div class="comment-body" style="margin-bottom:4px;">
+                Did we set <code>busy_timeout = 5000</code> in the <code>sqlx</code> pool options?
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-secondary);">
+                <strong>Maya Lin:</strong> Configured on pool init.
+              </div>
+              <div class="resolved-meta">
+                <span>Resolved by Maya · 48m</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened thread at Loro cursor">Reopen</button>
+              </div>
+            </div>
+
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a2">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· 3h ago</span>
+              </div>
+              <div class="comment-quote">“WITHOUT ROWID shadow chunks” · <em>Anchor deleted</em></div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Removed the custom chunk splitter since snapshots stay under 64 KB.
+              </div>
+              <div class="resolved-meta">
+                <span>Resolved by Bob · 2h</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened as document-level note">Reopen</button>
+              </div>
+            </div>
+
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a5">PN</span>
+                <span class="m-author-name">Priya Nair</span>
+                <span class="m-time">· Yesterday</span>
+              </div>
+              <div class="comment-quote">“shallow snapshots”</div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Confirmed memory overhead is &lt;3.2 MB for a 20k-character RFC.
+              </div>
+              <div class="resolved-meta">
+                <span>Resolved by Alice · Yesterday</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened thread">Reopen</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 03: SHARE DIALOG OVER LIVE TYPESET DOCUMENT (FLAW 3 FIXED)
+         ====================================================================== -->
+    <section class="screen" id="screen-3" aria-label="Share document dialog">
+      <!-- Real Typeset RFC-012 Editor Behind Modal Scrim -->
+      <header class="app-header" aria-hidden="true">
+        <div class="header-left">
+          <span class="brand-btn"><svg class="icon icon-lg"><use href="#icon-paraph"/></svg><span>Paraph</span></span>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a3 avatar-live">ML</span><span class="avatar a1 avatar-live">AP</span><span class="avatar a2 avatar-live">BC</span>
+          </div>
+          <span class="btn btn-ghost"><svg class="icon"><use href="#icon-history"/></svg>History</span>
+          <span class="btn btn-ghost"><svg class="icon"><use href="#icon-comment"/></svg>Comments</span>
+          <span class="btn btn-primary"><svg class="icon"><use href="#icon-share"/></svg>Share</span>
+        </div>
+      </header>
+      <div class="editor-toolbar" aria-hidden="true">
+        <div class="tool-group">
+          <span class="tool-btn"><svg class="icon"><use href="#icon-undo"/></svg></span>
+          <span class="tool-btn"><svg class="icon"><use href="#icon-redo"/></svg></span>
+          <span class="tool-divider"></span>
+          <span class="tool-btn">Paragraph ▾</span>
+          <span class="tool-divider"></span>
+          <span class="tool-btn"><strong>B</strong></span>
+          <span class="tool-btn"><em>I</em></span>
+          <span class="tool-btn"><s>S</s></span>
+          <span class="tool-btn"><svg class="icon"><use href="#icon-code"/></svg></span>
+        </div>
+        <div class="tool-group" style="gap:10px;">
+          <div class="seg-group"><span class="seg-btn active">Rich</span><span class="seg-btn">Markdown</span></div>
+          <div class="seg-group"><span class="seg-btn">Editing</span><span class="seg-btn mode-suggesting active">Suggesting</span><span class="seg-btn">Viewing</span></div>
+        </div>
+      </div>
+      <div class="review-strip" aria-hidden="true">
+        <div class="review-strip-left">
+          <span class="sug-summary-label"><span class="sug-pulse"></span>3 suggestions</span>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <span class="strip-link accept">Accept all</span>
+          <span class="strip-link reject">Reject all</span>
+        </div>
+        <div class="review-strip-right">
+          <span style="color:var(--status-ok-fg);font-weight:600;">Alex Rivera signed v7</span>
+        </div>
+      </div>
+      <div class="workspace-split" aria-hidden="true">
+        <div class="document-sheet">
+          <article class="reading-col">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">#rfc</span><span class="doc-meta-tag">#storage</span>
+                <span><strong>Owner:</strong> Maya Lin</span><span>·</span><span>Updated 1m ago</span>
+              </div>
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Paraph persists every room as an append-only Loro update log on
+                <span class="sug-span a2"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span>
+                via <code>sqlx</code>, keeping full collaborative history inside a single static Rust binary with zero external broker dependencies.
+              </p>
+              <p>
+                Active <code>axum</code> WebSocket rooms coalesce incoming Loro deltas inside a
+                <span class="comment-anchor active">250ms WAL batch window</span>
+                before flushing frames to durable storage.
+              </p>
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar"><span>rust · crates/paraph-server/src/store.rs</span><span>sqlx + loro-crdt</span></div>
+                <pre><code><span class="syn-kw">pub trait</span> <span class="syn-ty">EventStore</span>: <span class="syn-ty">Send</span> + <span class="syn-ty">Sync</span> {
+    <span class="syn-kw">async fn</span> <span class="syn-fn">append_batch</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, ops: &amp;[<span class="syn-ty">Bytes</span>]) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt;;
+    <span class="syn-kw">async fn</span> <span class="syn-fn">compact</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, snap: <span class="syn-ty">Bytes</span>, vv: [<span class="syn-ty">u8</span>; <span class="syn-num">32</span>]) -&gt; <span class="syn-ty">Result</span>&lt;()&gt;;
+}</code></pre>
+              </div>
+            </div>
+          </article>
+          <aside class="margin-rail">
+            <div class="m-card sug-card a2" style="margin-top:86px;">
+              <div class="m-card-head"><div class="m-author"><span class="avatar avatar-sm a2">BC</span><span class="m-author-name">Bob Chen</span><span class="m-time">· 2m</span></div></div>
+              <div class="m-summary"><strong>Replace:</strong> <span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span></div>
+            </div>
+            <div class="m-card comment-card" style="margin-top:16px;">
+              <div class="m-card-head"><div class="m-author"><span class="avatar avatar-sm a3">ML</span><span class="m-author-name">Maya Lin</span><span class="m-time">· 14m</span></div></div>
+              <div class="comment-quote">“250ms WAL batch window”</div>
+              <div class="comment-body">Should @Alex Rivera confirm whether 250ms meets our RPO target?</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Modal Scrim + Share Dialog -->
+      <div class="modal-overlay">
+        <div class="share-dialog" role="dialog" aria-modal="true" aria-labelledby="shareDialogTitle">
+          <div class="dialog-head">
+            <div>
+              <h2 class="dialog-title" id="shareDialogTitle">Share “RFC-012: Storage engine for event history”</h2>
+              <div class="dialog-sub">OIDC directory: <code>auth.lattice.lan</code></div>
+            </div>
+            <button class="btn btn-icon btn-ghost" type="button" data-goto="1" aria-label="Close">
+              <svg class="icon"><use href="#icon-x"/></svg>
+            </button>
+          </div>
+
+          <div class="dialog-section">
+            <div class="sec-heading"><span>Invite people</span></div>
+            <div class="invite-bar">
+              <input class="text-input" type="text" placeholder="Name or email…" value="elena@lattice.dev" aria-label="Invite by name or email" />
+              <select class="role-select" aria-label="Role">
+                <option value="edit">Edit</option>
+                <option value="suggest" selected>Suggest</option>
+                <option value="comment">Comment</option>
+                <option value="view">View</option>
+              </select>
+              <button class="btn btn-primary" type="button" style="height:32px;padding:0 14px;" data-toast="Invited elena@lattice.dev (Suggest)">Invite</button>
+            </div>
+          </div>
+
+          <div class="dialog-section">
+            <div class="sec-heading"><span>People with access (5)</span></div>
+            <div class="member-list">
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a3">ML</span>
+                  <div>
+                    <div class="member-name">Maya Lin <span style="color:var(--ink-tertiary);font-weight:400;">(you)</span></div>
+                    <div class="member-email">maya@lattice.dev</div>
+                  </div>
+                </div>
+                <span class="badge" style="padding:3px 10px;">Owner</span>
+              </div>
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a4">AR</span>
+                  <div>
+                    <div class="member-name">Alex Rivera</div>
+                    <div class="member-email">alex@lattice.dev</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Alex Rivera role">
+                  <option selected>Edit</option><option>Suggest</option><option>Comment</option><option>View</option>
+                </select>
+              </div>
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a2">BC</span>
+                  <div>
+                    <div class="member-name">Bob Chen</div>
+                    <div class="member-email">bob@lattice.dev</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Bob Chen role">
+                  <option>Edit</option><option selected>Suggest</option><option>Comment</option><option>View</option>
+                </select>
+              </div>
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a5">PN</span>
+                  <div>
+                    <div class="member-name">Priya Nair</div>
+                    <div class="member-email">priya@lattice.dev</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Priya Nair role">
+                  <option>Edit</option><option>Suggest</option><option selected>Comment</option><option>View</option>
+                </select>
+              </div>
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a6">SO</span>
+                  <div>
+                    <div class="member-name">Samir Okafor</div>
+                    <div class="member-email">samir@lattice.dev</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Samir Okafor role">
+                  <option>Edit</option><option>Suggest</option><option>Comment</option><option selected>View</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="dialog-section">
+            <div class="sec-heading">
+              <span>Share links</span>
+              <button class="btn btn-sm" type="button" data-toast="Created new share link"><svg class="icon icon-sm"><use href="#icon-plus"/></svg>New link</button>
+            </div>
+            <div class="link-card">
+              <div class="link-card-top">
+                <div style="display:flex;align-items:center;gap:7px;">
+                  <svg class="icon" style="color:var(--accent);"><use href="#icon-link"/></svg>
+                  <strong style="font-size:12.5px;">External Storage Reviewers</strong>
+                  <code style="font-family:var(--font-mono);font-size:11px;color:var(--ink-tertiary);">/s/prph_8k2p…9x</code>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <select class="role-select role-select-sm" aria-label="Link 1 role">
+                    <option>Edit</option><option selected>Suggest</option><option>Comment</option><option>View</option>
+                  </select>
+                  <select class="role-select role-select-sm" aria-label="Link 1 expiry">
+                    <option>24 hours</option><option selected>7 days</option><option>30 days</option><option>Never</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bot">
+                <label class="chk-label"><input type="checkbox" checked /><span>Require OIDC login</span></label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn btn-sm" type="button" data-copy="https://docs.lattice.lan/s/prph_8k2p9x4f"><svg class="icon icon-sm"><use href="#icon-copy"/></svg><span>Copy link</span></button>
+                  <button class="strip-link reject" type="button" style="font-size:11.5px;" data-toast="Revoked share link">Revoke</button>
+                </div>
+              </div>
+            </div>
+            <div class="link-card">
+              <div class="link-card-top">
+                <div style="display:flex;align-items:center;gap:7px;">
+                  <svg class="icon" style="color:var(--ink-tertiary);"><use href="#icon-link"/></svg>
+                  <strong style="font-size:12.5px;">Read-only Broadcast</strong>
+                  <code style="font-family:var(--font-mono);font-size:11px;color:var(--ink-tertiary);">/s/prph_3v7q…1m</code>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <select class="role-select role-select-sm" aria-label="Link 2 role">
+                    <option>Suggest</option><option>Comment</option><option selected>View</option>
+                  </select>
+                  <select class="role-select role-select-sm" aria-label="Link 2 expiry">
+                    <option>7 days</option><option selected>Never</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bot">
+                <label class="chk-label"><input type="checkbox" /><span>Require OIDC login</span></label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn btn-sm" type="button" data-copy="https://docs.lattice.lan/s/prph_3v7q1m8c"><svg class="icon icon-sm"><use href="#icon-copy"/></svg><span>Copy link</span></button>
+                  <button class="strip-link reject" type="button" style="font-size:11.5px;" data-toast="Revoked share link">Revoke</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 04: VERSION HISTORY & AUTHOR-COLORED DIFF
+         ====================================================================== -->
+    <section class="screen" id="screen-4" aria-label="Version history">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="btn btn-sm" type="button" data-goto="1">
+            <svg class="icon icon-sm"><use href="#icon-arrow-left"/></svg><span>Back to editor</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge" id="histCompareBadge">Comparing v6 → v8 (Current)</span>
+        </div>
+        <div class="header-right">
+          <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;margin-right:6px;" class="tabular">
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a3-fg);font-weight:600;"><span class="badge-dot"></span>Maya (+14 / −9)</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a1-fg);font-weight:600;"><span class="badge-dot"></span>Alice (+11)</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a2-fg);font-weight:600;"><span class="badge-dot"></span>Bob (+3 / −1)</span>
+          </div>
+          <label class="chk-label" style="margin-right:4px;">
+            <input type="checkbox" checked id="histDiffToggle" /><span>Author diffs</span>
+          </label>
+          <button class="btn btn-primary" type="button" id="restoreVerBtn" data-toast="Restored v6 as new head v9">
+            <svg class="icon"><use href="#icon-restore"/></svg><span id="restoreVerLabel">Restore v6</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="history-layout">
+        <div class="history-canvas">
+          <article class="history-sheet" id="histSheet">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">Loro snapshot diff</span>
+                <span>Since <strong>v6 · Today, 11:18</strong></span>
+                <span>·</span>
+                <span>Version vector <code>vv_8f31a0c</code></span>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Paraph persists every room as an append-only Loro update log on
+                <span class="a2"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span>
+                via <code>sqlx</code>, coalescing room deltas inside a
+                <span class="a3"><span class="sug-del">500ms flush timer</span><span class="sug-ins">250ms WAL batch window</span></span>
+                before durable flush.
+              </p>
+
+              <div class="inserted-block">
+                <p style="margin-bottom:0;">
+                  <span class="a1"><span class="sug-ins">Single-host homelab installs run embedded SQLite in WAL mode with <code>busy_timeout = 5000</code> inside the same static musl binary.</span></span>
+                </p>
+              </div>
+
+              <div class="deleted-block">
+                <strong>Rejected Alternative: Redis Streams</strong>: Maintaining an external Redis consumer group breaks Paraph’s single-binary deployment model and complicates homelab backups.
+              </div>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar"><span>rust · crates/paraph-server/src/store.rs</span><span>+1 method (Alice Park)</span></div>
+                <pre><code><span class="syn-kw">pub trait</span> <span class="syn-ty">EventStore</span>: <span class="syn-ty">Send</span> + <span class="syn-ty">Sync</span> {
+    <span class="syn-kw">async fn</span> <span class="syn-fn">append_batch</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, ops: &amp;[<span class="syn-ty">Bytes</span>]) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt;;
+    <span class="a1"><span class="sug-ins">async fn compact(&amp;self, id: DocId, snap: Bytes, vv: [u8; 32]) -&gt; Result&lt;()&gt;;</span></span>
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Backup &amp; Engine Trade-offs</h2>
+              <table class="doc-table">
+                <thead>
+                  <tr><th>Storage Backend</th><th class="num">Write p99</th><th class="num">10k-op Snapshot</th><th class="num">Idle RSS</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>PostgreSQL <span class="a2"><span class="sug-del">14</span><span class="sug-ins">16</span></span></strong> (<code>sqlx</code>)</td>
+                    <td class="num"><span class="a2"><span class="sug-del">1.5 ms</span> <span class="sug-ins">0.9 ms</span></span></td>
+                    <td class="num">11 ms</td>
+                    <td class="num">24 MB</td>
+                  </tr>
+                  <tr>
+                    <td><strong>SQLite 3.47</strong> (WAL mode)</td>
+                    <td class="num">0.3 ms</td>
+                    <td class="num">14 ms</td>
+                    <td class="num"><span class="a3"><span class="sug-ins">19 MB</span></span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <aside class="timeline-pane" aria-label="Version timeline">
+          <div class="timeline-top">
+            <div class="seg-group" id="verFilterGroup">
+              <button class="seg-btn active" type="button" data-ver-filter="all">All versions (9)</button>
+              <button class="seg-btn" type="button" data-ver-filter="named">★ Named (4)</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <input class="text-input" style="height:28px;font-size:12px;" type="text" placeholder="Name current version (v8)…" />
+              <button class="btn btn-sm" type="button" style="height:28px;" data-toast="Saved named snapshot v8">Save</button>
+            </div>
+          </div>
+
+          <div class="timeline-list" id="versionList">
+            <div class="ver-item" data-ver="v8" data-named="false">
+              <div class="ver-head"><span>v8 · Today, 16:42</span><span class="badge" style="font-size:10px;">Current</span></div>
+              <div class="ver-meta"><span>Auto-save · Maya, Bob</span><span style="font-family:var(--font-mono);color:var(--status-ok-fg);">+12 / −4</span></div>
+            </div>
+            <div class="ver-item signed" data-ver="v7" data-named="true">
+              <div class="ver-head"><span>★ v7 · Today, 14:10</span><span style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-tertiary);">9f4c…e81a</span></div>
+              <div class="ver-name">“Ready for SRE review”</div>
+              <div class="ver-meta"><span>Named by Maya Lin</span><span style="font-family:var(--font-mono);">+16 / −6</span></div>
+              <div class="signoff-marker">
+                <span style="display:inline-flex;align-items:center;gap:5px;"><svg class="icon icon-sm"><use href="#icon-shield"/></svg>Approved by Alex</span>
+                <span style="font-family:var(--font-mono);font-weight:400;">14:12</span>
+              </div>
+            </div>
+            <div class="ver-item selected" data-ver="v6" data-named="true">
+              <div class="ver-head"><span>★ v6 · Today, 11:18</span><span class="badge" style="font-size:10px;color:var(--accent);">Selected</span></div>
+              <div class="ver-name">“WAL compaction benchmarks”</div>
+              <div class="ver-meta"><span>Alice Park, Maya Lin</span><span style="font-family:var(--font-mono);">+142 / −19</span></div>
+            </div>
+            <div class="ver-item" data-ver="v5" data-named="false">
+              <div class="ver-head"><span>Yesterday, 19:42</span><span class="count-pill">4 auto-saves</span></div>
+              <div class="ver-meta"><span>Maya, Bob, Priya</span><span style="font-family:var(--font-mono);">+88 / −24</span></div>
+            </div>
+            <div class="ver-item" data-ver="v2" data-named="true">
+              <div class="ver-head"><span>★ v2 · Nov 18, 15:30</span><span style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-tertiary);">3a10…77b2</span></div>
+              <div class="ver-name">“First complete RFC draft”</div>
+              <div class="ver-meta"><span>Maya Lin</span><span style="font-family:var(--font-mono);">+310 / −0</span></div>
+            </div>
+            <div class="ver-item" data-ver="v1" data-named="true">
+              <div class="ver-head"><span>v1 · Nov 18, 09:12</span></div>
+              <div class="ver-meta"><span>Created by Maya Lin</span><span style="font-family:var(--font-mono);">0 ops</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 05: REVIEW & SIGN-OFF
+         ====================================================================== -->
+    <section class="screen" id="screen-5" aria-label="Review and sign-off">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-paraph"/></svg><span>Paraph</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review" id="s5StatusBadge">
+            <svg class="icon icon-sm"><use href="#icon-shield"/></svg><span>Approved (outdated, +4 edits)</span>
+          </span>
+          <button class="strip-link" type="button" style="color:var(--accent);" data-goto="4">Diff since approval →</button>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a1 avatar-live" title="Alice Park">AP</span>
+            <span class="avatar a3 avatar-live" title="Maya Lin">ML</span>
+            <span class="avatar a4" title="Alex Rivera">AR</span>
+          </div>
+          <button class="btn" type="button" style="border-color:var(--accent);color:var(--accent);">
+            <svg class="icon"><use href="#icon-shield"/></svg><span>Reviewers · 1/2 ▾</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3">
+            <svg class="icon"><use href="#icon-share"/></svg><span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="reviewer-banner" id="s5ReviewerBanner">
+        <div class="rb-left">
+          <span class="avatar avatar-sm a3">ML</span>
+          <div>
+            <strong>Maya Lin requested your review</strong>
+            <span style="color:var(--ink-secondary);"> · Snapshot <code>v8 · vv_8f31a0c</code></span>
+          </div>
+        </div>
+        <div class="rb-right">
+          <input class="text-input" style="width:210px;height:28px;font-size:12px;" type="text" placeholder="Optional sign-off note…" value="LGTM once ZFS 16K note lands" aria-label="Sign-off note" />
+          <button class="btn btn-sm" type="button" style="height:28px;color:var(--status-danger-fg);border-color:var(--status-danger-bd);background:var(--status-danger-bg);" id="s5ReqChangesBtn">
+            <svg class="icon icon-sm"><use href="#icon-alert"/></svg><span>Request changes</span>
+          </button>
+          <button class="btn btn-sm btn-primary" type="button" style="height:28px;padding:0 12px;" id="s5ApproveBtn">
+            <svg class="icon icon-sm"><use href="#icon-check"/></svg><span>Approve</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="workspace-split">
+        <div class="document-sheet">
+          <article class="reading-col">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">+4 edits since v7</span>
+                <span><strong>Prior sign-off:</strong> Alex Rivera (v7 · 14:12)</span>
+                <span>·</span>
+                <button class="strip-link" type="button" style="padding:0;color:var(--accent);" data-goto="4">Diff since approval</button>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Paraph persists every room as an append-only Loro update log on
+                <span class="a2"><span class="sug-ins">PostgreSQL 16</span></span>
+                via <code>sqlx</code>, coalescing deltas inside a
+                <span class="a3"><span class="sug-ins">250ms WAL batch window</span></span>
+                before durable flush.
+              </p>
+              <p>
+                Background compaction workers seal byte-deterministic Loro snapshots.
+                <span class="a1"><span class="sug-ins">Automated nightly <code>pg_dump</code> verification drills run weekly against off-host object storage.</span></span>
+              </p>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar"><span>rust · crates/paraph-server/src/store.rs</span><span>Edit 4 of 4 since v7</span></div>
+                <pre><code><span class="syn-kw">pub trait</span> <span class="syn-ty">EventStore</span>: <span class="syn-ty">Send</span> + <span class="syn-ty">Sync</span> {
+    <span class="syn-kw">async fn</span> <span class="syn-fn">append_batch</span>(&amp;<span class="syn-kw">self</span>, id: <span class="syn-ty">DocId</span>, ops: &amp;[<span class="syn-ty">Bytes</span>]) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt;;
+    <span class="a1"><span class="sug-ins">async fn compact(&amp;self, id: DocId, snap: Bytes, vv: [u8; 32]) -&gt; Result&lt;()&gt;;</span></span>
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Sign-Off Attestation</h2>
+              <p>
+                Approving a document records an immutable row binding <code>(doc_id, reviewer_id, version_id, vv_hash)</code> without locking editors out. Any subsequent Loro transaction transitions the badge to <em>Approved (outdated, +N edits)</em>.
+              </p>
+            </div>
+          </article>
+
+          <aside class="margin-rail" style="width:362px;" aria-label="Reviewer picker">
+            <div class="reviewer-popover">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:12.5px;">Reviewers</strong>
+                <span class="count-pill">1/2 signed</span>
+              </div>
+              <input class="text-input" style="height:29px;font-size:12px;" type="text" placeholder="Filter reviewers…" aria-label="Filter reviewers" />
+
+              <div class="reviewer-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <label class="chk-label" style="color:var(--ink-primary);font-weight:600;">
+                    <input type="checkbox" checked />
+                    <span class="avatar avatar-sm a4">AR</span><span>Alex Rivera</span>
+                  </label>
+                  <span class="badge badge-review" style="font-size:10.5px;">Outdated (+4)</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink-tertiary);padding-left:22px;">
+                  <span>Signed v7 · <code>9f4c…e81a</code></span>
+                  <button class="strip-link" type="button" style="font-size:11px;padding:0 4px;color:var(--accent);" data-goto="4">Diff →</button>
+                </div>
+              </div>
+
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);font-weight:600;">
+                  <input type="checkbox" checked />
+                  <span class="avatar avatar-sm a1">AP</span><span>Alice Park <span style="color:var(--ink-tertiary);font-weight:400;">(you)</span></span>
+                </label>
+                <span class="badge" style="font-size:10.5px;">Pending</span>
+              </div>
+
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);">
+                  <input type="checkbox" />
+                  <span class="avatar avatar-sm a5">PN</span><span>Priya Nair</span>
+                </label>
+                <span style="font-size:11px;color:var(--ink-tertiary);">Comment</span>
+              </div>
+
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);">
+                  <input type="checkbox" />
+                  <span class="avatar avatar-sm a7">ER</span><span>Elena Rostova</span>
+                </label>
+                <span style="font-size:11px;color:var(--ink-tertiary);">View</span>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid var(--border-subtle);">
+                <button class="strip-link" type="button" style="font-size:11.5px;" data-toast="Re-requested sign-off on v8">Re-request v8</button>
+                <button class="btn btn-sm btn-primary" type="button" data-toast="Updated reviewers">Update</button>
+              </div>
+            </div>
+
+            <div class="m-card" style="background:var(--bg-page);">
+              <div style="font-weight:700;font-size:11.5px;margin-bottom:4px;display:flex;align-items:center;gap:6px;">
+                <svg class="icon icon-sm" style="color:var(--status-ok-fg);"><use href="#icon-shield"/></svg><span>Attestation Log</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-secondary);line-height:1.45;">
+                <strong>Alex Rivera</strong> approved <code>v7</code> at 14:12 UTC.<br/>
+                <em>“sqlx pool sizing and failover targets look solid.”</em>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 06: RAW MARKDOWN MODE
+         ====================================================================== -->
+    <section class="screen" id="screen-6" aria-label="Raw Markdown mode">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-paraph"/></svg><span>Paraph</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="seg-group" role="group" aria-label="Editor surface">
+            <button class="seg-btn" type="button" data-goto="1">Rich</button>
+            <button class="seg-btn active" type="button">Markdown</button>
+          </div>
+          <div class="seg-group" role="group" aria-label="Mode">
+            <button class="seg-btn active" type="button"><svg class="icon icon-sm"><use href="#icon-edit"/></svg>Editing</button>
+            <button class="seg-btn" type="button" data-goto="1"><svg class="icon icon-sm"><use href="#icon-suggest"/></svg>Suggesting</button>
+          </div>
+          <button class="btn btn-sm" type="button" data-toast="Exported RFC-012.md">
+            <svg class="icon icon-sm"><use href="#icon-upload"/></svg>Export .md
+          </button>
+        </div>
+      </header>
+
+      <div class="md-info-bar">
+        <span><strong>Raw Markdown</strong> · 3 suggestions · 2 comment threads preserved on untouched blocks</span>
+        <span style="font-family:var(--font-mono);font-size:11px;">UTF-8 · GFM · ⌘⇧M</span>
+      </div>
+
+      <div class="cm-workspace">
+        <div class="cm-editor" id="cmEditor" role="region" aria-label="Markdown source">
+          <div class="cm-line"><span class="cm-ln">1</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h"># RFC-012: Storage engine for event history</span></span></div>
+          <div class="cm-line"><span class="cm-ln">2</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">3</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">&gt;</span> **Owner:** Maya Lin · **Status:** In Review (1/2) · **Tags:** <span class="syn-str">`#rfc`</span> <span class="syn-str">`#storage`</span></span></div>
+          <div class="cm-line"><span class="cm-ln">4</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">5</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 01 Summary &amp; Baseline Engine</span></span></div>
+          <div class="cm-line active-line" data-cm-line="6">
+            <span class="cm-ln">6</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug">✎ 1</span>
+            </span>
+            <span class="cm-code">Paraph persists every room as an append-only Loro update log on **PostgreSQL 14**<span class="composer-caret"></span></span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">7</span><span class="cm-gutter-badges"></span><span class="cm-code">via <span class="syn-str">`sqlx`</span>, keeping full history inside a single static Rust binary.</span></div>
+          <div class="cm-line"><span class="cm-ln">8</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line" data-cm-line="9">
+            <span class="cm-ln">9</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-com">💬 2</span>
+            </span>
+            <span class="cm-code">Active <span class="syn-str">`axum`</span> WebSocket rooms coalesce Loro deltas inside a 250ms WAL batch window</span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">10</span><span class="cm-gutter-badges"></span><span class="cm-code">before flushing frames to durable storage.</span></div>
+          <div class="cm-line"><span class="cm-ln">11</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">12</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 02 Append &amp; Compaction Contract</span></span></div>
+          <div class="cm-line" data-cm-line="13">
+            <span class="cm-ln">13</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug-be">✎ 1</span>
+            </span>
+            <span class="cm-code">Background compaction workers seal byte-deterministic Loro snapshots.</span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">14</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">15</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">```rust</span></span></div>
+          <div class="cm-line"><span class="cm-ln">16</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-kw">#[async_trait]</span></span></div>
+          <div class="cm-line"><span class="cm-ln">17</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-kw">pub trait</span> <span class="syn-ty">EventStore</span>: <span class="syn-ty">Send</span> + <span class="syn-ty">Sync</span> {</span></div>
+          <div class="cm-line"><span class="cm-ln">18</span><span class="cm-gutter-badges"></span><span class="cm-code">    <span class="syn-kw">async fn</span> <span class="syn-fn">append_batch</span>(&amp;<span class="syn-kw">self</span>, doc_id: <span class="syn-ty">DocId</span>, updates: &amp;[<span class="syn-ty">Bytes</span>]) -&gt; <span class="syn-ty">Result</span>&lt;<span class="syn-ty">u64</span>&gt;;</span></div>
+          <div class="cm-line"><span class="cm-ln">19</span><span class="cm-gutter-badges"></span><span class="cm-code">    <span class="syn-kw">async fn</span> <span class="syn-fn">compact_snapshot</span>(&amp;<span class="syn-kw">self</span>, doc_id: <span class="syn-ty">DocId</span>, snap: <span class="syn-ty">Bytes</span>, vv_hash: [<span class="syn-ty">u8</span>; <span class="syn-num">32</span>]) -&gt; <span class="syn-ty">Result</span>&lt;()&gt;;</span></div>
+          <div class="cm-line"><span class="cm-ln">20</span><span class="cm-gutter-badges"></span><span class="cm-code">}</span></div>
+          <div class="cm-line"><span class="cm-ln">21</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">```</span></span></div>
+          <div class="cm-line"><span class="cm-ln">22</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">23</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 03 Backup &amp; Engine Trade-offs</span></span></div>
+          <div class="cm-line" data-cm-line="24">
+            <span class="cm-ln">24</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug-em">✎ 2</span>
+            </span>
+            <span class="cm-code">Operators can stream hot backups with standard database tooling without pausing rooms.</span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">25</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">26</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> Storage Backend         <span class="syn-p">|</span> Write p99 <span class="syn-p">|</span> 10k-op Snapshot <span class="syn-p">|</span> Idle RSS <span class="syn-p">|</span></span></div>
+          <div class="cm-line"><span class="cm-ln">27</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">| :---------------------- | --------: | --------------: | -------: |</span></span></div>
+          <div class="cm-line"><span class="cm-ln">28</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> **PostgreSQL 16**       <span class="syn-p">|</span>    0.9 ms <span class="syn-p">|</span>           11 ms <span class="syn-p">|</span>    24 MB <span class="syn-p">|</span></span></div>
+          <div class="cm-line"><span class="cm-ln">29</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> **SQLite 3.47 (WAL)**   <span class="syn-p">|</span>    0.3 ms <span class="syn-p">|</span>           14 ms <span class="syn-p">|</span>    19 MB <span class="syn-p">|</span></span></div>
+          <div class="cm-line"><span class="cm-ln">30</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">31</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 04 v1 Rollout Checklist</span></span></div>
+          <div class="cm-line"><span class="cm-ln">32</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [x]</span> Verify <span class="syn-str">`loro-crdt`</span> 1.18 shallow snapshot parity across server and WASM</span></div>
+          <div class="cm-line"><span class="cm-ln">33</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [x]</span> Validate Suggest-role CRDT transaction rules in shared Rust crate</span></div>
+          <div class="cm-line"><span class="cm-ln">34</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [ ]</span> Benchmark ZFS <span class="syn-str">`recordsize=16K`</span> WAL fsync latency before RC1</span></div>
+        </div>
+
+        <aside class="margin-rail" aria-label="Gutter inspector">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-tertiary);" id="cmInspectorTitle">
+            Line 6 · Anchored (1)
+          </div>
+          <div class="m-card sug-card a2" id="cmInspectorCard">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a2">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· Line 6</span>
+              </div>
+              <span class="g-badge g-sug">✎ Pending</span>
+            </div>
+            <div class="m-summary">
+              Baseline: <code>PostgreSQL 14</code> → <span class="diff-pill-ins">PostgreSQL 16</span>
+            </div>
+          </div>
+
+          <div class="m-card comment-card">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a3">ML</span>
+                <span class="m-author-name">Maya Lin</span>
+                <span class="m-time">· Line 9</span>
+              </div>
+              <span class="g-badge g-com">💬 2</span>
+            </div>
+            <div class="comment-quote">“250ms WAL batch window”</div>
+            <div class="comment-body" style="margin-bottom:0;">
+              Pinned via Loro stable cursor.
+            </div>
+          </div>
+
+          <button class="btn btn-primary" type="button" style="width:100%;" data-goto="1">Return to Rich mode</button>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 07: DOCS HOME
+         ====================================================================== -->
+    <section class="screen" id="screen-7" aria-label="Docs home">
+      <header class="app-header">
+        <div class="header-left">
+          <span class="brand-btn" style="cursor:default;">
+            <svg class="icon icon-lg"><use href="#icon-paraph"/></svg><span>Paraph</span>
+          </span>
+          <span class="crumb-sep">/</span>
+          <span style="font-size:13px;font-weight:600;">Lattice Engineering</span>
+          <span class="badge"><span class="badge-dot" style="background:var(--status-ok-fg);"></span>SQLite WAL</span>
+        </div>
+        <div class="header-right">
+          <button class="btn" type="button" data-toast="Select a .md file to import">
+            <svg class="icon"><use href="#icon-upload"/></svg><span>Import .md</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="1">
+            <svg class="icon"><use href="#icon-plus"/></svg><span>New doc</span>
+          </button>
+          <span class="avatar a3" title="Maya Lin">ML</span>
+        </div>
+      </header>
+
+      <div class="home-wrap">
+        <div class="home-container">
+          <div class="home-hero">
+            <div>
+              <h1 class="home-title">Documents</h1>
+              <div style="font-size:12.5px;color:var(--ink-secondary);" class="tabular">6 documents</div>
+            </div>
+            <div class="seg-group" role="group" aria-label="Status filter">
+              <button class="seg-btn active" type="button" data-status-filter="all">All (6)</button>
+              <button class="seg-btn" type="button" data-status-filter="review">In review (2)</button>
+              <button class="seg-btn" type="button" data-status-filter="approved">Approved (3)</button>
+              <button class="seg-btn" type="button" data-status-filter="draft">Drafts (1)</button>
+            </div>
+          </div>
+
+          <div class="search-filter-bar">
+            <div class="search-box">
+              <svg class="icon" style="color:var(--ink-tertiary);"><use href="#icon-search"/></svg>
+              <input id="homeSearchInput" type="text" placeholder="Search titles, tags, or content…" aria-label="Search documents" />
+              <span class="kbd">/</span>
+            </div>
+          </div>
+
+          <div class="tag-bar" id="homeTagBar">
+            <button class="tag-chip active" type="button" data-tag="all">All tags</button>
+            <button class="tag-chip" type="button" data-tag="rfc">#rfc</button>
+            <button class="tag-chip" type="button" data-tag="storage">#storage</button>
+            <button class="tag-chip" type="button" data-tag="security">#security</button>
+            <button class="tag-chip" type="button" data-tag="runbook">#runbook</button>
+            <button class="tag-chip" type="button" data-tag="postmortem">#postmortem</button>
+          </div>
+
+          <div class="doc-list" id="homeDocList">
+            <div class="doc-row doc-row-head">
+              <span>Document</span><span>Tags</span><span>Collaborators</span><span>Status</span><span style="text-align:right;">Edited</span>
+            </div>
+
+            <div class="doc-row" data-tags="rfc storage" data-status="review" data-goto="1" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-012: Storage engine for event history</div>
+                <div class="doc-row-sub">Loro append-only update log, 250ms WAL batching, Postgres 16 vs SQLite benchmarks</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#rfc</span><span class="doc-meta-tag">#storage</span></div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a3 avatar-live">ML</span>
+                <span class="avatar avatar-sm a1 avatar-live">AP</span>
+                <span class="avatar avatar-sm a2 avatar-live">BC</span>
+              </div>
+              <div><span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-secondary);" class="tabular">1m ago · Bob</div>
+            </div>
+
+            <div class="doc-row" data-tags="rfc security" data-status="approved" data-goto="3" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-011: Capability share links &amp; OIDC session binding</div>
+                <div class="doc-row-sub">SHA-256 token hashing, role ceiling enforcement, guest awareness sessions</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#rfc</span><span class="doc-meta-tag">#security</span></div>
+              <div class="presence-cluster"><span class="avatar avatar-sm a4">AR</span></div>
+              <div><span class="badge badge-ok"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg>Approved 2/2</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);" class="tabular">4h ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="runbook storage" data-status="approved" data-goto="5" tabindex="0">
+              <div>
+                <div class="doc-row-title">Runbook: PostgreSQL 16 WAL archive failover</div>
+                <div class="doc-row-sub">Promotion checklist, pg_dump backup verification, DNS TTL cutover</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#runbook</span><span class="doc-meta-tag">#storage</span></div>
+              <div class="presence-cluster"><span class="avatar avatar-sm a5">PN</span></div>
+              <div><span class="badge badge-review">Approved (outdated)</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">Yesterday</div>
+            </div>
+
+            <div class="doc-row" data-tags="postmortem" data-status="approved" data-goto="4" tabindex="0">
+              <div>
+                <div class="doc-row-title">Postmortem: 2026-11-04 WebSocket reconnect storm</div>
+                <div class="doc-row-sub">500ms to 8s exponential jitter after Caddy reload synchronized 180 retries</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#postmortem</span></div>
+              <div class="presence-cluster"><span class="avatar avatar-sm a2">BC</span></div>
+              <div><span class="badge badge-ok"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg>Approved 3/3</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);" class="tabular">3d ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="rfc" data-status="draft" data-goto="6" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-013: Structural diff for Raw Markdown sync</div>
+                <div class="doc-row-sub">Preserving ProseMirror nodes and Loro stable cursors across raw edits</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#rfc</span></div>
+              <div class="presence-cluster"><span class="avatar avatar-sm a1">AP</span></div>
+              <div><span class="badge">Draft</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);" class="tabular">5d ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="security rfc" data-status="review" data-goto="5" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-010: Suggest-role Loro transaction validator</div>
+                <div class="doc-row-sub">Shared Rust crate enforcing mark-only writes on server and WASM</div>
+              </div>
+              <div style="display:flex;gap:4px;"><span class="doc-meta-tag">#rfc</span><span class="doc-meta-tag">#security</span></div>
+              <div class="presence-cluster"><span class="avatar avatar-sm a7">ER</span></div>
+              <div><span class="badge badge-danger">Changes requested</span></div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);" class="tabular">Nov 11</div>
+            </div>
+          </div>
+
+          <div class="empty-cta-card">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div style="width:36px;height:36px;border-radius:var(--r-md);background:var(--bg-surface);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:center;">
+                <svg class="icon icon-lg" style="color:var(--accent);"><use href="#icon-plus"/></svg>
+              </div>
+              <div style="font-weight:600;font-size:13.5px;color:var(--ink-primary);">New Markdown document</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="btn" type="button" data-toast="Created RFC from template">RFC template</button>
+              <button class="btn btn-primary" type="button" data-toast="Opened untitled.md">
+                <svg class="icon icon-sm"><use href="#icon-plus"/></svg><span>New doc</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 08: MOBILE (390x844 PHONE FRAME)
+         ====================================================================== -->
+    <section class="screen" id="screen-8" aria-label="Mobile document view">
+      <div class="mobile-stage">
+        <div class="phone-frame" role="region" aria-label="Mobile viewport 390 by 844">
+          <div class="phone-screen">
+            <div class="phone-statusbar">
+              <span>9:41</span>
+              <div class="phone-island" aria-hidden="true"></div>
+              <div style="display:flex;align-items:center;gap:5px;" aria-hidden="true">
+                <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0.5" y="7" width="2.3" height="3.5" rx="0.6"/><rect x="4" y="5" width="2.3" height="5.5" rx="0.6"/><rect x="7.5" y="2.8" width="2.3" height="7.7" rx="0.6"/><rect x="11" y="0.6" width="2.3" height="9.9" rx="0.6"/></svg>
+                <svg width="18" height="11" viewBox="0 0 18 11" fill="none"><rect x="0.8" y="1" width="14.4" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><rect x="2.4" y="2.6" width="10.2" height="5.8" rx="1" fill="currentColor"/><path d="M16.4 4V7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              </div>
+            </div>
+
+            <div class="mob-header">
+              <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                <button class="btn btn-icon btn-ghost" type="button" style="width:26px;height:26px;" data-goto="7" aria-label="Back">
+                  <svg class="icon"><use href="#icon-chevron-left"/></svg>
+                </button>
+                <div style="min-width:0;">
+                  <div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">RFC-012: Storage engine…</div>
+                  <div style="font-size:10px;color:var(--status-warn-fg);font-weight:600;">In review 1/2 · Suggesting</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <div class="presence-cluster" style="margin-right:0;">
+                  <span class="avatar avatar-sm a3">ML</span>
+                  <span class="avatar avatar-sm a1">AP</span>
+                  <span class="avatar avatar-sm a2">BC</span>
+                </div>
+                <span class="badge" style="padding:2px 7px;font-size:11px;">
+                  <svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-comment"/></svg>4
+                </span>
+              </div>
+            </div>
+
+            <div class="mob-body prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div style="font-family:var(--font-ui);font-size:11px;color:var(--ink-tertiary);margin-bottom:10px;">
+                #rfc · #storage · Maya Lin
+              </div>
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline</h2>
+              <p>
+                Paraph persists every room as an append-only Loro update log on
+                <span class="sug-span a2" style="box-shadow:0 0 0 2px var(--a2-bd);border-radius:3px;">
+                  <span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span>
+                </span>
+                via <code>sqlx</code>, coalescing deltas inside a
+                <span class="comment-anchor">250ms WAL batch window</span>.
+              </p>
+              <p>
+                <span class="sug-span sug-ins a1">Automated nightly <code>pg_dump</code> drills run <span class="sug-nested-del">monthly</span><span class="sug-nested-ins a2">weekly</span>.</span>
+              </p>
+            </div>
+
+            <div class="mob-sheet" role="dialog" aria-label="Suggestion card">
+              <div class="sheet-handle" aria-hidden="true"></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:11.5px;">
+                <span style="font-weight:600;color:var(--ink-secondary);" class="tabular" id="mobCardCounter">Suggestion · 1 of 4</span>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button class="btn btn-icon btn-sm" type="button" style="width:24px;height:24px;" id="mobPrevCard" aria-label="Previous"><svg class="icon icon-sm"><use href="#icon-chevron-left"/></svg></button>
+                  <button class="btn btn-icon btn-sm" type="button" style="width:24px;height:24px;" id="mobNextCard" aria-label="Next"><svg class="icon icon-sm"><use href="#icon-chevron-right"/></svg></button>
+                </div>
+              </div>
+
+              <div id="mobCardBody">
+                <div class="m-author" style="margin-bottom:7px;">
+                  <span class="avatar avatar-md a2" id="mobAvatar">BC</span>
+                  <div>
+                    <div style="font-size:13px;font-weight:700;" id="mobAuthor">Bob Chen</div>
+                    <div style="font-size:11px;color:var(--ink-tertiary);" id="mobTime">Suggest · 2m ago</div>
+                  </div>
+                </div>
+                <div style="background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:8px 10px;font-size:12.5px;" id="mobSummary">
+                  <strong>Replace:</strong>
+                  <span class="a2"><span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span></span>
+                  <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">“PG 16 bulk WAL writes cut p99 by 38%.”</div>
+                </div>
+                <div class="mob-touch-row">
+                  <button class="mob-touch-btn" type="button" style="background:var(--bg-page);color:var(--status-danger-fg);border-color:var(--status-danger-bd);" data-toast="Rejected suggestion">
+                    <svg class="icon"><use href="#icon-x"/></svg><span>Reject</span>
+                  </button>
+                  <button class="mob-touch-btn" type="button" style="background:var(--accent);color:var(--accent-fg);border-color:var(--accent);" data-toast="Accepted suggestion">
+                    <svg class="icon"><use href="#icon-check"/></svg><span>Accept</span>
+                  </button>
+                </div>
+                <input class="text-input" style="width:100%;height:32px;margin-top:8px;font-size:12px;" type="text" placeholder="Reply to Bob Chen…" aria-label="Reply" />
+              </div>
+            </div>
+
+            <div class="mob-toolbar" role="toolbar" aria-label="Mobile formatting">
+              <div style="display:flex;align-items:center;gap:2px;">
+                <button class="tool-btn" type="button" aria-label="Undo"><svg class="icon"><use href="#icon-undo"/></svg></button>
+                <button class="tool-btn" type="button" aria-label="Redo"><svg class="icon"><use href="#icon-redo"/></svg></button>
+                <span class="tool-divider"></span>
+                <button class="tool-btn" type="button"><strong>H2</strong></button>
+                <button class="tool-btn" type="button"><strong>B</strong></button>
+                <button class="tool-btn" type="button" aria-label="Task list"><svg class="icon"><use href="#icon-list-check"/></svg></button>
+                <button class="tool-btn" type="button" aria-label="Comment"><svg class="icon"><use href="#icon-comment"/></svg></button>
+              </div>
+              <span class="badge" style="color:var(--accent);background:var(--accent-tint);border-color:var(--accent-border);">
+                <svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-suggest"/></svg>Suggest ▾
+              </span>
+            </div>
+            <div class="mob-home-ind" aria-hidden="true"><span></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="appToast" role="status" aria-live="polite">
+    <span id="toastText">Done</span>
+    <button type="button" id="toastAction">Dismiss</button>
+  </div>
+
+  <script>
+    (function () {
+      const htmlEl = document.documentElement;
+      const tabs = Array.from(document.querySelectorAll('.proto-tab'));
+      const screens = Array.from(document.querySelectorAll('.screen'));
+      const themeBtn = document.getElementById('themeToggle');
+      const themeLabel = document.getElementById('themeLabel');
+      const themeIconUse = document.querySelector('#themeIcon use');
+      const toast = document.getElementById('appToast');
+      const toastText = document.getElementById('toastText');
+      const toastAction = document.getElementById('toastAction');
+      let toastTimer = null;
+      let undoCallback = null;
+
+      function showToast(msg, onUndo) {
+        toastText.textContent = msg;
+        undoCallback = typeof onUndo === 'function' ? onUndo : null;
+        toastAction.textContent = undoCallback ? 'Undo' : 'Dismiss';
+        toast.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('visible'), 3400);
+      }
+      toastAction.addEventListener('click', () => {
+        if (undoCallback) {
+          const fn = undoCallback;
+          undoCallback = null;
+          fn();
+        }
+        toast.classList.remove('visible');
+      });
+
+      /* ----------------------------------------------------------------------
+         1D NON-OVERLAPPING INTERVAL LAYOUT SOLVER (FLAW 1 FIX)
+         Aligns every top-level margin card in #s1MarginRail to its inline
+         anchor's vertical offset inside #s1Article with minGap = 10px.
+         ---------------------------------------------------------------------- */
+      const s1Rail = document.getElementById('s1MarginRail');
+      const s1Article = document.getElementById('s1Article');
+      let activeFocusAnchorId = null;
+      let alignRaf = null;
+
+      function alignMarginCards(focusedId) {
+        if (typeof focusedId !== 'undefined') activeFocusAnchorId = focusedId;
+        if (!s1Rail || !s1Article) return;
+        const screen1 = document.getElementById('screen-1');
+        if (!screen1 || !screen1.classList.contains('active')) return;
+
+        const cards = Array.from(s1Rail.querySelectorAll(':scope > .m-card:not(.is-hidden)'));
+        if (cards.length === 0) {
+          s1Rail.style.minHeight = '100%';
+          return;
+        }
+
+        // Batched READ phase
+        const railRect = s1Rail.getBoundingClientRect();
+        const minTop = 12;
+        const minGap = 10;
+        const items = cards.map((card, idx) => {
+          const anchorId = card.dataset.anchorId;
+          const anchorEl = anchorId ? document.getElementById(anchorId) : null;
+          let desiredTop = minTop;
+          if (anchorEl && anchorEl.offsetParent !== null) {
+            const r = anchorEl.getBoundingClientRect();
+            desiredTop = Math.max(minTop, r.top - railRect.top - 10);
+          }
+          return { card, anchorId, desiredTop, height: card.offsetHeight, idx, y: 0 };
+        });
+
+        // Sort by vertical anchor position (preserve DOM order on ties)
+        items.sort((a, b) => a.desiredTop - b.desiredTop || a.idx - b.idx);
+
+        // SOLVE phase
+        const focusIdx = activeFocusAnchorId
+          ? items.findIndex((it) => it.anchorId === activeFocusAnchorId)
+          : -1;
+
+        if (focusIdx >= 0) {
+          items[focusIdx].y = items[focusIdx].desiredTop;
+          for (let i = focusIdx + 1; i < items.length; i++) {
+            const prev = items[i - 1];
+            items[i].y = Math.max(items[i].desiredTop, prev.y + prev.height + minGap);
+          }
+          for (let i = focusIdx - 1; i >= 0; i--) {
+            const next = items[i + 1];
+            items[i].y = Math.min(items[i].desiredTop, next.y - items[i].height - minGap);
+          }
+          if (items[0].y < minTop) {
+            items[0].y = minTop;
+            for (let i = 1; i < items.length; i++) {
+              const prev = items[i - 1];
+              items[i].y = Math.max(items[i].y, prev.y + prev.height + minGap);
+            }
+          }
+        } else {
+          let cursorY = minTop;
+          for (let i = 0; i < items.length; i++) {
+            items[i].y = Math.max(items[i].desiredTop, cursorY);
+            cursorY = items[i].y + items[i].height + minGap;
+          }
+        }
+
+        // Batched WRITE phase
+        let maxBottom = 0;
+        items.forEach((it) => {
+          it.card.style.top = Math.round(it.y) + 'px';
+          const bottom = it.y + it.height;
+          if (bottom > maxBottom) maxBottom = bottom;
+        });
+        s1Rail.style.minHeight = Math.ceil(maxBottom + 36) + 'px';
+      }
+
+      function scheduleAlign(focusedId) {
+        if (alignRaf) cancelAnimationFrame(alignRaf);
+        alignRaf = requestAnimationFrame(() => alignMarginCards(focusedId));
+      }
+
+      function setScreen(num, updateHash = true) {
+        const id = String(num);
+        tabs.forEach((t) => {
+          const active = t.dataset.screen === id;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        screens.forEach((s) => s.classList.toggle('active', s.id === 'screen-' + id));
+        if (updateHash) syncHash();
+        if (id === '1') scheduleAlign(null);
+      }
+
+      function setTheme(theme, updateHash = true) {
+        const next = theme === 'dark' ? 'dark' : 'light';
+        htmlEl.setAttribute('data-theme', next);
+        if (next === 'dark') {
+          themeLabel.textContent = 'Light theme';
+          themeIconUse.setAttribute('href', '#icon-sun');
+        } else {
+          themeLabel.textContent = 'Dark theme';
+          themeIconUse.setAttribute('href', '#icon-moon');
+        }
+        if (updateHash) syncHash();
+      }
+
+      function getActiveScreen() {
+        const activeTab = document.querySelector('.proto-tab.active');
+        return activeTab ? activeTab.dataset.screen : '1';
+      }
+
+      function syncHash() {
+        try {
+          history.replaceState(null, '', '#screen=' + getActiveScreen() + '&theme=' + (htmlEl.getAttribute('data-theme') || 'light'));
+        } catch (_) {}
+      }
+
+      function applyFromHash() {
+        const raw = window.location.hash.replace(/^#/, '');
+        if (!raw) return;
+        const params = new URLSearchParams(raw);
+        const scr = params.get('screen');
+        const thm = params.get('theme');
+        if (thm === 'dark' || thm === 'light') setTheme(thm, false);
+        if (scr && /^[1-8]$/.test(scr)) setScreen(scr, false);
+      }
+
+      tabs.forEach((tab) => tab.addEventListener('click', () => setScreen(tab.dataset.screen)));
+      themeBtn.addEventListener('click', () => setTheme(htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'));
+
+      document.addEventListener('click', (e) => {
+        const gotoEl = e.target.closest('[data-goto]');
+        if (gotoEl) { setScreen(gotoEl.dataset.goto); return; }
+
+        const copyEl = e.target.closest('[data-copy]');
+        if (copyEl) {
+          const span = copyEl.querySelector('span');
+          if (span) {
+            const prev = span.textContent;
+            span.textContent = 'Copied!';
+            setTimeout(() => { span.textContent = prev; }, 1600);
+          }
+          showToast('Copied share link');
+          return;
+        }
+
+        const resolveBtn = e.target.closest('[data-resolve-card]');
+        if (resolveBtn) {
+          const key = resolveBtn.dataset.resolveCard;
+          const action = resolveBtn.dataset.resolveAction || 'Updated';
+          const card = s1Rail ? s1Rail.querySelector('[data-sug-card="' + key + '"]') : null;
+          if (card) {
+            card.classList.add('is-hidden');
+            updateSugCount();
+            scheduleAlign(null);
+            showToast(action + ' item', () => {
+              card.classList.remove('is-hidden');
+              updateSugCount();
+              scheduleAlign(null);
+            });
+          }
+          return;
+        }
+
+        const toastEl = e.target.closest('[data-toast]');
+        if (toastEl) showToast(toastEl.dataset.toast);
+      });
+
+      function updateSugCount() {
+        const el = document.getElementById('s1SugCount');
+        if (!el || !s1Rail) return;
+        const openSug = s1Rail.querySelectorAll(':scope > .sug-card:not(.is-hidden)').length;
+        el.textContent = openSug + (openSug === 1 ? ' suggestion' : ' suggestions');
+      }
+
+      // Accept all / Reject all with Undo
+      const acceptAllBtn = document.getElementById('s1AcceptAll');
+      const rejectAllBtn = document.getElementById('s1RejectAll');
+      function bulkResolve(label) {
+        if (!s1Rail) return;
+        const openCards = Array.from(s1Rail.querySelectorAll(':scope > .sug-card:not(.is-hidden)'));
+        if (openCards.length === 0) return;
+        openCards.forEach((c) => c.classList.add('is-hidden'));
+        updateSugCount();
+        scheduleAlign(null);
+        showToast(label + ' all ' + openCards.length + ' suggestions', () => {
+          openCards.forEach((c) => c.classList.remove('is-hidden'));
+          updateSugCount();
+          scheduleAlign(null);
+        });
+      }
+      if (acceptAllBtn) acceptAllBtn.addEventListener('click', () => bulkResolve('Accepted'));
+      if (rejectAllBtn) rejectAllBtn.addEventListener('click', () => bulkResolve('Rejected'));
+
+      // Keyboard shortcuts: 1-8 for screens, T for theme
+      document.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (e.key >= '1' && e.key <= '8') setScreen(e.key);
+          else if (e.key === 't' || e.key === 'T') setTheme(htmlEl.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+        }
+      });
+
+      // Screen 1: Editing / Suggesting / Viewing mode switch
+      const s1ModeGroup = document.getElementById('s1ModeGroup');
+      if (s1ModeGroup && s1Article) {
+        s1ModeGroup.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-mode]');
+          if (!btn) return;
+          s1ModeGroup.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const mode = btn.dataset.mode;
+          s1Article.classList.toggle('viewing-clean', mode === 'viewing');
+          scheduleAlign(null);
+          showToast(mode === 'viewing' ? 'Viewing clean baseline' : mode.charAt(0).toUpperCase() + mode.slice(1) + ' mode');
+        });
+      }
+
+      // Screen 1: Bidirectional hover + click-to-focus alignment
+      document.querySelectorAll('#screen-1 [data-sug]').forEach((span) => {
+        const key = span.dataset.sug;
+        span.addEventListener('mouseenter', () => {
+          document.querySelectorAll('#screen-1 [data-sug-card="' + key + '"]').forEach((c) => c.classList.add('hovered'));
+        });
+        span.addEventListener('mouseleave', () => {
+          document.querySelectorAll('#screen-1 [data-sug-card="' + key + '"]').forEach((c) => c.classList.remove('hovered'));
+        });
+        span.addEventListener('click', () => {
+          const card = s1Rail ? s1Rail.querySelector('[data-sug-card="' + key + '"]') : null;
+          const topCard = card ? card.closest('.m-card') : null;
+          s1Rail.querySelectorAll('.m-card').forEach((c) => c.classList.remove('focused'));
+          if (topCard) {
+            topCard.classList.add('focused');
+            scheduleAlign(topCard.dataset.anchorId);
+          }
+        });
+      });
+      document.querySelectorAll('#screen-1 [data-sug-card]').forEach((card) => {
+        const key = card.dataset.sugCard;
+        card.addEventListener('mouseenter', (e) => {
+          e.stopPropagation();
+          document.querySelectorAll('#screen-1 [data-sug="' + key + '"]').forEach((s) => s.classList.add('hovered'));
+        });
+        card.addEventListener('mouseleave', () => {
+          document.querySelectorAll('#screen-1 [data-sug="' + key + '"]').forEach((s) => s.classList.remove('hovered'));
+        });
+      });
+
+      // Screen 2: Interactive @mention picker
+      const s2Composer = document.getElementById('s2ComposerText');
+      document.querySelectorAll('.mention-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          document.querySelectorAll('.mention-item').forEach((i) => {
+            i.classList.remove('selected');
+            i.setAttribute('aria-selected', 'false');
+          });
+          item.classList.add('selected');
+          item.setAttribute('aria-selected', 'true');
+          const name = item.dataset.mention;
+          if (s2Composer && name) {
+            s2Composer.innerHTML = 'Makes sense. Looping in <span class="mention m-violet">@' + name + '</span> <span class="composer-caret"></span>';
+            showToast('Inserted @' + name);
+          }
+        });
+      });
+
+      // Screen 4: Version timeline switcher & filter
+      const verItems = Array.from(document.querySelectorAll('#versionList .ver-item'));
+      const restoreVerLabel = document.getElementById('restoreVerLabel');
+      const histCompareBadge = document.getElementById('histCompareBadge');
+      const histDiffToggle = document.getElementById('histDiffToggle');
+      const histSheet = document.getElementById('histSheet');
+      verItems.forEach((v) => {
+        v.addEventListener('click', () => {
+          verItems.forEach((el) => el.classList.remove('selected'));
+          v.classList.add('selected');
+          const ver = v.dataset.ver;
+          if (restoreVerLabel) restoreVerLabel.textContent = 'Restore ' + ver;
+          if (histCompareBadge) histCompareBadge.textContent = 'Comparing ' + ver + ' → v8 (Current)';
+        });
+      });
+      if (histDiffToggle && histSheet) {
+        histDiffToggle.addEventListener('change', () => histSheet.classList.toggle('viewing-clean', !histDiffToggle.checked));
+      }
+      document.querySelectorAll('#verFilterGroup .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#verFilterGroup .seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const onlyNamed = btn.dataset.verFilter === 'named';
+          verItems.forEach((v) => { v.style.display = onlyNamed && v.dataset.named !== 'true' ? 'none' : ''; });
+        });
+      });
+
+      // Screen 5: Approve / Request changes live status update
+      const s5ApproveBtn = document.getElementById('s5ApproveBtn');
+      const s5ReqChangesBtn = document.getElementById('s5ReqChangesBtn');
+      const s5StatusBadge = document.getElementById('s5StatusBadge');
+      if (s5ApproveBtn && s5StatusBadge) {
+        s5ApproveBtn.addEventListener('click', () => {
+          s5StatusBadge.className = 'badge badge-ok';
+          s5StatusBadge.innerHTML = '<svg class="icon icon-sm"><use href="#icon-check"/></svg><span>Approved 2/2 (v8)</span>';
+          showToast('Approved snapshot v8 (vv_8f31a0c)');
+        });
+      }
+      if (s5ReqChangesBtn && s5StatusBadge) {
+        s5ReqChangesBtn.addEventListener('click', () => {
+          s5StatusBadge.className = 'badge badge-danger';
+          s5StatusBadge.innerHTML = '<svg class="icon icon-sm"><use href="#icon-alert"/></svg><span>Changes requested</span>';
+          showToast('Requested changes');
+        });
+      }
+
+      // Screen 6: Raw Markdown line selection
+      const cmLines = Array.from(document.querySelectorAll('#cmEditor .cm-line'));
+      const cmTitle = document.getElementById('cmInspectorTitle');
+      cmLines.forEach((line) => {
+        line.addEventListener('click', () => {
+          cmLines.forEach((l) => l.classList.remove('active-line'));
+          line.classList.add('active-line');
+          const ln = line.querySelector('.cm-ln').textContent;
+          if (cmTitle) cmTitle.textContent = 'Line ' + ln + ' · Inspector';
+        });
+      });
+
+      // Screen 7: Live search, tag & status filter
+      const homeSearch = document.getElementById('homeSearchInput');
+      const docRows = Array.from(document.querySelectorAll('#homeDocList .doc-row:not(.doc-row-head)'));
+      let activeTag = 'all';
+      let activeStatus = 'all';
+      function filterDocs() {
+        const q = (homeSearch ? homeSearch.value : '').trim().toLowerCase();
+        docRows.forEach((row) => {
+          const tags = (row.dataset.tags || '').split(' ');
+          const st = row.dataset.status || '';
+          const matchTag = activeTag === 'all' || tags.includes(activeTag);
+          const matchStatus = activeStatus === 'all' || st === activeStatus;
+          const matchQ = !q || row.textContent.toLowerCase().includes(q);
+          row.style.display = matchTag && matchStatus && matchQ ? '' : 'none';
+        });
+      }
+      if (homeSearch) homeSearch.addEventListener('input', filterDocs);
+      document.querySelectorAll('#homeTagBar .tag-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          document.querySelectorAll('#homeTagBar .tag-chip').forEach((c) => c.classList.remove('active'));
+          chip.classList.add('active');
+          activeTag = chip.dataset.tag;
+          filterDocs();
+        });
+      });
+      document.querySelectorAll('[data-status-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-status-filter]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeStatus = btn.dataset.statusFilter;
+          filterDocs();
+        });
+      });
+
+      // Screen 8: Mobile bottom-sheet card stepper
+      const mobCards = [
+        {
+          label: 'Suggestion · 1 of 4', initials: 'BC', cls: 'a2', author: 'Bob Chen', time: 'Suggest · 2m ago',
+          html: '<strong>Replace:</strong> <span class="a2"><span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span></span><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">“PG 16 bulk WAL writes cut p99 by 38%.”</div>'
+        },
+        {
+          label: 'Comment · 2 of 4', initials: 'ML', cls: 'a3', author: 'Maya Lin', time: 'Thread · 2 replies',
+          html: '<strong>“250ms WAL batch window”</strong><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">Should @Alex Rivera confirm whether 250ms meets our RPO target?</div>'
+        },
+        {
+          label: 'Parent Suggestion · 3 of 4', initials: 'AP', cls: 'a1', author: 'Alice Park', time: 'Suggest · 4m ago',
+          html: '<strong>Add:</strong> <span class="a1"><span class="diff-pill-ins">“Automated nightly pg_dump drills…”</span></span><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">1 nested edit by Bob Chen</div>'
+        },
+        {
+          label: 'Nested Suggestion · 4 of 4', initials: 'BC', cls: 'a2', author: 'Bob Chen', time: 'Inside Alice’s edit · 1m ago',
+          html: '<strong>Replace:</strong> <span class="a2"><span class="diff-pill-del">monthly</span> → <span class="diff-pill-ins">weekly</span></span>'
+        }
+      ];
+      let mobIdx = 0;
+      function renderMobCard() {
+        const c = mobCards[mobIdx];
+        document.getElementById('mobCardCounter').textContent = c.label;
+        const av = document.getElementById('mobAvatar');
+        av.className = 'avatar avatar-md ' + c.cls;
+        av.textContent = c.initials;
+        document.getElementById('mobAuthor').textContent = c.author;
+        document.getElementById('mobTime').textContent = c.time;
+        document.getElementById('mobSummary').innerHTML = c.html;
+      }
+      const mobPrev = document.getElementById('mobPrevCard');
+      const mobNext = document.getElementById('mobNextCard');
+      if (mobPrev && mobNext) {
+        mobPrev.addEventListener('click', () => { mobIdx = (mobIdx + mobCards.length - 1) % mobCards.length; renderMobCard(); });
+        mobNext.addEventListener('click', () => { mobIdx = (mobIdx + 1) % mobCards.length; renderMobCard(); });
+      }
+
+      // Lifecycle hooks for hash sync & 1D margin-card alignment
+      window.addEventListener('hashchange', applyFromHash);
+      window.addEventListener('resize', () => scheduleAlign());
+      document.addEventListener('DOMContentLoaded', () => {
+        applyFromHash();
+        scheduleAlign(null);
+      });
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => scheduleAlign());
+      }
+      applyFromHash();
+      scheduleAlign(null);
+    })();
+  </script>
+</body>
+</html>

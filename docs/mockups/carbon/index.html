@@ -1,0 +1,4412 @@
+<!--
+================================================================================
+MARGIN — HIGH-FIDELITY UI MOCK-UP
+Design Direction: "FOLIO CARBON" (Archival Monograph × Precision Systems Tool)
+================================================================================
+
+1. VISUAL DIRECTION & PHILOSOPHY
+   Margin rejects Google Docs' skeuomorphic "drop-shadowed A4 sheet floating on
+   office grey" in favour of an architectural reading room inspired by scholarly
+   marginalia, Stripe Press monographs, iA Writer, and Linear. The reading area
+   is a continuous, calm leaf (700px text measure) separated from a dedicated
+   332px Marginalia Rail by a single hairline editorial rule. Active redlines
+   and comment anchors link optically across the margin rule to aligned cards.
+
+2. TYPEFACES (Google Fonts)
+   - Reading / Document Prose: "Newsreader" (optical size 6–72, 400/500/600 &
+     true italic) — warm literary clarity engineered for long-form technical
+     reading at 16.5–17px / 1.62 line-height.
+   - UI / Controls / Cards / Tables: "Inter" (with OpenType cv02, cv03, cv04,
+     cv11 tabular & geometric alternates) — crisp legibility at 11–13.5px UI
+     density.
+   - Code / Raw Markdown / Hashes: "JetBrains Mono" (400/500, ligatures disabled
+     for unambiguous CommonMark/GFM source editing).
+
+3. SURFACE & INK PALETTE
+   - Light Theme ("Warm Vellum"):
+     * Outer Workspace / Rail (--bg-app):       #F3F0E8
+     * Reading Leaf (--bg-page):                #FBF9F5
+     * Elevated Card / Modal (--bg-elevated):   #FFFFFF
+     * Subtle Well / Code (--bg-subtle):        #ECE8DF
+     * Primary Ink (--ink-primary):             #171719  (16.9:1 vs page, AAA)
+     * Secondary Ink (--ink-secondary):         #4E4E56  ( 7.9:1 vs page, AAA)
+     * Tertiary / Muted Ink (--ink-tertiary):   #6A6973  ( 5.0:1 vs page, AA)
+     * Borders: #E2DDD3 (subtle), #CBC4B6 (strong)
+     * Signature Editorial Accent:              #B4341B  (Archival Vermilion)
+
+   - Dark Theme ("Deep Carbon"):
+     * Outer Workspace / Rail (--bg-app):       #0D0F12
+     * Reading Leaf (--bg-page):                #13161B
+     * Elevated Card / Modal (--bg-elevated):   #1A1E25
+     * Subtle Well / Code (--bg-subtle):        #222731
+     * Primary Ink (--ink-primary):             #ECEAE3  (14.7:1 vs page, AAA)
+     * Secondary Ink (--ink-secondary):         #A6A9B6  ( 7.4:1 vs page, AAA)
+     * Tertiary / Muted Ink (--ink-tertiary):   #868A99  ( 4.8:1 vs page, AA)
+     * Borders: #252A34 (subtle), #363D4B (strong)
+     * Signature Editorial Accent:              #F07D63
+
+4. THE 8 WCAG AA-COMPLIANT AUTHOR COLOURS (Foreground >= 4.8:1 in both themes)
+   1. Garnet   (Maya Lin)        Light #B4341B | Dark #F4836A | 12% tint & solid cursor
+   2. Jade     (Alice Park)      Light #0D6E4A | Dark #4FD19B | 12% tint & solid cursor
+   3. Cobalt   (Bob Chen)        Light #1A54B2 | Dark #72A8FF | 12% tint & solid cursor
+   4. Ochre    (Alex Rivera)     Light #8F4F06 | Dark #F5B14C | 12% tint & solid cursor
+   5. Plum     (Priya Nair)      Light #6A3D9E | Dark #B992F6 | 12% tint & solid cursor
+   6. Fjord    (Samira Okafor)   Light #0C6670 | Dark #56C8D4 | 12% tint & solid cursor
+   7. Mulberry (Tomas Lindqvist) Light #9A2960 | Dark #F285B8 | 12% tint & solid cursor
+   8. Moss     (Kenji Sato)      Light #445630 | Dark #A8C97F | 12% tint & solid cursor
+
+5. SPACING SCALE & CORNER RADII
+   - Spacing scale (px): 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64
+   - Corner radii: --r-xs: 4px (inline marks, kbd, cursor flags), --r-sm: 6px
+     (buttons, inputs, segmented switches), --r-md: 8px (margin cards, code
+     blocks, popovers), --r-lg: 12px (modals, drawers), --r-phone: 40px.
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Margin — Collaborative Markdown Editor (UI Specification)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    /* ==========================================================================
+       1. DESIGN TOKENS & THEME CUSTOM PROPERTIES
+       ========================================================================== */
+    :root,
+    [data-theme="light"] {
+      --font-reading: 'Newsreader', Georgia, 'Times New Roman', serif;
+      --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      /* Spacing Scale */
+      --sp-1: 2px;
+      --sp-2: 4px;
+      --sp-3: 6px;
+      --sp-4: 8px;
+      --sp-5: 12px;
+      --sp-6: 16px;
+      --sp-7: 20px;
+      --sp-8: 24px;
+      --sp-9: 32px;
+      --sp-10: 40px;
+      --sp-11: 48px;
+      --sp-12: 64px;
+
+      /* Corner Radii */
+      --r-xs: 4px;
+      --r-sm: 6px;
+      --r-md: 8px;
+      --r-lg: 12px;
+      --r-phone: 40px;
+
+      /* Reading Measure */
+      --reading-width: 700px;
+      --margin-rail-width: 336px;
+
+      /* Surfaces — Light ("Warm Vellum") */
+      --bg-proto: #18181B;
+      --fg-proto: #E4E4E7;
+      --bg-app: #F3F0E8;
+      --bg-page: #FBF9F5;
+      --bg-elevated: #FFFFFF;
+      --bg-subtle: #ECE8DF;
+      --bg-hover: #E5E0D5;
+      --bg-code: #F4F1EA;
+      --bg-scrim: rgba(23, 23, 25, 0.36);
+
+      /* Ink */
+      --ink-primary: #171719;
+      --ink-secondary: #4E4E56;
+      --ink-tertiary: #6A6973;
+      --ink-on-accent: #FFFFFF;
+
+      /* Borders & Shadows */
+      --border-subtle: #E2DDD3;
+      --border-strong: #CBC4B6;
+      --border-focus: #1A54B2;
+      --shadow-xs: 0 1px 2px rgba(23, 23, 25, 0.05);
+      --shadow-sm: 0 2px 8px rgba(23, 23, 25, 0.06), 0 1px 2px rgba(23, 23, 25, 0.04);
+      --shadow-md: 0 8px 24px rgba(23, 23, 25, 0.09), 0 2px 6px rgba(23, 23, 25, 0.05);
+      --shadow-lg: 0 20px 48px rgba(23, 23, 25, 0.16), 0 4px 12px rgba(23, 23, 25, 0.08);
+
+      /* Brand & Semantic Accents */
+      --accent-primary: #1F1F24;
+      --accent-primary-hover: #32323A;
+      --accent-primary-fg: #FBF9F5;
+      --accent-sig: #B4341B;
+      --accent-sig-bg: rgba(180, 52, 27, 0.10);
+
+      --status-review-fg: #8F4F06;
+      --status-review-bg: rgba(180, 105, 14, 0.13);
+      --status-review-bd: rgba(143, 79, 6, 0.28);
+
+      --status-ok-fg: #0D6E4A;
+      --status-ok-bg: rgba(13, 110, 74, 0.12);
+      --status-ok-bd: rgba(13, 110, 74, 0.28);
+
+      --status-warn-fg: #9A3412;
+      --status-warn-bg: rgba(194, 65, 12, 0.12);
+      --status-warn-bd: rgba(154, 52, 18, 0.28);
+
+      /* Comment Highlight Anchor */
+      --comment-bg: rgba(234, 179, 8, 0.20);
+      --comment-bg-active: rgba(234, 179, 8, 0.36);
+      --comment-bd: #B77E06;
+      --comment-fg: #785003;
+
+      /* 8 WCAG AA Author Palettes (Light) */
+      /* 1. Garnet — Maya Lin */
+      --a1-fg: #B4341B; --a1-bg: rgba(180, 52, 27, 0.12); --a1-bd: rgba(180, 52, 27, 0.35); --a1-solid: #C23B21;
+      /* 2. Jade — Alice Park */
+      --a2-fg: #0D6E4A; --a2-bg: rgba(13, 110, 74, 0.12); --a2-bd: rgba(13, 110, 74, 0.35); --a2-solid: #117D55;
+      /* 3. Cobalt — Bob Chen */
+      --a3-fg: #1A54B2; --a3-bg: rgba(26, 84, 178, 0.12); --a3-bd: rgba(26, 84, 178, 0.35); --a3-solid: #2160C4;
+      /* 4. Ochre — Alex Rivera */
+      --a4-fg: #8F4F06; --a4-bg: rgba(143, 79, 6, 0.12);  --a4-bd: rgba(143, 79, 6, 0.35);  --a4-solid: #A85E0A;
+      /* 5. Plum — Priya Nair */
+      --a5-fg: #6A3D9E; --a5-bg: rgba(106, 61, 158, 0.12); --a5-bd: rgba(106, 61, 158, 0.35); --a5-solid: #7847B0;
+      /* 6. Fjord — Samira Okafor */
+      --a6-fg: #0C6670; --a6-bg: rgba(12, 102, 112, 0.12); --a6-bd: rgba(12, 102, 112, 0.35); --a6-solid: #0F7682;
+      /* 7. Mulberry — Tomas Lindqvist */
+      --a7-fg: #9A2960; --a7-bg: rgba(154, 41, 96, 0.12);  --a7-bd: rgba(154, 41, 96, 0.35);  --a7-solid: #AD316D;
+      /* 8. Moss — Kenji Sato */
+      --a8-fg: #445630; --a8-bg: rgba(68, 86, 48, 0.13);   --a8-bd: rgba(68, 86, 48, 0.35);   --a8-solid: #53693B;
+
+      /* Syntax Highlighting (Light) */
+      --syn-kw: #8B2C5E;
+      --syn-ty: #0D6E4A;
+      --syn-fn: #1A54B2;
+      --syn-str: #9A3412;
+      --syn-cm: #72707B;
+      --syn-md-h: #B4341B;
+      --syn-md-punct: #7B7885;
+    }
+
+    [data-theme="dark"] {
+      --bg-proto: #07080A;
+      --fg-proto: #D4D6DF;
+      --bg-app: #0D0F12;
+      --bg-page: #13161B;
+      --bg-elevated: #1A1E25;
+      --bg-subtle: #222731;
+      --bg-hover: #2A303C;
+      --bg-code: #0F1217;
+      --bg-scrim: rgba(5, 6, 8, 0.62);
+
+      --ink-primary: #ECEAE3;
+      --ink-secondary: #A6A9B6;
+      --ink-tertiary: #868A99;
+      --ink-on-accent: #13161B;
+
+      --border-subtle: #252A34;
+      --border-strong: #363D4B;
+      --border-focus: #72A8FF;
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+      --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65), 0 4px 14px rgba(0, 0, 0, 0.42);
+
+      --accent-primary: #ECEAE3;
+      --accent-primary-hover: #FFFFFF;
+      --accent-primary-fg: #13161B;
+      --accent-sig: #F07D63;
+      --accent-sig-bg: rgba(240, 125, 99, 0.14);
+
+      --status-review-fg: #F5B14C;
+      --status-review-bg: rgba(245, 177, 76, 0.14);
+      --status-review-bd: rgba(245, 177, 76, 0.32);
+
+      --status-ok-fg: #4FD19B;
+      --status-ok-bg: rgba(79, 209, 155, 0.14);
+      --status-ok-bd: rgba(79, 209, 155, 0.32);
+
+      --status-warn-fg: #F4836A;
+      --status-warn-bg: rgba(244, 131, 106, 0.15);
+      --status-warn-bd: rgba(244, 131, 106, 0.32);
+
+      --comment-bg: rgba(245, 184, 46, 0.17);
+      --comment-bg-active: rgba(245, 184, 46, 0.30);
+      --comment-bd: #E5A922;
+      --comment-fg: #F5C451;
+
+      /* 8 WCAG AA Author Palettes (Dark — calibrated >= 6.8:1 contrast vs #13161B) */
+      --a1-fg: #F4836A; --a1-bg: rgba(244, 131, 106, 0.15); --a1-bd: rgba(244, 131, 106, 0.40); --a1-solid: #E06B52;
+      --a2-fg: #4FD19B; --a2-bg: rgba(79, 209, 155, 0.15);  --a2-bd: rgba(79, 209, 155, 0.40);  --a2-solid: #2BB67E;
+      --a3-fg: #72A8FF; --a3-bg: rgba(114, 168, 255, 0.15); --a3-bd: rgba(114, 168, 255, 0.40); --a3-solid: #4B8BF5;
+      --a4-fg: #F5B14C; --a4-bg: rgba(245, 177, 76, 0.15);  --a4-bd: rgba(245, 177, 76, 0.40);  --a4-solid: #D99226;
+      --a5-fg: #B992F6; --a5-bg: rgba(185, 146, 246, 0.15); --a5-bd: rgba(185, 146, 246, 0.40); --a5-solid: #966BE0;
+      --a6-fg: #56C8D4; --a6-bg: rgba(86, 200, 212, 0.15);  --a6-bd: rgba(86, 200, 212, 0.40);  --a6-solid: #2FA8B5;
+      --a7-fg: #F285B8; --a7-bg: rgba(242, 133, 184, 0.15); --a7-bd: rgba(242, 133, 184, 0.40); --a7-solid: #D65C96;
+      --a8-fg: #A8C97F; --a8-bg: rgba(168, 201, 127, 0.15); --a8-bd: rgba(168, 201, 127, 0.40); --a8-solid: #83A857;
+
+      /* Syntax Highlighting (Dark) */
+      --syn-kw: #F285B8;
+      --syn-ty: #4FD19B;
+      --syn-fn: #72A8FF;
+      --syn-str: #F5B14C;
+      --syn-cm: #787D8E;
+      --syn-md-h: #F4836A;
+      --syn-md-punct: #767B8C;
+    }
+
+    /* Author Variable Mapping Classes */
+    .a1 { --afg: var(--a1-fg); --abg: var(--a1-bg); --abd: var(--a1-bd); --asolid: var(--a1-solid); }
+    .a2 { --afg: var(--a2-fg); --abg: var(--a2-bg); --abd: var(--a2-bd); --asolid: var(--a2-solid); }
+    .a3 { --afg: var(--a3-fg); --abg: var(--a3-bg); --abd: var(--a3-bd); --asolid: var(--a3-solid); }
+    .a4 { --afg: var(--a4-fg); --abg: var(--a4-bg); --abd: var(--a4-bd); --asolid: var(--a4-solid); }
+    .a5 { --afg: var(--a5-fg); --abg: var(--a5-bg); --abd: var(--a5-bd); --asolid: var(--a5-solid); }
+    .a6 { --afg: var(--a6-fg); --abg: var(--a6-bg); --abd: var(--a6-bd); --asolid: var(--a6-solid); }
+    .a7 { --afg: var(--a7-fg); --abg: var(--a7-bg); --abd: var(--a7-bd); --asolid: var(--a7-solid); }
+    .a8 { --afg: var(--a8-fg); --abg: var(--a8-bg); --abd: var(--a8-bd); --asolid: var(--a8-solid); }
+
+    /* ==========================================================================
+       2. RESET & BASE SHELL
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--ink-primary);
+      font-family: var(--font-ui);
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 2px;
+    }
+
+    .icon {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: -2px;
+    }
+    .icon-sm { width: 13px; height: 13px; }
+    .icon-lg { width: 18px; height: 18px; }
+
+    /* ==========================================================================
+       3. PROTOTYPE SCREEN SWITCHER BAR (32px TOP STRIP)
+       ========================================================================== */
+    .proto-bar {
+      height: 32px;
+      background: var(--bg-proto);
+      color: var(--fg-proto);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--sp-5);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11.5px;
+      user-select: none;
+      z-index: 1000;
+      position: relative;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-4);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: #A1A1AA;
+      white-space: nowrap;
+    }
+    .proto-brand span.dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #E06B52;
+      display: inline-block;
+    }
+    .proto-tabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .proto-tab {
+      padding: 4px 9px;
+      border-radius: var(--r-xs);
+      color: #A1A1AA;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 120ms ease, color 120ms ease;
+      white-space: nowrap;
+    }
+    .proto-tab:hover {
+      color: #F4F4F5;
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .proto-tab.active {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.15);
+      font-weight: 600;
+    }
+    .proto-num {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      opacity: 0.65;
+    }
+    .proto-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-4);
+      white-space: nowrap;
+    }
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: var(--r-xs);
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #F4F4F5;
+      font-size: 11px;
+      font-weight: 500;
+      transition: background 120ms ease;
+    }
+    .theme-toggle:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    /* ==========================================================================
+       4. VIEWPORT STAGE & SCREEN CONTAINERS
+       ========================================================================== */
+    .stage {
+      height: calc(100vh - 32px);
+      width: 100vw;
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+    .screen {
+      display: none;
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      background: var(--bg-app);
+      animation: screenFade 150ms ease-out;
+    }
+    .screen.active {
+      display: flex;
+    }
+    @keyframes screenFade {
+      from { opacity: 0.72; }
+      to { opacity: 1; }
+    }
+
+    /* ==========================================================================
+       5. SHARED APPLICATION HEADER, TOOLBAR & REVIEW BARS
+       ========================================================================== */
+    .app-header {
+      height: 48px;
+      flex-shrink: 0;
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--sp-6);
+      gap: var(--sp-5);
+      z-index: 30;
+    }
+    .header-left, .header-right {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-4);
+    }
+    .header-left { min-width: 0; }
+    .brand-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-3);
+      padding: 4px 6px;
+      border-radius: var(--r-sm);
+      color: var(--ink-primary);
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 120ms ease;
+    }
+    .brand-btn:hover { background: var(--bg-subtle); }
+    .crumb-sep {
+      color: var(--ink-tertiary);
+      font-size: 13px;
+      user-select: none;
+    }
+    .doc-title-input {
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      padding: 3px 6px;
+      border-radius: var(--r-xs);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-title-input:hover {
+      background: var(--bg-subtle);
+    }
+
+    /* Status Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      line-height: 1.4;
+    }
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .badge-review {
+      color: var(--status-review-fg);
+      background: var(--status-review-bg);
+      border-color: var(--status-review-bd);
+    }
+    .badge-ok {
+      color: var(--status-ok-fg);
+      background: var(--status-ok-bg);
+      border-color: var(--status-ok-bd);
+    }
+    .badge-warn {
+      color: var(--status-warn-fg);
+      background: var(--status-warn-bg);
+      border-color: var(--status-warn-bd);
+    }
+
+    /* Avatars & Presence Stack */
+    .presence-cluster {
+      display: flex;
+      align-items: center;
+      margin-right: var(--sp-2);
+    }
+    .avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--asolid, var(--ink-secondary));
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid var(--bg-page);
+      position: relative;
+      flex-shrink: 0;
+      letter-spacing: -0.02em;
+      user-select: none;
+    }
+    .presence-cluster .avatar + .avatar {
+      margin-left: -6px;
+    }
+    .avatar-sm {
+      width: 20px;
+      height: 20px;
+      font-size: 9.5px;
+      border-width: 1.5px;
+    }
+    .avatar-md {
+      width: 28px;
+      height: 28px;
+      font-size: 11.5px;
+    }
+    .avatar-live::after {
+      content: '';
+      position: absolute;
+      bottom: -1px;
+      right: -1px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #16A34A;
+      border: 1.5px solid var(--bg-page);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-xs);
+      transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover {
+      background: var(--bg-subtle);
+      border-color: var(--border-strong);
+    }
+    .btn:active { transform: translateY(0.5px); }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--ink-secondary);
+    }
+    .btn-ghost:hover {
+      background: var(--bg-subtle);
+      border-color: transparent;
+      color: var(--ink-primary);
+    }
+    .btn-primary {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: var(--accent-primary-fg);
+    }
+    .btn-primary:hover {
+      background: var(--accent-primary-hover);
+      border-color: var(--accent-primary-hover);
+    }
+    .btn-approve {
+      background: var(--a2-solid);
+      border-color: var(--a2-solid);
+      color: #FFFFFF;
+    }
+    .btn-approve:hover { filter: brightness(1.08); }
+    .btn-sm {
+      height: 25px;
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+    .btn-icon {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+    }
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+
+    /* Formatting Toolbar */
+    .editor-toolbar {
+      height: 38px;
+      flex-shrink: 0;
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--sp-6);
+      gap: var(--sp-4);
+      z-index: 25;
+    }
+    .tool-group {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .tool-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border-subtle);
+      margin: 0 6px;
+    }
+    .tool-btn {
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
+      border-radius: var(--r-xs);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      transition: background 100ms ease, color 100ms ease;
+    }
+    .tool-btn:hover {
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+    }
+    .tool-btn.active {
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+
+    /* Segmented Controls (Rich/Markdown & Editing/Suggesting/Viewing) */
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-subtle);
+      padding: 2px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-subtle);
+      gap: 1px;
+    }
+    .seg-btn {
+      height: 23px;
+      padding: 0 9px;
+      border-radius: var(--r-xs);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 120ms ease;
+    }
+    .seg-btn:hover { color: var(--ink-primary); }
+    .seg-btn.active {
+      background: var(--bg-elevated);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-xs);
+      font-weight: 600;
+    }
+    .seg-btn.mode-suggesting.active {
+      color: var(--a2-fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--a2-bd);
+    }
+
+    /* Review / Pending Suggestions Strip */
+    .review-strip {
+      height: 34px;
+      flex-shrink: 0;
+      background: var(--bg-app);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--sp-6);
+      font-size: 12px;
+      z-index: 20;
+    }
+    .review-strip-left, .review-strip-right {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-4);
+    }
+    .sug-summary-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+    .sug-pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--a2-solid);
+    }
+    .strip-link {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: var(--r-xs);
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .strip-link:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+    .strip-link.accept { color: var(--status-ok-fg); }
+    .strip-link.accept:hover { background: var(--status-ok-bg); }
+    .strip-link.reject { color: var(--status-warn-fg); }
+    .strip-link.reject:hover { background: var(--status-warn-bg); }
+
+    /* ==========================================================================
+       6. EDITORIAL CANVAS + MARGINALIA RAIL LAYOUT
+       ========================================================================== */
+    .workspace-split {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      overflow-y: auto;
+      background: var(--bg-app);
+    }
+    .document-sheet {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      min-height: 100%;
+      height: max-content;
+      box-shadow: var(--shadow-xs);
+    }
+    .reading-col {
+      width: 780px; /* 700px reading measure + 40px horizontal breathing room each side */
+      padding: 24px 40px 36px 40px;
+      flex-shrink: 0;
+    }
+    .reading-measure {
+      max-width: var(--reading-width);
+      width: 100%;
+    }
+    .margin-rail {
+      width: var(--margin-rail-width);
+      flex-shrink: 0;
+      background: var(--bg-app);
+      border-left: 1px solid var(--border-subtle);
+      padding: 20px 16px 32px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+
+    /* ==========================================================================
+       7. DOCUMENT TYPOGRAPHY (700px MONOGRAPH PROSE, CODE, TABLE, TASK LIST)
+       ========================================================================== */
+    .prose {
+      font-family: var(--font-reading);
+      font-size: 16.5px;
+      line-height: 1.58;
+      color: var(--ink-primary);
+      font-optical-sizing: auto;
+    }
+    .prose h1 {
+      font-family: var(--font-reading);
+      font-size: 26px;
+      font-weight: 600;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px 0;
+      color: var(--ink-primary);
+    }
+    .doc-meta-row {
+      font-family: var(--font-ui);
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .doc-meta-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: var(--r-xs);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+    .prose h2 {
+      font-family: var(--font-reading);
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.012em;
+      margin: 14px 0 6px 0;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .prose h2 .sec-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-tertiary);
+    }
+    .prose p {
+      margin: 0 0 10px 0;
+    }
+    .prose code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--bg-subtle);
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      font-variant-ligatures: none;
+    }
+
+    /* Inline Suggestions & Comment Anchors */
+    .sug-span {
+      position: relative;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: filter 120ms ease, box-shadow 120ms ease;
+    }
+    .sug-span.hovered,
+    .sug-span:hover {
+      box-shadow: 0 0 0 2px var(--abd);
+    }
+    .sug-ins {
+      background: var(--abg);
+      border-bottom: 2px solid var(--afg);
+      padding: 0 2px;
+      color: var(--ink-primary);
+    }
+    .sug-del {
+      background: var(--abg);
+      color: var(--ink-secondary);
+      text-decoration: line-through;
+      text-decoration-color: var(--afg);
+      text-decoration-thickness: 2px;
+      padding: 0 2px;
+      opacity: 0.78;
+    }
+    .sug-fmt {
+      background: var(--abg);
+      border-bottom: 2px dotted var(--afg);
+      font-weight: 600;
+      padding: 0 2px;
+    }
+    /* Nested suggestion: Alice's Jade insertion underline + Bob's Cobalt deletion strikethrough */
+    .sug-nested-del {
+      background: linear-gradient(0deg, var(--a2-bg), var(--a3-bg));
+      border-bottom: 2px solid var(--a2-fg);
+      text-decoration: line-through;
+      text-decoration-color: var(--a3-fg);
+      text-decoration-thickness: 2px;
+      color: var(--ink-secondary);
+      padding: 0 2px;
+    }
+    .sug-nested-ins {
+      background: var(--a3-bg);
+      border-bottom: 2px solid var(--a3-fg);
+      box-shadow: inset 0 -4px 0 -2px var(--a2-bd);
+      padding: 0 2px;
+    }
+
+    /* Viewing Mode Clean Projection Override */
+    .viewing-clean .sug-ins,
+    .viewing-clean .sug-nested-ins,
+    .viewing-clean .remote-cursor {
+      display: none !important;
+    }
+    .viewing-clean .sug-del,
+    .viewing-clean .sug-nested-del {
+      background: transparent !important;
+      text-decoration: none !important;
+      opacity: 1 !important;
+      color: inherit !important;
+      padding: 0 !important;
+    }
+    .viewing-clean .sug-fmt {
+      background: transparent !important;
+      border-bottom: none !important;
+      font-weight: 400 !important;
+    }
+
+    /* Comment Highlight Anchor */
+    .comment-anchor {
+      background: var(--comment-bg);
+      border-bottom: 2px solid var(--comment-bd);
+      padding: 0 2px;
+      border-radius: 2px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .comment-anchor:hover,
+    .comment-anchor.active {
+      background: var(--comment-bg-active);
+    }
+
+    /* Live Remote Cursors with Name Flags */
+    .remote-cursor {
+      display: inline-block;
+      width: 0;
+      height: 1.12em;
+      border-left: 2px solid var(--asolid);
+      vertical-align: text-bottom;
+      position: relative;
+      margin: 0 0.5px;
+      animation: caretPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes caretPulse {
+      0%, 75%, 100% { opacity: 1; }
+      88% { opacity: 0.35; }
+    }
+    .cursor-flag {
+      position: absolute;
+      bottom: 100%;
+      left: -2px;
+      transform: translateY(-1px);
+      background: var(--asolid);
+      color: #FFFFFF;
+      font-family: var(--font-ui);
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2.5px 5px;
+      border-radius: 3px 3px 3px 0;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: var(--shadow-xs);
+      letter-spacing: 0.01em;
+      z-index: 12;
+    }
+
+    /* Code Block in Document */
+    .doc-codeblock {
+      margin: 8px 0 12px 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.48;
+    }
+    .doc-codebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 12px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      font-family: var(--font-ui);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-tertiary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .doc-codeblock pre {
+      margin: 0;
+      padding: 9px 12px;
+      overflow-x: auto;
+      font-variant-ligatures: none;
+    }
+
+    /* GFM Table in Document */
+    .doc-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 6px 0 12px 0;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      line-height: 1.4;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+    }
+    .doc-table th,
+    .doc-table td {
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      text-align: left;
+    }
+    .doc-table th {
+      background: var(--bg-subtle);
+      font-weight: 600;
+      font-size: 11px;
+      color: var(--ink-secondary);
+      letter-spacing: 0.01em;
+    }
+    .doc-table tr:last-child td { border-bottom: none; }
+    .doc-table td.num, .doc-table th.num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    /* Task List in Document */
+    .doc-tasklist {
+      list-style: none;
+      margin: 6px 0 0 0;
+      padding: 0;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .doc-tasklist li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-primary);
+    }
+    .doc-tasklist li.done {
+      color: var(--ink-secondary);
+    }
+    .task-box {
+      width: 14px;
+      height: 14px;
+      border-radius: 3.5px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-elevated);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--accent-primary-fg);
+    }
+    .task-box.checked {
+      background: var(--a2-solid);
+      border-color: var(--a2-solid);
+      color: #FFFFFF;
+    }
+
+    /* ==========================================================================
+       8. MARGINALIA CARDS (SUGGESTIONS, NESTED SUGGESTION, COMMENTS)
+       ========================================================================== */
+    .m-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 11px;
+      box-shadow: var(--shadow-xs);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      position: relative;
+      transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+    }
+    .m-card::before {
+      content: '';
+      position: absolute;
+      left: -17px;
+      top: 16px;
+      width: 16px;
+      height: 1px;
+      background: var(--border-strong);
+      opacity: 0.75;
+    }
+    .m-card.sug-card {
+      border-left: 3px solid var(--asolid);
+    }
+    .m-card.comment-card {
+      border-left: 3px solid var(--comment-bd);
+    }
+    .m-card:hover,
+    .m-card.hovered,
+    .m-card.focused {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .m-card.focused {
+      box-shadow: 0 0 0 2px var(--comment-bd), var(--shadow-md);
+    }
+    .m-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .m-author {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .m-author-name {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+    .m-time {
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      white-space: nowrap;
+    }
+    .m-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .act-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-page);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-secondary);
+      transition: all 100ms ease;
+    }
+    .act-btn.accept:hover {
+      background: var(--status-ok-bg);
+      border-color: var(--status-ok-bd);
+      color: var(--status-ok-fg);
+    }
+    .act-btn.reject:hover {
+      background: var(--status-warn-bg);
+      border-color: var(--status-warn-bd);
+      color: var(--status-warn-fg);
+    }
+    .m-summary {
+      font-size: 11.5px;
+      line-height: 1.42;
+      color: var(--ink-secondary);
+    }
+    .m-summary strong {
+      color: var(--ink-primary);
+      font-weight: 600;
+    }
+    .diff-pill-del {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 0.5px 4px;
+      border-radius: 3px;
+      background: var(--abg);
+      color: var(--afg);
+      text-decoration: line-through;
+    }
+    .diff-pill-ins {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 0.5px 4px;
+      border-radius: 3px;
+      background: var(--abg);
+      color: var(--afg);
+      font-weight: 500;
+    }
+
+    /* Nested Child Suggestion Indented Under Parent */
+    .nested-card-wrap {
+      margin-top: 8px;
+      padding-left: 14px;
+      position: relative;
+    }
+    .nested-card-wrap::before {
+      content: '';
+      position: absolute;
+      left: 4px;
+      top: -4px;
+      bottom: 14px;
+      width: 8px;
+      border-left: 1.5px solid var(--border-strong);
+      border-bottom: 1.5px solid var(--border-strong);
+      border-bottom-left-radius: 4px;
+    }
+    .nested-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-left: 3px solid var(--asolid);
+      border-radius: var(--r-sm);
+      padding: 7px 9px;
+    }
+    .nested-label {
+      font-size: 10.5px;
+      color: var(--ink-tertiary);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Comment Thread Elements */
+    .comment-quote {
+      font-family: var(--font-reading);
+      font-style: italic;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 2px 8px;
+      border-left: 2px solid var(--comment-bd);
+      background: var(--bg-page);
+      border-radius: 0 var(--r-xs) var(--r-xs) 0;
+      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .comment-body {
+      font-size: 12px;
+      line-height: 1.46;
+      color: var(--ink-primary);
+      margin-bottom: 7px;
+    }
+    .mention {
+      display: inline-flex;
+      align-items: center;
+      font-weight: 600;
+      font-size: 11.5px;
+      color: var(--a4-fg);
+      background: var(--a4-bg);
+      padding: 0 5px;
+      border-radius: var(--r-xs);
+    }
+    .mention.m-plum {
+      color: var(--a5-fg);
+      background: var(--a5-bg);
+    }
+    .comment-reply {
+      padding-top: 7px;
+      margin-top: 7px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .micro-reply-trigger {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ==========================================================================
+       9. SCREEN 2: COMMENT FOCUS, @MENTION POPOVER & RESOLVED DRAWER
+       ========================================================================== */
+    .s2-layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 338px 322px;
+      background: var(--bg-app);
+      overflow: hidden;
+    }
+    .s2-doc-pane {
+      background: var(--bg-page);
+      border-right: 1px solid var(--border-subtle);
+      padding: 24px 32px 36px 40px;
+      overflow-y: auto;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .s2-margin-pane {
+      padding: 20px 14px;
+      overflow-y: auto;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .composer-box {
+      margin-top: 8px;
+      background: var(--bg-page);
+      border: 1.5px solid var(--border-focus);
+      border-radius: var(--r-sm);
+      padding: 7px 9px;
+      position: relative;
+    }
+    .composer-text {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink-primary);
+      min-height: 34px;
+    }
+    .composer-caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 13px;
+      background: var(--border-focus);
+      vertical-align: -2px;
+      animation: caretPulse 1.1s infinite;
+    }
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--ink-tertiary);
+    }
+
+    /* @mention Autocomplete Popover */
+    .mention-popover {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-md);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .mention-pop-head {
+      padding: 5px 10px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-tertiary);
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+    }
+    .mention-item {
+      width: 100%;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      font-size: 12px;
+      transition: background 100ms ease;
+    }
+    .mention-item:hover,
+    .mention-item.selected {
+      background: var(--bg-subtle);
+    }
+    .mention-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .mention-handle {
+      font-size: 11px;
+      color: var(--ink-tertiary);
+    }
+
+    /* Resolved Comments Drawer */
+    .resolved-drawer {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .drawer-head {
+      height: 42px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .drawer-list {
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .resolved-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 11px;
+      font-size: 12px;
+    }
+    .resolved-meta {
+      font-size: 11px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 7px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    /* ==========================================================================
+       10. SCREEN 3: SHARE DIALOG MODAL
+       ========================================================================== */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-scrim);
+      backdrop-filter: blur(2.5px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 60;
+      padding: 20px;
+    }
+    .share-dialog {
+      width: 590px;
+      max-width: 100%;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+    .dialog-head {
+      padding: 15px 20px 13px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+    }
+    .dialog-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      margin: 0 0 2px 0;
+    }
+    .dialog-sub {
+      font-size: 12px;
+      color: var(--ink-tertiary);
+    }
+    .dialog-section {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .dialog-section:last-child { border-bottom: none; }
+    .invite-bar {
+      display: flex;
+      gap: 8px;
+    }
+    .text-input {
+      flex: 1;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-page);
+      font-size: 12.5px;
+      color: var(--ink-primary);
+    }
+    .text-input::placeholder { color: var(--ink-tertiary); }
+    .role-select {
+      height: 32px;
+      padding: 0 24px 0 9px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-page);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      appearance: none;
+      background-image: linear-gradient(45deg, transparent 50%, var(--ink-tertiary) 50%), linear-gradient(135deg, var(--ink-tertiary) 50%, transparent 50%);
+      background-position: calc(100% - 12px) 13px, calc(100% - 8px) 13px;
+      background-size: 4px 4px, 4px 4px;
+      background-repeat: no-repeat;
+      cursor: pointer;
+    }
+    .role-select-sm {
+      height: 26px;
+      font-size: 11.5px;
+      background-position: calc(100% - 11px) 10px, calc(100% - 7px) 10px;
+    }
+    .sec-heading {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-tertiary);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .member-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .member-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 0;
+    }
+    .member-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .member-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+    .member-email {
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+    }
+    .link-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .link-card-top, .link-card-bot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .link-card-bot {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+    }
+    .chk-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .chk-label input {
+      accent-color: var(--a3-solid);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+    }
+
+    /* ==========================================================================
+       11. SCREEN 4: VERSION HISTORY & AUTHOR DIFF
+       ========================================================================== */
+    .history-layout {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 372px;
+      background: var(--bg-app);
+    }
+    .history-canvas {
+      overflow-y: auto;
+      display: flex;
+      justify-content: center;
+      padding: 24px 32px;
+    }
+    .history-sheet {
+      width: 780px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-md);
+      padding: 28px 40px 36px 40px;
+      box-shadow: var(--shadow-xs);
+      height: max-content;
+    }
+    .deleted-block {
+      margin: 12px 0;
+      padding: 8px 12px;
+      border-left: 3px solid var(--a1-solid);
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--a1-bg),
+        var(--a1-bg) 6px,
+        transparent 6px,
+        transparent 12px
+      );
+      border-radius: 0 var(--r-xs) var(--r-xs) 0;
+      color: var(--ink-secondary);
+      text-decoration: line-through;
+      text-decoration-color: var(--a1-fg);
+      font-size: 14.5px;
+    }
+    .inserted-block {
+      margin: 10px 0;
+      padding-left: 12px;
+      border-left: 3px solid var(--a2-solid);
+    }
+    .timeline-pane {
+      background: var(--bg-page);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .timeline-top {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .timeline-list {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ver-item {
+      padding: 10px 12px 10px 26px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      position: relative;
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .ver-item::before {
+      content: '';
+      position: absolute;
+      left: 11px;
+      top: 15px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--border-strong);
+    }
+    .ver-item.selected {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1px var(--border-focus);
+      background: var(--bg-elevated);
+    }
+    .ver-item.selected::before {
+      background: var(--border-focus);
+    }
+    .ver-item.signed::before {
+      background: var(--a2-solid);
+    }
+    .ver-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .ver-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      margin-top: 3px;
+    }
+    .ver-meta {
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+      margin-top: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .signoff-marker {
+      margin-top: 7px;
+      padding: 5px 8px;
+      border-radius: var(--r-xs);
+      background: var(--status-ok-bg);
+      border: 1px solid var(--status-ok-bd);
+      color: var(--status-ok-fg);
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ==========================================================================
+       12. SCREEN 5: REVIEW & SIGN-OFF BANNER + REVIEWER PICKER POPOVER
+       ========================================================================== */
+    .reviewer-banner {
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border-strong);
+      padding: 9px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      box-shadow: var(--shadow-xs);
+      z-index: 22;
+    }
+    .rb-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .rb-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .reviewer-popover {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-lg);
+      box-shadow: var(--shadow-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .reviewer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      border-radius: var(--r-sm);
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+    }
+
+    /* ==========================================================================
+       13. SCREEN 6: RAW MARKDOWN MODE (CODEMIRROR 6 SOURCE VIEW)
+       ========================================================================== */
+    .md-info-bar {
+      height: 32px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .cm-workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      background: var(--bg-page);
+    }
+    .cm-editor {
+      overflow-y: auto;
+      padding: 14px 0 28px 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.56;
+      font-variant-ligatures: none;
+    }
+    .cm-line {
+      display: grid;
+      grid-template-columns: 46px 76px minmax(0, 1fr);
+      align-items: baseline;
+      padding: 0 24px 0 0;
+      min-height: 19.5px;
+    }
+    .cm-line:hover { background: var(--bg-subtle); }
+    .cm-line.active-line {
+      background: var(--bg-subtle);
+      box-shadow: inset 2px 0 0 var(--border-focus);
+    }
+    .cm-ln {
+      text-align: right;
+      padding-right: 12px;
+      color: var(--ink-tertiary);
+      font-size: 11px;
+      user-select: none;
+    }
+    .cm-gutter-badges {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 8px;
+      user-select: none;
+    }
+    .g-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-family: var(--font-ui);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: var(--r-xs);
+      cursor: pointer;
+    }
+    .g-badge.g-sug {
+      background: var(--a3-bg);
+      color: var(--a3-fg);
+      border: 1px solid var(--a3-bd);
+    }
+    .g-badge.g-sug-jade {
+      background: var(--a2-bg);
+      color: var(--a2-fg);
+      border: 1px solid var(--a2-bd);
+    }
+    .g-badge.g-com {
+      background: var(--comment-bg-active);
+      color: var(--comment-fg);
+      border: 1px solid var(--comment-bd);
+    }
+    .cm-code {
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--ink-primary);
+    }
+    .syn-h { color: var(--syn-md-h); font-weight: 600; }
+    .syn-p { color: var(--syn-md-punct); }
+    .syn-kw { color: var(--syn-kw); font-weight: 500; }
+    .syn-ty { color: var(--syn-ty); }
+    .syn-fn { color: var(--syn-fn); }
+    .syn-str { color: var(--syn-str); }
+    .syn-cm { color: var(--syn-cm); font-style: italic; }
+
+    /* ==========================================================================
+       14. SCREEN 7: DOCS HOME (FLAT LIST, SEARCH, TAGS, EMPTY CTA)
+       ========================================================================== */
+    .home-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      background: var(--bg-page);
+    }
+    .home-container {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 32px 40px 32px;
+    }
+    .home-hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    .home-title {
+      font-family: var(--font-reading);
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 3px 0;
+    }
+    .search-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .search-box {
+      flex: 1;
+      height: 36px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-sm);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--shadow-xs);
+    }
+    .search-box input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      font-size: 13px;
+      outline: none;
+    }
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--ink-tertiary);
+    }
+    .tag-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .tag-chip {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--ink-secondary);
+      transition: all 120ms ease;
+    }
+    .tag-chip:hover { border-color: var(--border-strong); color: var(--ink-primary); }
+    .tag-chip.active {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: var(--accent-primary-fg);
+    }
+    .doc-list {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-lg);
+      background: var(--bg-elevated);
+      overflow: hidden;
+      box-shadow: var(--shadow-xs);
+    }
+    .doc-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.8fr) 150px 110px 158px 118px;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: background 100ms ease;
+    }
+    .doc-row:last-child { border-bottom: none; }
+    .doc-row:hover { background: var(--bg-page); }
+    .doc-row-head {
+      background: var(--bg-subtle);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-tertiary);
+      padding: 8px 16px;
+      cursor: default;
+    }
+    .doc-row-head:hover { background: var(--bg-subtle); }
+    .doc-row-title {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--ink-primary);
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-row-sub {
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .empty-cta-card {
+      margin-top: 14px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: var(--r-lg);
+      padding: 16px 20px;
+      background: var(--bg-app);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    /* ==========================================================================
+       15. SCREEN 8: MOBILE VIEWPORT IN 390x844 PHONE FRAME
+       ========================================================================== */
+    .mobile-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 48px;
+      background: radial-gradient(circle at 50% 45%, var(--bg-page), var(--bg-app) 72%);
+      padding: 6px 24px;
+    }
+    .phone-frame {
+      width: 404px;
+      height: 854px; /* 7px bezel top/bottom -> inner screen exact 390 x 840 (~390x844) */
+      padding: 7px;
+      border-radius: var(--r-phone);
+      background: #1C1D21;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.30), inset 0 0 0 1.5px rgba(255, 255, 255, 0.14);
+      flex-shrink: 0;
+      position: relative;
+    }
+    .phone-screen {
+      width: 390px;
+      height: 840px;
+      border-radius: 33px;
+      background: var(--bg-page);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      border: 1px solid var(--border-subtle);
+    }
+    .phone-statusbar {
+      height: 34px;
+      padding: 6px 22px 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .phone-island {
+      width: 92px;
+      height: 22px;
+      background: #0B0C0E;
+      border-radius: 999px;
+      position: absolute;
+      left: 50%;
+      top: 6px;
+      transform: translateX(-50%);
+    }
+    .mob-header {
+      height: 44px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mob-body {
+      flex: 1;
+      padding: 14px 16px;
+      overflow-y: auto;
+      font-family: var(--font-reading);
+      font-size: 16px;
+      line-height: 1.55;
+    }
+    .mob-body h1 {
+      font-size: 21px;
+      line-height: 1.24;
+      margin: 0 0 8px 0;
+    }
+    .mob-body h2 {
+      font-size: 16.5px;
+      margin: 12px 0 5px 0;
+    }
+    .mob-sheet {
+      background: var(--bg-elevated);
+      border-top: 1px solid var(--border-strong);
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.14);
+      padding: 8px 16px 12px 16px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .sheet-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--border-strong);
+      margin: 0 auto 8px auto;
+    }
+    .mob-touch-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .mob-touch-btn {
+      height: 44px; /* Spec 2.7: 44px touch targets */
+      border-radius: var(--r-md);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--border-strong);
+    }
+    .mob-toolbar {
+      height: 44px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border-subtle);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .mob-home-ind {
+      height: 16px;
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .mob-home-ind span {
+      width: 118px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--ink-primary);
+      opacity: 0.28;
+    }
+    .mobile-caption-aside {
+      width: 250px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+    @media (max-width: 1080px) {
+      .mobile-caption-aside { display: none; }
+    }
+
+    /* Toast Feedback for Interactive Controls */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #18181B;
+      color: #F4F4F5;
+      padding: 8px 14px;
+      border-radius: var(--r-md);
+      font-size: 12.5px;
+      font-weight: 500;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 2000;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+    .toast button {
+      color: #72A8FF;
+      font-weight: 600;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <!-- INLINE SVG ICON & LOGO SPRITE (Zero external image requests) -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <!-- Custom Margin Brand Mark: Monograph leaf + outer marginalia rule + caret -->
+    <symbol id="icon-logo" viewBox="0 0 20 20" fill="none">
+      <rect x="2.5" y="2" width="15" height="16" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+      <line x1="12.5" y1="2.5" x2="12.5" y2="17.5" stroke="currentColor" stroke-width="1.4" stroke-dasharray="1.5 1.5"/>
+      <line x1="5.5" y1="6.5" x2="10" y2="6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="5.5" y1="10" x2="10" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="5.5" y1="13.5" x2="8.5" y2="13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="15" cy="8.2" r="1.3" fill="#E06B52"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.2 8.4L6.5 11.7L13 4.6"/>
+    </symbol>
+    <symbol id="icon-x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8"/>
+    </symbol>
+    <symbol id="icon-comment" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 3.8C2.5 3.1 3.1 2.5 3.8 2.5H12.2C12.9 2.5 13.5 3.1 13.5 3.8V10.2C13.5 10.9 12.9 11.5 12.2 11.5H6.2L3.2 13.8V11.5H3.8C3.1 11.5 2.5 10.9 2.5 10.2V3.8Z"/>
+    </symbol>
+    <symbol id="icon-history" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 8A5.5 5.5 0 1 0 4.1 4.1L2.5 5.6"/>
+      <path d="M2.5 2.8V5.6H5.3"/>
+      <path d="M8 5.2V8.2L10.2 9.5"/>
+    </symbol>
+    <symbol id="icon-share" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11.8" cy="3.5" r="1.8"/>
+      <circle cx="4.2" cy="8" r="1.8"/>
+      <circle cx="11.8" cy="12.5" r="1.8"/>
+      <path d="M5.8 7.1L10.2 4.4M5.8 8.9L10.2 11.6"/>
+    </symbol>
+    <symbol id="icon-edit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10.8 2.6L13.4 5.2L5.6 13H3V10.4L10.8 2.6Z"/>
+    </symbol>
+    <symbol id="icon-suggest" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9.8 2.8L13.2 6.2L6.4 13H3V9.6L9.8 2.8Z"/>
+      <path d="M2.5 14.2H13.5"/>
+    </symbol>
+    <symbol id="icon-eye" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1.6 8C2.9 5.1 5.3 3.6 8 3.6C10.7 3.6 13.1 5.1 14.4 8C13.1 10.9 10.7 12.4 8 12.4C5.3 12.4 2.9 10.9 1.6 8Z"/>
+      <circle cx="8" cy="8" r="1.9"/>
+    </symbol>
+    <symbol id="icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="8" cy="8" r="2.8"/>
+      <path d="M8 1.8V3.2M8 12.8V14.2M1.8 8H3.2M12.8 8H14.2M3.6 3.6L4.6 4.6M11.4 11.4L12.4 12.4M12.4 3.6L11.4 4.6M4.6 11.4L3.6 12.4"/>
+    </symbol>
+    <symbol id="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8A5.5 5.5 0 1 0 13.2 9.8Z"/>
+    </symbol>
+    <symbol id="icon-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="7.2" cy="7.2" r="4.4"/>
+      <path d="M10.5 10.5L13.6 13.6"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+      <path d="M8 3.2V12.8M3.2 8H12.8"/>
+    </symbol>
+    <symbol id="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/>
+      <path d="M10.5 5.5V3.8C10.5 3.1 9.9 2.5 9.2 2.5H3.8C3.1 2.5 2.5 3.1 2.5 3.8V9.2C2.5 9.9 3.1 10.5 3.8 10.5H5.5"/>
+    </symbol>
+    <symbol id="icon-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <path d="M6.6 9.4L9.4 6.6M5.2 10.8L4.1 11.9A2.2 2.2 0 0 1 1.0 8.8L3.2 6.6A2.2 2.2 0 0 1 6.3 6.6M10.8 5.2L11.9 4.1A2.2 2.2 0 0 1 15.0 7.2L12.8 9.4A2.2 2.2 0 0 1 9.7 9.4"/>
+    </symbol>
+    <symbol id="icon-restore" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.2 5.5H10.2A3.3 3.3 0 1 1 10.2 12.1H5.5"/>
+      <path d="M5.6 3.1L3.2 5.5L5.6 7.9"/>
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2L13 4V7.8C13 11 10.9 13.2 8 14.2C5.1 13.2 3 11 3 7.8V4L8 2Z"/>
+      <path d="M5.8 8.1L7.3 9.6L10.4 6.4"/>
+    </symbol>
+    <symbol id="icon-alert" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2.4L14 13H2L8 2.4Z"/>
+      <path d="M8 6.6V9.4M8 11.3H8.01"/>
+    </symbol>
+    <symbol id="icon-arrow-left" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12.8 8H3.2M6.8 4.4L3.2 8L6.8 11.6"/>
+    </symbol>
+    <symbol id="icon-chevron-left" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 3.8L5.8 8L10 12.2"/>
+    </symbol>
+    <symbol id="icon-chevron-right" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 3.8L10.2 8L6 12.2"/>
+    </symbol>
+    <symbol id="icon-arrow-up" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 12.5V3.5M4.5 7L8 3.5L11.5 7"/>
+    </symbol>
+    <symbol id="icon-arrow-down" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 3.5V12.5M4.5 9L8 12.5L11.5 9"/>
+    </symbol>
+    <symbol id="icon-undo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 6H9.8A3.2 3.2 0 1 1 9.8 12.4H6.5"/>
+      <path d="M5.8 3.6L3.4 6L5.8 8.4"/>
+    </symbol>
+    <symbol id="icon-redo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12.5 6H6.2A3.2 3.2 0 1 0 6.2 12.4H9.5"/>
+      <path d="M10.2 3.6L12.6 6L10.2 8.4"/>
+    </symbol>
+    <symbol id="icon-table" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.5"/>
+      <line x1="2.2" y1="6.5" x2="13.8" y2="6.5"/>
+      <line x1="2.2" y1="9.8" x2="13.8" y2="9.8"/>
+      <line x1="7.5" y1="3" x2="7.5" y2="13"/>
+    </symbol>
+    <symbol id="icon-code" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5.4 4.8L2.2 8L5.4 11.2M10.6 4.8L13.8 8L10.6 11.2"/>
+    </symbol>
+    <symbol id="icon-list-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 4.8L4 6.3L6.5 3.6M8.2 5H13.5M2.5 10.8L4 12.3L6.5 9.6M8.2 11H13.5"/>
+    </symbol>
+    <symbol id="icon-upload" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 10.5V3M5 5.8L8 2.8L11 5.8M2.8 11.5V12.8H13.2V11.5"/>
+    </symbol>
+  </svg>
+
+  <!-- ========================================================================
+       PROTOTYPE SCREEN SWITCHER STRIP
+       ======================================================================== -->
+  <nav class="proto-bar" aria-label="Prototype screen switcher">
+    <div class="proto-brand">
+      <span class="dot"></span>
+      <span>MARGIN · FOLIO CARBON</span>
+    </div>
+    <div class="proto-tabs" role="tablist">
+      <button class="proto-tab active" role="tab" aria-selected="true" data-screen="1"><span class="proto-num">01</span>Suggesting mode</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="2"><span class="proto-num">02</span>Comment focus</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="3"><span class="proto-num">03</span>Share dialog</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="4"><span class="proto-num">04</span>Version history</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="5"><span class="proto-num">05</span>Review &amp; sign-off</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="6"><span class="proto-num">06</span>Raw Markdown</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="7"><span class="proto-num">07</span>Docs home</button>
+      <button class="proto-tab" role="tab" aria-selected="false" data-screen="8"><span class="proto-num">08</span>Mobile</button>
+    </div>
+    <div class="proto-actions">
+      <button class="theme-toggle" id="themeToggle" type="button" title="Toggle Light / Dark theme (Shortcut: T)">
+        <svg class="icon icon-sm" id="themeIcon"><use href="#icon-moon"/></svg>
+        <span id="themeLabel">Dark theme</span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="stage">
+    <!-- ======================================================================
+         SCREEN 1: DOCUMENT, SUGGESTING MODE
+         ====================================================================== -->
+    <section class="screen active" id="screen-1" aria-label="Document in Suggesting mode">
+      <!-- App Header -->
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7" title="Back to Docs home">
+            <svg class="icon icon-lg"><use href="#icon-logo"/></svg>
+            <span>Margin</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input" tabindex="0">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review" title="1 of 2 nominated reviewers signed off">
+            <span class="badge-dot"></span>
+            In review 1/2
+          </span>
+        </div>
+
+        <div class="header-right">
+          <div class="presence-cluster" aria-label="4 active collaborators">
+            <span class="avatar a1 avatar-live" title="Maya Lin (Owner · Editing)">ML</span>
+            <span class="avatar a2 avatar-live" title="Alice Park (Storage Lead · Suggesting)">AP</span>
+            <span class="avatar a3 avatar-live" title="Bob Chen (Dist. Systems · Suggesting)">BC</span>
+            <span class="avatar a4" title="Alex Rivera (Principal SRE · Approved v7)">AR</span>
+          </div>
+
+          <button class="btn btn-ghost" type="button" data-goto="4" title="Version history (⌘⌥H)">
+            <svg class="icon"><use href="#icon-history"/></svg>
+            <span>History</span>
+          </button>
+          <button class="btn btn-ghost" type="button" data-goto="2" title="Open comments &amp; history drawer">
+            <svg class="icon"><use href="#icon-comment"/></svg>
+            <span>Comments</span>
+            <span class="count-pill">2</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3" title="Share document (⌘⇧S)">
+            <svg class="icon"><use href="#icon-share"/></svg>
+            <span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Formatting Toolbar + Rich/MD + Mode Switcher -->
+      <div class="editor-toolbar" role="toolbar" aria-label="Document formatting and editing mode">
+        <div class="tool-group">
+          <button class="tool-btn" type="button" title="Undo own change (⌘Z)"><svg class="icon"><use href="#icon-undo"/></svg></button>
+          <button class="tool-btn" type="button" title="Redo own change (⌘⇧Z)"><svg class="icon"><use href="#icon-redo"/></svg></button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button" title="Block style">Paragraph ▾</button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button" title="Bold (⌘B)"><strong>B</strong></button>
+          <button class="tool-btn" type="button" title="Italic (⌘I)"><em>I</em></button>
+          <button class="tool-btn" type="button" title="Strikethrough"><s>S</s></button>
+          <button class="tool-btn" type="button" title="Inline code"><svg class="icon"><use href="#icon-code"/></svg></button>
+          <button class="tool-btn" type="button" title="Insert link (⌘K)"><svg class="icon"><use href="#icon-link"/></svg></button>
+          <span class="tool-divider"></span>
+          <button class="tool-btn" type="button" title="Heading 1">H1</button>
+          <button class="tool-btn" type="button" title="Heading 2">H2</button>
+          <button class="tool-btn" type="button" title="Task list"><svg class="icon"><use href="#icon-list-check"/></svg></button>
+          <button class="tool-btn" type="button" title="Insert GFM table"><svg class="icon"><use href="#icon-table"/></svg></button>
+        </div>
+
+        <div class="tool-group" style="gap:10px;">
+          <div class="seg-group" role="group" aria-label="Editor surface">
+            <button class="seg-btn active" type="button">Rich</button>
+            <button class="seg-btn" type="button" data-goto="6" title="Switch to CodeMirror 6 source (⌘⇧M)">Markdown</button>
+          </div>
+
+          <div class="seg-group" role="group" aria-label="Interaction mode" id="s1ModeGroup">
+            <button class="seg-btn" type="button" data-mode="editing">
+              <svg class="icon icon-sm"><use href="#icon-edit"/></svg>Editing
+            </button>
+            <button class="seg-btn mode-suggesting active" type="button" data-mode="suggesting">
+              <svg class="icon icon-sm"><use href="#icon-suggest"/></svg>Suggesting
+            </button>
+            <button class="seg-btn" type="button" data-mode="viewing">
+              <svg class="icon icon-sm"><use href="#icon-eye"/></svg>Viewing
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Review Bar -->
+      <div class="review-strip">
+        <div class="review-strip-left">
+          <span class="sug-summary-label">
+            <span class="sug-pulse"></span>
+            <span id="s1SugCount">3 suggestions</span>
+          </span>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link" type="button" title="Previous suggestion (⌥K)">
+            <svg class="icon icon-sm"><use href="#icon-arrow-up"/></svg>Prev
+          </button>
+          <button class="strip-link" type="button" title="Next suggestion (⌥J)">
+            <svg class="icon icon-sm"><use href="#icon-arrow-down"/></svg>Next
+          </button>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link accept" type="button" data-toast="Accepted all 3 suggestions (single Yjs transaction · ⌘Z to undo)">
+            <svg class="icon icon-sm"><use href="#icon-check"/></svg>Accept all
+          </button>
+          <button class="strip-link reject" type="button" data-toast="Rejected all 3 suggestions (⌘Z to undo)">
+            <svg class="icon icon-sm"><use href="#icon-x"/></svg>Reject all
+          </button>
+        </div>
+        <div class="review-strip-right">
+          <span style="color:var(--status-ok-fg);font-weight:500;display:inline-flex;align-items:center;gap:5px;">
+            <svg class="icon icon-sm"><use href="#icon-shield"/></svg>
+            Alex Rivera signed off v7
+          </span>
+          <span style="color:var(--ink-tertiary);">·</span>
+          <button class="strip-link" type="button" data-goto="5">Review &amp; sign-off →</button>
+        </div>
+      </div>
+
+      <!-- Split Canvas: 700px Monograph Column + 336px Marginalia Rail -->
+      <div class="workspace-split">
+        <div class="document-sheet">
+          <article class="reading-col" id="s1Article">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">#storage</span>
+                <span><strong>Owner:</strong> Maya Lin</span>
+                <span>·</span>
+                <span><strong>Reviewers:</strong> Alex Rivera, Alice Park</span>
+                <span>·</span>
+                <span>Updated 1m ago</span>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Margin persists every collaborative room as an append-only Yjs update log paired with periodic state-vector snapshots. For multi-tenant production deployments we standardize on
+                <span class="sug-span a3" data-sug="s-bob-replace"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span><span class="remote-cursor a3" aria-label="Bob Chen live cursor"><span class="cursor-flag">Bob Chen</span></span>
+                via <code>pgx/v5</code>, coalescing room mutations inside a
+                <span class="comment-anchor active" data-sug="c-maya-wal">250ms WAL batch window</span>
+                before flushing frames to durable storage.
+              </p>
+
+              <p>
+                Single-binary homelab deployments use pure-Go <code>modernc.org/sqlite</code> in WAL mode. Every compaction worker must emit
+                <span class="sug-span sug-fmt a4" data-sug="s-alex-fmt">byte-deterministic V2 snapshots</span>
+                so state hashes match across architectures.
+                <span class="sug-span sug-ins a2" data-sug="s-alice-ins">Cold zstd snapshot verification drills run <span class="sug-span sug-nested-del" data-sug="s-bob-nested">monthly</span><span class="sug-span sug-nested-ins a3" data-sug="s-bob-nested">weekly</span> against off-host object storage.</span><span class="remote-cursor a2" aria-label="Alice Park live cursor"><span class="cursor-flag">Alice Park</span></span>
+              </p>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar">
+                  <span>go · internal/store/history.go</span>
+                  <span>GFM fenced block</span>
+                </div>
+                <pre><code><span class="syn-kw">type</span> <span class="syn-ty">EventStore</span> <span class="syn-kw">interface</span> {
+    <span class="syn-fn">AppendBatch</span>(ctx context.Context, docID <span class="syn-ty">string</span>, seq <span class="syn-ty">uint64</span>, updates [][]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span>
+    <span class="syn-fn">CompactRoom</span>(ctx context.Context, docID <span class="syn-ty">string</span>, snap []<span class="syn-ty">byte</span>, svHash [<span class="syn-str">32</span>]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span>
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Engine Trade-off Matrix</h2>
+              <table class="doc-table">
+                <thead>
+                  <tr>
+                    <th>Storage Backend</th>
+                    <th class="num">Write p99</th>
+                    <th class="num">10k-op Compact</th>
+                    <th class="num">Idle RSS</th>
+                    <th>CGO_ENABLED=0</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>PostgreSQL 16</strong> (<code>pgx/v5</code>)</td>
+                    <td class="num">1.1 ms</td>
+                    <td class="num">18 ms</td>
+                    <td class="num">42 MB</td>
+                    <td>Yes (native wire)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>SQLite 3.46</strong> (<code>modernc</code> WAL)</td>
+                    <td class="num">0.4 ms</td>
+                    <td class="num">24 ms</td>
+                    <td class="num">31 MB</td>
+                    <td>Yes (transpiled Go)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>bbolt</strong> (mmap B+tree)</td>
+                    <td class="num">2.9 ms</td>
+                    <td class="num">41 ms</td>
+                    <td class="num">28 MB</td>
+                    <td>Yes · no FTS5 index</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <h2><span class="sec-num">04</span>v1 Rollout Checklist</h2>
+              <ul class="doc-tasklist">
+                <li class="done">
+                  <span class="task-box checked"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg></span>
+                  <span>Verify <code>reearth/ygo</code> V2 snapshot parity across 50k concurrent mark operations</span>
+                </li>
+                <li class="done">
+                  <span class="task-box checked"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg></span>
+                  <span>Enforce <code>gc: false</code> on active rooms so <code>Y.Snapshot</code> diffs never lose deleted items</span>
+                </li>
+                <li>
+                  <span class="task-box"></span>
+                  <span>Benchmark ZFS <code>recordsize=16K</code> WAL fsync latency before cutting release candidate</span>
+                </li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Right Marginalia Rail -->
+          <aside class="margin-rail" aria-label="Suggestions and comments margin">
+            <!-- Card 1: Replacement Suggestion (Bob Chen) -->
+            <div class="m-card sug-card a3" data-sug-card="s-bob-replace">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a3">BC</span>
+                  <span class="m-author-name">Bob Chen</span>
+                  <span class="m-time">· 2m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" title="Accept suggestion (⌥Enter)" data-toast="Accepted Bob Chen's replacement"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" title="Reject suggestion (⌥⌫)" data-toast="Rejected Bob Chen's replacement"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Replace:</strong>
+                <span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span>
+              </div>
+              <div class="micro-reply-trigger">
+                <span>“PG 16 bulk WAL writes cut p99 by 38%.”</span>
+                <span style="font-weight:500;">Reply</span>
+              </div>
+            </div>
+
+            <!-- Card 2: Anchored Comment Thread with Replies & @mention -->
+            <div class="m-card comment-card" data-sug-card="c-maya-wal">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a1">ML</span>
+                  <span class="m-author-name">Maya Lin</span>
+                  <span class="m-time">· 14m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="btn btn-sm" type="button" style="height:22px;padding:0 7px;font-size:11px;" data-toast="Resolved thread · moved to Comment History">
+                    <svg class="icon icon-sm"><use href="#icon-check"/></svg>Resolve
+                  </button>
+                </div>
+              </div>
+              <div class="comment-quote">“250ms WAL batch window”</div>
+              <div class="comment-body">
+                Should <span class="mention">@Alex Rivera</span> confirm whether 250ms meets our RPO target if a container OOMs mid-burst?
+              </div>
+              <div class="comment-reply">
+                <div class="m-author" style="margin-bottom:4px;">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <span class="m-author-name">Alex Rivera</span>
+                  <span class="m-time">· 9m ago</span>
+                </div>
+                <div class="comment-body" style="margin-bottom:0;">
+                  Yes—<code>y-indexeddb</code> buffers the client queue, so reconnect replays any un-flushed sub-250ms tail cleanly.
+                </div>
+              </div>
+              <div class="micro-reply-trigger" style="cursor:pointer;" data-goto="2">
+                <span>Reply or @mention…</span>
+                <span style="color:var(--border-focus);font-weight:500;">Focus thread →</span>
+              </div>
+            </div>
+
+            <!-- Card 3: Formatting Suggestion (Alex Rivera) -->
+            <div class="m-card sug-card a4" data-sug-card="s-alex-fmt">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <span class="m-author-name">Alex Rivera</span>
+                  <span class="m-time">· 6m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" title="Accept formatting" data-toast="Accepted formatting suggestion"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" title="Reject formatting" data-toast="Rejected formatting suggestion"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Format:</strong> Add <code>Bold</code> on “byte-deterministic V2 snapshots”
+              </div>
+            </div>
+
+            <!-- Card 4: Parent Insertion (Alice) + Indented Nested Suggestion (Bob) -->
+            <div class="m-card sug-card a2" data-sug-card="s-alice-ins">
+              <div class="m-card-head">
+                <div class="m-author">
+                  <span class="avatar avatar-sm a2">AP</span>
+                  <span class="m-author-name">Alice Park</span>
+                  <span class="m-time">· 4m ago</span>
+                </div>
+                <div class="m-actions">
+                  <button class="act-btn accept" type="button" title="Accept parent suggestion (promotes nested edit if open)" data-toast="Accepted Alice Park's insertion"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                  <button class="act-btn reject" type="button" title="Reject parent suggestion &amp; 1 nested edit" data-toast="Rejected suggestion and 1 nested edit · Undo"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                </div>
+              </div>
+              <div class="m-summary">
+                <strong>Add sentence:</strong> <span class="diff-pill-ins">“Cold zstd snapshot verification drills…”</span>
+              </div>
+
+              <!-- Indented Nested Card (Bob editing inside Alice's unaccepted insertion) -->
+              <div class="nested-card-wrap" data-sug-card="s-bob-nested">
+                <div class="nested-card a3">
+                  <div class="nested-label">
+                    <span>↳ Nested edit inside Alice’s suggestion</span>
+                  </div>
+                  <div class="m-card-head" style="margin-bottom:4px;">
+                    <div class="m-author">
+                      <span class="avatar avatar-sm a3">BC</span>
+                      <span class="m-author-name">Bob Chen</span>
+                      <span class="m-time">· 1m ago</span>
+                    </div>
+                    <div class="m-actions">
+                      <button class="act-btn accept" type="button" title="Merge into Alice's suggestion" data-toast="Merged Bob's edit into Alice's suggestion"><svg class="icon icon-sm"><use href="#icon-check"/></svg></button>
+                      <button class="act-btn reject" type="button" title="Revert to 'monthly'" data-toast="Reverted nested edit to 'monthly'"><svg class="icon icon-sm"><use href="#icon-x"/></svg></button>
+                    </div>
+                  </div>
+                  <div class="m-summary">
+                    <strong>Replace:</strong> <span class="diff-pill-del">monthly</span> → <span class="diff-pill-ins">weekly</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 2: COMMENT FOCUS + @MENTION POPOVER + RESOLVED DRAWER
+         ====================================================================== -->
+    <section class="screen" id="screen-2" aria-label="Focused comment thread and resolved drawer">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-logo"/></svg>
+            <span>Margin</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a1 avatar-live">ML</span>
+            <span class="avatar a2 avatar-live">AP</span>
+            <span class="avatar a3 avatar-live">BC</span>
+          </div>
+          <button class="btn" type="button" style="border-color:var(--border-focus);">
+            <svg class="icon"><use href="#icon-comment"/></svg>
+            <span>2 open · 4 resolved</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3">
+            <svg class="icon"><use href="#icon-share"/></svg>
+            <span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="s2-layout">
+        <!-- Document Column -->
+        <div class="s2-doc-pane">
+          <div class="reading-measure prose">
+            <h1>RFC-012: Storage engine for event history</h1>
+            <div class="doc-meta-row">
+              <span class="doc-meta-tag">#rfc</span>
+              <span class="doc-meta-tag">#storage</span>
+              <span><strong>Owner:</strong> Maya Lin</span>
+              <span>·</span>
+              <span>Viewing anchored thread <code>#thr_01J9WAL</code></span>
+            </div>
+
+            <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+            <p>
+              Margin persists every collaborative room as an append-only Yjs update log paired with periodic state-vector snapshots. For multi-tenant production deployments we standardize on
+              <span class="sug-span a3"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span>
+              via <code>pgx/v5</code>, coalescing room mutations inside a
+              <span class="comment-anchor active" style="box-shadow:0 0 0 2px var(--comment-bd);">250ms WAL batch window</span>
+              before flushing frames to durable storage.
+            </p>
+            <p>
+              Single-binary homelab deployments use pure-Go <code>modernc.org/sqlite</code> in WAL mode. Every compaction worker must emit
+              <span class="sug-span sug-fmt a4">byte-deterministic V2 snapshots</span>
+              so state hashes match across architectures. Cold zstd snapshot verification drills run weekly against off-host object storage.
+            </p>
+
+            <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+            <div class="doc-codeblock">
+              <div class="doc-codebar"><span>go · internal/store/history.go</span><span>Y.RelativePosition safe</span></div>
+              <pre><code><span class="syn-cm">// Anchors attach to (ClientID, Clock) tuples, never raw byte offsets.</span>
+<span class="syn-kw">func</span> (r *<span class="syn-ty">DocRoom</span>) <span class="syn-fn">FlushWAL</span>(ctx context.Context) <span class="syn-ty">error</span> {
+    batch := r.pending.<span class="syn-fn">DrainMax</span>(<span class="syn-str">200</span>)
+    <span class="syn-kw">return</span> r.store.<span class="syn-fn">AppendBatch</span>(ctx, r.id, r.seq.<span class="syn-fn">Add</span>(<span class="syn-str">1</span>), batch)
+}</code></pre>
+            </div>
+
+            <h2><span class="sec-num">03</span>Engine Trade-off Matrix</h2>
+            <p>
+              Under sustained 20-editor keystroke replay, <span class="comment-anchor">ZFS datasets with 128K default recordsize</span> amplify small SQLite WAL frame writes by 3.4× unless tuned to 16K.
+            </p>
+          </div>
+        </div>
+
+        <!-- Focused Thread Margin Column with Open @mention Popover -->
+        <aside class="s2-margin-pane" aria-label="Focused comment thread">
+          <div class="m-card comment-card focused">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a1">ML</span>
+                <span class="m-author-name">Maya Lin</span>
+                <span class="m-time">· 14m ago</span>
+              </div>
+              <button class="btn btn-sm" type="button" data-toast="Thread resolved · moved to Resolved Drawer">
+                <svg class="icon icon-sm"><use href="#icon-check"/></svg>
+                <span>Resolve</span>
+              </button>
+            </div>
+
+            <div class="comment-quote">“250ms WAL batch window”</div>
+            <div class="comment-body">
+              Should <span class="mention">@Alex Rivera</span> confirm whether 250ms meets our RPO target if a container OOMs mid-burst?
+            </div>
+
+            <div class="comment-reply">
+              <div class="m-author" style="margin-bottom:4px;">
+                <span class="avatar avatar-sm a4">AR</span>
+                <span class="m-author-name">Alex Rivera</span>
+                <span class="m-time">· 9m ago</span>
+              </div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Yes—<code>y-indexeddb</code> buffers the client queue, so reconnect replays any un-flushed sub-250ms tail cleanly.
+              </div>
+            </div>
+
+            <div class="comment-reply">
+              <div class="m-author" style="margin-bottom:4px;">
+                <span class="avatar avatar-sm a3">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· 4m ago</span>
+              </div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Benchmarked on NVMe: dropping from 250ms to 50ms triples <code>fdatasync</code> syscalls with negligible UX gain. Let’s double-check Postgres replica lag too.
+              </div>
+            </div>
+
+            <!-- Active Reply Composer -->
+            <div class="composer-box">
+              <div class="composer-text" id="s2ComposerText">
+                Makes sense. Looping in <span class="mention m-plum">@pr</span><span class="composer-caret"></span>
+              </div>
+              <div class="composer-foot">
+                <span>Markdown &amp; <code>@mention</code> supported</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-sm btn-primary" type="button" data-toast="Reply posted &amp; notification sent">Reply ↵</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Open @mention Autocomplete Popover -->
+            <div class="mention-popover" role="listbox" aria-label="Mention collaborator">
+              <div class="mention-pop-head">
+                <span>DOC &amp; WORKSPACE MEMBERS</span>
+                <span>↑↓ · ↵</span>
+              </div>
+              <button class="mention-item selected" type="button" role="option" aria-selected="true" data-mention="Priya Nair">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a5">PN</span>
+                  <div>
+                    <div style="font-weight:600;color:var(--ink-primary);">Priya Nair</div>
+                    <div class="mention-handle">@priya · Database SRE</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Comment</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Alex Rivera">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a4">AR</span>
+                  <div>
+                    <div style="font-weight:500;">Alex Rivera</div>
+                    <div class="mention-handle">@alex · Principal SRE</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Edit</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Alice Park">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a2">AP</span>
+                  <div>
+                    <div style="font-weight:500;">Alice Park</div>
+                    <div class="mention-handle">@alice · Storage Lead</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-size:10.5px;">Suggest</span>
+              </button>
+              <button class="mention-item" type="button" role="option" aria-selected="false" data-mention="Kenji Sato">
+                <div class="mention-item-left">
+                  <span class="avatar avatar-sm a8">KS</span>
+                  <div>
+                    <div style="font-weight:500;">Kenji Sato</div>
+                    <div class="mention-handle">@kenji · OIDC directory (no access yet)</div>
+                  </div>
+                </div>
+                <span class="badge badge-warn" style="font-size:10px;">Invite?</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Second collapsed open comment below -->
+          <div class="m-card comment-card" style="opacity:0.86;">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a2">AP</span>
+                <span class="m-author-name">Alice Park</span>
+                <span class="m-time">· 31m ago</span>
+              </div>
+              <span class="count-pill">2 replies</span>
+            </div>
+            <div class="comment-quote">“ZFS datasets with 128K default recordsize”</div>
+            <div class="comment-body" style="margin-bottom:0;">
+              Added <code>recordsize=16K</code> note to the homelab operator guide.
+            </div>
+          </div>
+        </aside>
+
+        <!-- Resolved Comments Drawer -->
+        <aside class="resolved-drawer" aria-label="Resolved comments drawer">
+          <div class="drawer-head">
+            <div style="display:flex;align-items:center;gap:7px;">
+              <svg class="icon"><use href="#icon-check"/></svg>
+              <span>Resolved comments</span>
+              <span class="count-pill">4</span>
+            </div>
+            <span style="font-size:11px;color:var(--ink-tertiary);font-weight:400;">History</span>
+          </div>
+
+          <div class="drawer-list">
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a4">AR</span>
+                <span class="m-author-name">Alex Rivera</span>
+                <span class="m-time">· 1h ago</span>
+              </div>
+              <div class="comment-quote">“modernc.org/sqlite in WAL mode”</div>
+              <div class="comment-body" style="margin-bottom:4px;">
+                Did we set <code>_pragma=busy_timeout(5000)</code> so snapshot writers never return <code>SQLITE_BUSY</code>?
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-secondary);">
+                <strong>Maya Lin:</strong> Done—configured on DSN init.
+              </div>
+              <div class="resolved-meta">
+                <span>✓ Resolved by Maya · 48m ago</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened thread at original Y.RelativePosition">Reopen</button>
+              </div>
+            </div>
+
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a3">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· 3h ago</span>
+              </div>
+              <div class="comment-quote">“WITHOUT ROWID shadow chunks” · <em>Anchor deleted</em></div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Removed the custom chunk splitter since rows stay under 64 KB after zstd.
+              </div>
+              <div class="resolved-meta">
+                <span>✓ Resolved by Bob · 2h ago</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened as document-level note (original text deleted)">Reopen</button>
+              </div>
+            </div>
+
+            <div class="resolved-card">
+              <div class="m-author" style="margin-bottom:5px;">
+                <span class="avatar avatar-sm a5">PN</span>
+                <span class="m-author-name">Priya Nair</span>
+                <span class="m-time">· Yesterday</span>
+              </div>
+              <div class="comment-quote">“gc: false on active rooms”</div>
+              <div class="comment-body" style="margin-bottom:0;">
+                Confirmed memory overhead is &lt;3.8 MB for a 20,000-character RFC.
+              </div>
+              <div class="resolved-meta">
+                <span>✓ Resolved by Alice · Yesterday</span>
+                <button class="btn btn-sm" type="button" style="height:22px;font-size:11px;" data-toast="Reopened thread">Reopen</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 3: SHARE DIALOG (ROLES, INVITE, CAPABILITY LINKS, OIDC, EXPIRY)
+         ====================================================================== -->
+    <section class="screen" id="screen-3" aria-label="Share document dialog" style="position:relative;">
+      <!-- Subtle Realistic Background Editor Context -->
+      <header class="app-header" aria-hidden="true">
+        <div class="header-left">
+          <span class="brand-btn"><svg class="icon icon-lg"><use href="#icon-logo"/></svg><span>Margin</span></span>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a1">ML</span><span class="avatar a2">AP</span><span class="avatar a3">BC</span>
+          </div>
+          <span class="btn btn-primary"><svg class="icon"><use href="#icon-share"/></svg>Share</span>
+        </div>
+      </header>
+      <div class="workspace-split" aria-hidden="true" style="filter:saturate(0.85);">
+        <div class="document-sheet">
+          <div class="reading-col">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <p>Margin persists every collaborative room as an append-only Yjs update log paired with periodic state-vector snapshots…</p>
+            </div>
+          </div>
+          <div class="margin-rail"></div>
+        </div>
+      </div>
+
+      <!-- Modal Scrim + Share Dialog -->
+      <div class="modal-overlay">
+        <div class="share-dialog" role="dialog" aria-modal="true" aria-labelledby="shareDialogTitle">
+          <div class="dialog-head">
+            <div>
+              <h2 class="dialog-title" id="shareDialogTitle">Share “RFC-012: Storage engine for event history”</h2>
+              <div class="dialog-sub">Flat per-document access · OIDC directory synced with <code>auth.lattice.lan</code></div>
+            </div>
+            <button class="btn btn-icon btn-ghost" type="button" data-goto="1" aria-label="Close Share dialog">
+              <svg class="icon"><use href="#icon-x"/></svg>
+            </button>
+          </div>
+
+          <!-- Invite Field -->
+          <div class="dialog-section">
+            <div class="sec-heading"><span>Invite people</span></div>
+            <div class="invite-bar">
+              <input class="text-input" type="text" placeholder="Add name or email (e.g. tomas@lattice.dev)…" value="tomas@lattice.dev" aria-label="Invite by name or email" />
+              <select class="role-select" aria-label="Role for invited user">
+                <option value="edit">Edit</option>
+                <option value="suggest" selected>Suggest</option>
+                <option value="comment">Comment</option>
+                <option value="view">View</option>
+              </select>
+              <button class="btn btn-primary" type="button" style="height:32px;padding:0 14px;" data-toast="Invited tomas@lattice.dev with Suggest access">
+                Invite
+              </button>
+            </div>
+          </div>
+
+          <!-- Members List Demonstrating All 5 Roles: Owner, Edit, Suggest, Comment, View -->
+          <div class="dialog-section">
+            <div class="sec-heading">
+              <span>People with access (5)</span>
+              <span style="text-transform:none;letter-spacing:0;font-weight:400;">Roles gate CRDT write &amp; mark permissions</span>
+            </div>
+            <div class="member-list">
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a1">ML</span>
+                  <div>
+                    <div class="member-name">Maya Lin <span style="color:var(--ink-tertiary);font-weight:400;">(you)</span></div>
+                    <div class="member-email">maya@lattice.dev · Staff Systems Eng</div>
+                  </div>
+                </div>
+                <span class="badge" style="font-weight:600;padding:3px 10px;">Owner</span>
+              </div>
+
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a4">AR</span>
+                  <div>
+                    <div class="member-name">Alex Rivera</div>
+                    <div class="member-email">alex@lattice.dev · Principal SRE</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Alex Rivera role">
+                  <option selected>Edit</option>
+                  <option>Suggest</option>
+                  <option>Comment</option>
+                  <option>View</option>
+                </select>
+              </div>
+
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a3">BC</span>
+                  <div>
+                    <div class="member-name">Bob Chen</div>
+                    <div class="member-email">bob@lattice.dev · Distributed Systems</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Bob Chen role">
+                  <option>Edit</option>
+                  <option selected>Suggest</option>
+                  <option>Comment</option>
+                  <option>View</option>
+                </select>
+              </div>
+
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a5">PN</span>
+                  <div>
+                    <div class="member-name">Priya Nair</div>
+                    <div class="member-email">priya@lattice.dev · Database SRE</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Priya Nair role">
+                  <option>Edit</option>
+                  <option>Suggest</option>
+                  <option selected>Comment</option>
+                  <option>View</option>
+                </select>
+              </div>
+
+              <div class="member-row">
+                <div class="member-info">
+                  <span class="avatar avatar-md a6">SO</span>
+                  <div>
+                    <div class="member-name">Samira Okafor</div>
+                    <div class="member-email">samira@vendor-audit.io · External Advisor</div>
+                  </div>
+                </div>
+                <select class="role-select role-select-sm" aria-label="Samira Okafor role">
+                  <option>Edit</option>
+                  <option>Suggest</option>
+                  <option>Comment</option>
+                  <option selected>View</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Capability Link-Sharing Section -->
+          <div class="dialog-section" style="background:var(--bg-app);">
+            <div class="sec-heading" style="margin-bottom:4px;">
+              <span>Capability share links</span>
+              <button class="btn btn-sm" type="button" data-toast="Created new capability token (SHA-256 hashed)">
+                <svg class="icon icon-sm"><use href="#icon-plus"/></svg>New link
+              </button>
+            </div>
+
+            <!-- Link 1: External Reviewers (Suggest, 7-day expiry, Require login checked) -->
+            <div class="link-card">
+              <div class="link-card-top">
+                <div style="display:flex;align-items:center;gap:7px;">
+                  <svg class="icon" style="color:var(--a2-fg);"><use href="#icon-link"/></svg>
+                  <strong style="font-size:12.5px;">External Storage Reviewers</strong>
+                  <code style="font-family:var(--font-mono);font-size:11px;color:var(--ink-tertiary);">/s/mgn_8k2p…9x</code>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <label style="font-size:11px;color:var(--ink-tertiary);">Role</label>
+                  <select class="role-select role-select-sm" aria-label="Link 1 role">
+                    <option>Edit</option>
+                    <option selected>Suggest</option>
+                    <option>Comment</option>
+                    <option>View</option>
+                  </select>
+                  <label style="font-size:11px;color:var(--ink-tertiary);">Expiry</label>
+                  <select class="role-select role-select-sm" aria-label="Link 1 expiry">
+                    <option>24 hours</option>
+                    <option selected>7 days (Nov 27)</option>
+                    <option>30 days</option>
+                    <option>Never</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bot">
+                <label class="chk-label">
+                  <input type="checkbox" checked />
+                  <span>Require OIDC login to open</span>
+                </label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn btn-sm" type="button" data-copy="https://docs.lattice.lan/s/mgn_8k2p9x4f">
+                    <svg class="icon icon-sm"><use href="#icon-copy"/></svg>
+                    <span>Copy link</span>
+                  </button>
+                  <button class="strip-link reject" type="button" style="font-size:11.5px;" data-toast="Revoked capability link">Revoke</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Link 2: Read-only Guest Broadcast (View, Never expires, Guest allowed) -->
+            <div class="link-card">
+              <div class="link-card-top">
+                <div style="display:flex;align-items:center;gap:7px;">
+                  <svg class="icon" style="color:var(--ink-tertiary);"><use href="#icon-link"/></svg>
+                  <strong style="font-size:12.5px;">Read-only Engineering Broadcast</strong>
+                  <code style="font-family:var(--font-mono);font-size:11px;color:var(--ink-tertiary);">/s/mgn_3v7q…1m</code>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <label style="font-size:11px;color:var(--ink-tertiary);">Role</label>
+                  <select class="role-select role-select-sm" aria-label="Link 2 role">
+                    <option>Suggest</option>
+                    <option>Comment</option>
+                    <option selected>View</option>
+                  </select>
+                  <label style="font-size:11px;color:var(--ink-tertiary);">Expiry</label>
+                  <select class="role-select role-select-sm" aria-label="Link 2 expiry">
+                    <option>7 days</option>
+                    <option selected>Never expires</option>
+                  </select>
+                </div>
+              </div>
+              <div class="link-card-bot">
+                <label class="chk-label">
+                  <input type="checkbox" />
+                  <span>Require OIDC login to open <span style="color:var(--ink-tertiary);">(Anyone with link can view)</span></span>
+                </label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button class="btn btn-sm" type="button" data-copy="https://docs.lattice.lan/s/mgn_3v7q1m8c">
+                    <svg class="icon icon-sm"><use href="#icon-copy"/></svg>
+                    <span>Copy link</span>
+                  </button>
+                  <button class="strip-link reject" type="button" style="font-size:11.5px;" data-toast="Revoked capability link">Revoke</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 4: VERSION HISTORY & AUTHOR-COLOURED DIFF
+         ====================================================================== -->
+    <section class="screen" id="screen-4" aria-label="Version history and diff view">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="btn btn-sm" type="button" data-goto="1">
+            <svg class="icon icon-sm"><use href="#icon-arrow-left"/></svg>
+            <span>Back to editor</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge" id="histCompareBadge">Comparing v6 → v8 (Current)</span>
+        </div>
+
+        <div class="header-right">
+          <!-- Author Diff Legend -->
+          <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;margin-right:6px;">
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a1-fg);font-weight:500;">
+              <span class="badge-dot"></span>Maya (+14 / −9)
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a2-fg);font-weight:500;">
+              <span class="badge-dot"></span>Alice (+11)
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:4px;color:var(--a3-fg);font-weight:500;">
+              <span class="badge-dot"></span>Bob (+3 / −1)
+            </span>
+          </div>
+
+          <label class="chk-label" style="margin-right:4px;">
+            <input type="checkbox" checked id="histDiffToggle" />
+            <span>Author diffs</span>
+          </label>
+
+          <button class="btn btn-primary" type="button" id="restoreVerBtn" data-toast="Restored v6 (“WAL compaction benchmarks”) as new head v9 · Undo">
+            <svg class="icon"><use href="#icon-restore"/></svg>
+            <span id="restoreVerLabel">Restore v6</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="history-layout">
+        <!-- Centre Author-Coloured Diff Sheet -->
+        <div class="history-canvas">
+          <article class="history-sheet" id="histSheet">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">Y.Snapshot diff</span>
+                <span>Showing changes since <strong>v6 · Today, 11:18</strong></span>
+                <span>·</span>
+                <span>State vector <code>sv_8f31a0c</code></span>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Margin persists every collaborative room as an append-only Yjs update log paired with periodic state-vector snapshots. For multi-tenant production deployments we standardize on
+                <span class="a3"><span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span></span>
+                via <code>pgx/v5</code>, coalescing room mutations inside a
+                <span class="a1"><span class="sug-del">500ms flush timer</span><span class="sug-ins">250ms WAL batch window</span></span>
+                before flushing frames to durable storage.
+              </p>
+
+              <!-- Inserted Block by Alice -->
+              <div class="inserted-block">
+                <p style="margin-bottom:0;">
+                  <span class="a2"><span class="sug-ins">Single-binary homelab deployments use pure-Go <code>modernc.org/sqlite</code> in WAL mode with <code>_pragma=busy_timeout(5000)</code>, maintaining full <code>CGO_ENABLED=0</code> cross-compilation for Linux and macOS.</span></span>
+                </p>
+              </div>
+
+              <!-- Deleted Block by Maya -->
+              <div class="deleted-block">
+                <strong>Rejected Alternative: Dual-Write Redis Streams</strong> — Maintaining an external Redis consumer group violates Margin’s single-binary zero-dependency deployment guarantee and complicateshomelab backups.
+              </div>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar">
+                  <span>go · internal/store/history.go</span>
+                  <span>+1 signature change (Alice Park)</span>
+                </div>
+                <pre><code><span class="syn-kw">type</span> <span class="syn-ty">EventStore</span> <span class="syn-kw">interface</span> {
+    <span class="syn-fn">AppendBatch</span>(ctx context.Context, docID <span class="syn-ty">string</span>, seq <span class="syn-ty">uint64</span>, updates [][]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span>
+    <span class="a2"><span class="sug-ins">CompactRoom(ctx context.Context, docID string, snap []byte, svHash [32]byte) error</span></span>
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Engine Trade-off Matrix</h2>
+              <table class="doc-table">
+                <thead>
+                  <tr>
+                    <th>Storage Backend</th>
+                    <th class="num">Write p99</th>
+                    <th class="num">10k-op Compact</th>
+                    <th class="num">Idle RSS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>PostgreSQL <span class="a3"><span class="sug-del">14</span><span class="sug-ins">16</span></span></strong> (<code>pgx/v5</code>)</td>
+                    <td class="num"><span class="a3"><span class="sug-del">1.8 ms</span> <span class="sug-ins">1.1 ms</span></span></td>
+                    <td class="num">18 ms</td>
+                    <td class="num">42 MB</td>
+                  </tr>
+                  <tr>
+                    <td><strong>SQLite 3.46</strong> (<code>modernc</code> WAL)</td>
+                    <td class="num">0.4 ms</td>
+                    <td class="num">24 ms</td>
+                    <td class="num"><span class="a1"><span class="sug-ins">31 MB</span></span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <!-- Right Version Timeline Panel -->
+        <aside class="timeline-pane" aria-label="Document version timeline">
+          <div class="timeline-top">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div class="seg-group">
+                <button class="seg-btn active" type="button">All versions (9)</button>
+                <button class="seg-btn" type="button">★ Named &amp; Sign-offs (4)</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <input class="text-input" style="height:28px;font-size:12px;" type="text" placeholder="Name current version (v8)…" />
+              <button class="btn btn-sm" type="button" style="height:28px;" data-toast="Saved named snapshot for v8">Save</button>
+            </div>
+          </div>
+
+          <div class="timeline-list" id="versionList">
+            <!-- v8 Current -->
+            <div class="ver-item" data-ver="v8" data-ver-title="v8 (Current)">
+              <div class="ver-head">
+                <span>v8 · Today, 16:42</span>
+                <span class="badge" style="font-size:10px;">Current</span>
+              </div>
+              <div class="ver-meta">
+                <span>Auto-save · Maya Lin, Bob Chen</span>
+                <span style="font-family:var(--font-mono);color:var(--a2-fg);">+12 / −4</span>
+              </div>
+            </div>
+
+            <!-- v7 Signed off by Alex -->
+            <div class="ver-item signed" data-ver="v7" data-ver-title="v7 (“Ready for SRE review”)">
+              <div class="ver-head">
+                <span>★ v7 · Today, 14:10</span>
+                <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-tertiary);">9f4c…e81a</span>
+              </div>
+              <div class="ver-name">“Ready for SRE review”</div>
+              <div class="ver-meta">
+                <span>Named by Maya Lin</span>
+                <span style="font-family:var(--font-mono);">+16 / −6</span>
+              </div>
+              <div class="signoff-marker">
+                <span style="display:inline-flex;align-items:center;gap:5px;">
+                  <svg class="icon icon-sm"><use href="#icon-shield"/></svg>
+                  Approved by Alex
+                </span>
+                <span style="font-family:var(--font-mono);font-weight:400;opacity:0.85;">Alex Rivera · 14:12</span>
+              </div>
+            </div>
+
+            <!-- v6 Selected Comparison Target -->
+            <div class="ver-item selected" data-ver="v6" data-ver-title="v6 (“WAL compaction benchmarks”)">
+              <div class="ver-head">
+                <span>★ v6 · Today, 11:18</span>
+                <span class="badge" style="font-size:10px;color:var(--border-focus);">Selected</span>
+              </div>
+              <div class="ver-name">“WAL compaction benchmarks”</div>
+              <div class="ver-meta">
+                <span>Alice Park, Maya Lin</span>
+                <span style="font-family:var(--font-mono);">+142 / −19</span>
+              </div>
+            </div>
+
+            <!-- Collapsed Auto-saves -->
+            <div class="ver-item" data-ver="v5" data-ver-title="v5 (Auto-save session)">
+              <div class="ver-head">
+                <span>Yesterday, 19:42 — 16:05</span>
+                <span class="count-pill">4 auto-saves</span>
+              </div>
+              <div class="ver-meta">
+                <span>Maya Lin, Bob Chen, Priya Nair</span>
+                <span style="font-family:var(--font-mono);">+88 / −24</span>
+              </div>
+            </div>
+
+            <!-- v2 Named -->
+            <div class="ver-item" data-ver="v2" data-ver-title="v2 (“First complete RFC draft”)">
+              <div class="ver-head">
+                <span>★ v2 · Nov 18, 15:30</span>
+                <span style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-tertiary);">3a10…77b2</span>
+              </div>
+              <div class="ver-name">“First complete RFC draft”</div>
+              <div class="ver-meta">
+                <span>Maya Lin</span>
+                <span style="font-family:var(--font-mono);">+310 / −0</span>
+              </div>
+            </div>
+
+            <!-- v1 Created -->
+            <div class="ver-item" data-ver="v1" data-ver-title="v1 (Created)">
+              <div class="ver-head">
+                <span>v1 · Nov 18, 09:12</span>
+              </div>
+              <div class="ver-meta">
+                <span>Document created by Maya Lin</span>
+                <span style="font-family:var(--font-mono);">0 ops</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 5: REVIEW & SIGN-OFF FLOW
+         (Reviewer Picker + Reviewer's Approve/Request Changes Banner +
+          "Approved (outdated, +4 edits)" state with "Diff since approval" link)
+         ====================================================================== -->
+    <section class="screen" id="screen-5" aria-label="Review and sign-off workflow">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-logo"/></svg>
+            <span>Margin</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+
+          <!-- Outdated Approval Status Badge + Diff Since Approval Link -->
+          <span class="badge badge-warn" id="s5StatusBadge">
+            <svg class="icon icon-sm"><use href="#icon-shield"/></svg>
+            <span>Approved (outdated, +4 edits)</span>
+          </span>
+          <button class="strip-link" type="button" style="color:var(--border-focus);font-weight:600;" data-goto="4" title="Inspect the 4 edits made since Alex Rivera's v7 approval">
+            Diff since approval →
+          </button>
+        </div>
+
+        <div class="header-right">
+          <div class="presence-cluster">
+            <span class="avatar a2 avatar-live" title="Viewing as Alice Park (Reviewer)">AP</span>
+            <span class="avatar a1 avatar-live">ML</span>
+            <span class="avatar a4">AR</span>
+          </div>
+          <button class="btn" type="button" style="border-color:var(--border-focus);font-weight:600;">
+            <svg class="icon"><use href="#icon-shield"/></svg>
+            <span>Request review · 1/2 ▾</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="3">
+            <svg class="icon"><use href="#icon-share"/></svg>
+            <span>Share</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Reviewer's Sticky Action Banner ("Approve / Request changes") -->
+      <div class="reviewer-banner" id="s5ReviewerBanner">
+        <div class="rb-left">
+          <span class="avatar avatar-sm a1">ML</span>
+          <div>
+            <strong>Maya Lin requested your review</strong>
+            <span style="color:var(--ink-secondary);"> · Viewing as <strong>Alice Park</strong>. Signing off attests snapshot <code>v8 · sv_8f31a0c</code>.</span>
+          </div>
+        </div>
+        <div class="rb-right">
+          <input class="text-input" style="width:210px;height:28px;font-size:12px;" type="text" placeholder="Optional sign-off note…" value="LGTM once ZFS 16K note lands" aria-label="Sign-off comment" />
+          <button class="btn btn-sm" type="button" style="height:28px;color:var(--status-warn-fg);border-color:var(--status-warn-bd);background:var(--status-warn-bg);" id="s5ReqChangesBtn">
+            <svg class="icon icon-sm"><use href="#icon-alert"/></svg>
+            <span>Request changes</span>
+          </button>
+          <button class="btn btn-sm btn-approve" type="button" style="height:28px;padding:0 12px;" id="s5ApproveBtn">
+            <svg class="icon icon-sm"><use href="#icon-check"/></svg>
+            <span>Approve</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="workspace-split">
+        <div class="document-sheet">
+          <article class="reading-col">
+            <div class="reading-measure prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div class="doc-meta-row">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">+4 edits since v7 approval</span>
+                <span><strong>Prior sign-off:</strong> Alex Rivera on v7 (14:12)</span>
+                <span>·</span>
+                <button class="strip-link" type="button" style="padding:0;color:var(--border-focus);" data-goto="4">Diff since approval</button>
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline Engine</h2>
+              <p>
+                Margin persists every collaborative room as an append-only Yjs update log paired with periodic state-vector snapshots. For multi-tenant production deployments we standardize on
+                <span class="a3"><span class="sug-ins" title="Edit #1 since v7 approval">PostgreSQL 16</span></span>
+                via <code>pgx/v5</code>, coalescing room mutations inside a
+                <span class="a1"><span class="sug-ins" title="Edit #2 since v7 approval">250ms WAL batch window</span></span>
+                before flushing frames to durable storage.
+              </p>
+              <p>
+                Single-binary homelab deployments use pure-Go <code>modernc.org/sqlite</code> in WAL mode. Every compaction worker must emit byte-deterministic V2 snapshots so state hashes match across architectures.
+                <span class="a2"><span class="sug-ins" title="Edit #3 since v7 approval">Cold zstd snapshot verification drills run weekly against off-host object storage.</span></span>
+              </p>
+
+              <h2><span class="sec-num">02</span>Append &amp; Compaction Contract</h2>
+              <div class="doc-codeblock">
+                <div class="doc-codebar">
+                  <span>go · internal/store/history.go</span>
+                  <span>Edit #4 since v7 approval</span>
+                </div>
+                <pre><code><span class="syn-kw">type</span> <span class="syn-ty">EventStore</span> <span class="syn-kw">interface</span> {
+    <span class="syn-fn">AppendBatch</span>(ctx context.Context, docID <span class="syn-ty">string</span>, seq <span class="syn-ty">uint64</span>, updates [][]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span>
+    <span class="a2"><span class="sug-ins">CompactRoom(ctx context.Context, docID string, snap []byte, svHash [32]byte) error</span></span>
+}</code></pre>
+              </div>
+
+              <h2><span class="sec-num">03</span>Sign-Off Guarantees</h2>
+              <p>
+                Approving a document never locks collaborators out of typing. Instead, Margin records an immutable row binding <code>(doc_id, reviewer_id, version_id, state_vector_hash)</code>. Any subsequent CRDT transaction flips the badge to <em>Approved (outdated, +N edits)</em> with a one-click diff from the attested snapshot.
+              </p>
+            </div>
+          </article>
+
+          <!-- Right Margin Holding the Open "Request Review" Reviewer Picker Popover -->
+          <aside class="margin-rail" aria-label="Reviewer picker and sign-off status" style="width:362px;">
+            <div class="reviewer-popover">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:12.5px;">Request review &amp; sign-off</strong>
+                <span class="count-pill">1/2 signed</span>
+              </div>
+
+              <input class="text-input" style="height:29px;font-size:12px;" type="text" placeholder="Search reviewers (@name or email)…" aria-label="Filter reviewers" />
+
+              <!-- Nominated Reviewer 1: Approved (outdated, +4 edits) -->
+              <div class="reviewer-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <label class="chk-label" style="color:var(--ink-primary);font-weight:500;">
+                    <input type="checkbox" checked />
+                    <span class="avatar avatar-sm a4">AR</span>
+                    <span>Alex Rivera</span>
+                  </label>
+                  <span class="badge badge-warn" style="font-size:10.5px;">Approved (outdated, +4 edits)</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ink-tertiary);padding-left:22px;">
+                  <span>Signed v7 · <code>9f4c…e81a</code></span>
+                  <button class="strip-link" type="button" style="font-size:11px;padding:0 4px;color:var(--border-focus);" data-goto="4">Diff since approval →</button>
+                </div>
+              </div>
+
+              <!-- Nominated Reviewer 2: Pending -->
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);font-weight:500;">
+                  <input type="checkbox" checked />
+                  <span class="avatar avatar-sm a2">AP</span>
+                  <span>Alice Park <span style="color:var(--ink-tertiary);font-weight:400;">(you)</span></span>
+                </label>
+                <span class="badge badge-review" style="font-size:10.5px;">Pending review</span>
+              </div>
+
+              <!-- Available Reviewer 3 -->
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);">
+                  <input type="checkbox" />
+                  <span class="avatar avatar-sm a5">PN</span>
+                  <span>Priya Nair <span style="color:var(--ink-tertiary);">· DB SRE</span></span>
+                </label>
+                <span style="font-size:11px;color:var(--ink-tertiary);">Comment</span>
+              </div>
+
+              <!-- Available Reviewer 4 -->
+              <div class="reviewer-row">
+                <label class="chk-label" style="color:var(--ink-primary);">
+                  <input type="checkbox" />
+                  <span class="avatar avatar-sm a7">TL</span>
+                  <span>Tomas Lindqvist <span style="color:var(--ink-tertiary);">· Sec</span></span>
+                </label>
+                <span style="font-size:11px;color:var(--ink-tertiary);">View</span>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;border-top:1px solid var(--border-subtle);">
+                <button class="strip-link" type="button" style="font-size:11.5px;" data-toast="Re-requested fresh sign-off from Alex Rivera on v8">Re-request on v8</button>
+                <button class="btn btn-sm btn-primary" type="button" data-toast="Updated reviewer roster &amp; sent OIDC notifications">Update reviewers</button>
+              </div>
+            </div>
+
+            <!-- Cryptographic Attestation Note Card -->
+            <div class="m-card" style="background:var(--bg-page);">
+              <div style="font-weight:600;font-size:11.5px;margin-bottom:4px;display:flex;align-items:center;gap:6px;">
+                <svg class="icon icon-sm" style="color:var(--status-ok-fg);"><use href="#icon-shield"/></svg>
+                <span>Snapshot Attestation Log</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-secondary);line-height:1.45;">
+                <strong>Alex Rivera</strong> approved <code>v7</code> at 14:12 UTC.<br/>
+                <em>“pgx/v5 pool sizing &amp; failover targets look solid.”</em>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 6: RAW MARKDOWN MODE (CODEMIRROR 6 + GUTTER BADGES)
+         ====================================================================== -->
+    <section class="screen" id="screen-6" aria-label="Raw Markdown source mode">
+      <header class="app-header">
+        <div class="header-left">
+          <button class="brand-btn" type="button" data-goto="7">
+            <svg class="icon icon-lg"><use href="#icon-logo"/></svg>
+            <span>Margin</span>
+          </button>
+          <span class="crumb-sep">/</span>
+          <span class="doc-title-input">RFC-012: Storage engine for event history</span>
+          <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+        </div>
+
+        <div class="header-right">
+          <div class="seg-group" role="group" aria-label="Toggle back to Rich mode">
+            <button class="seg-btn" type="button" data-goto="1" title="Return to Rich WYSIWYG mode (⌘⇧M)">Rich</button>
+            <button class="seg-btn active" type="button">Markdown</button>
+          </div>
+          <div class="seg-group" role="group" aria-label="Editing mode">
+            <button class="seg-btn active" type="button"><svg class="icon icon-sm"><use href="#icon-edit"/></svg>Editing</button>
+            <button class="seg-btn" type="button" data-goto="1"><svg class="icon icon-sm"><use href="#icon-suggest"/></svg>Suggesting</button>
+          </div>
+          <button class="btn btn-sm" type="button" data-toast="Downloaded clean GFM baseline RFC-012.md">
+            <svg class="icon icon-sm"><use href="#icon-upload"/></svg>Export .md
+          </button>
+        </div>
+      </header>
+
+      <div class="md-info-bar">
+        <span>
+          <strong>CodeMirror 6 Live GFM Projection</strong> · Two-level structural Myers diff preserves all <strong>3 suggestions</strong> and <strong>2 comment threads</strong> on untouched blocks.
+        </span>
+        <span style="font-family:var(--font-mono);font-size:11px;">UTF-8 · CommonMark + GFM · ⌘⇧M to Rich</span>
+      </div>
+
+      <div class="cm-workspace">
+        <!-- CodeMirror Source Lines with Gutter Collaboration Badges -->
+        <div class="cm-editor" role="region" aria-label="Markdown source editor">
+          <div class="cm-line"><span class="cm-ln">1</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h"># RFC-012: Storage engine for event history</span></span></div>
+          <div class="cm-line"><span class="cm-ln">2</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">3</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">&gt;</span> **Owner:** Maya Lin · **Status:** In Review (1/2) · **Tags:** `#rfc` `#storage`</span></div>
+          <div class="cm-line"><span class="cm-ln">4</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">5</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 01 Summary &amp; Baseline Engine</span></span></div>
+          <div class="cm-line"><span class="cm-ln">6</span><span class="cm-gutter-badges"></span><span class="cm-code">Margin persists every collaborative room as an append-only Yjs update log paired</span></div>
+          <div class="cm-line active-line">
+            <span class="cm-ln">7</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug" title="Bob Chen: Replace 'PostgreSQL 14' → 'PostgreSQL 16'">✎ 1</span>
+              <span class="g-badge g-com" title="Maya Lin &amp; Alex Rivera: 2 comments on '250ms WAL batch window'">💬 2</span>
+            </span>
+            <span class="cm-code">with state-vector snapshots. We standardize on **PostgreSQL 14** via <span class="syn-str">`pgx/v5`</span>,<span class="composer-caret"></span></span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">8</span><span class="cm-gutter-badges"></span><span class="cm-code">coalescing mutations inside a 250ms WAL batch window before durable flush.</span></div>
+          <div class="cm-line"><span class="cm-ln">9</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line">
+            <span class="cm-ln">10</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug" style="background:var(--a4-bg);color:var(--a4-fg);border-color:var(--a4-bd);" title="Alex Rivera: Format Bold">✎ 1</span>
+            </span>
+            <span class="cm-code">Homelab deployments use <span class="syn-str">`modernc.org/sqlite`</span> in WAL mode. Compaction workers emit</span>
+          </div>
+          <div class="cm-line">
+            <span class="cm-ln">11</span>
+            <span class="cm-gutter-badges">
+              <span class="g-badge g-sug-jade" title="Alice Park + Bob Chen nested suggestion">✎ 2</span>
+            </span>
+            <span class="cm-code">byte-deterministic V2 snapshots so state hashes match across architectures.</span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">12</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">13</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 02 Append &amp; Compaction Contract</span></span></div>
+          <div class="cm-line"><span class="cm-ln">14</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">```go</span></span></div>
+          <div class="cm-line"><span class="cm-ln">15</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-kw">type</span> <span class="syn-ty">EventStore</span> <span class="syn-kw">interface</span> {</span></div>
+          <div class="cm-line"><span class="cm-ln">16</span><span class="cm-gutter-badges"></span><span class="cm-code">    <span class="syn-fn">AppendBatch</span>(ctx context.Context, docID <span class="syn-ty">string</span>, seq <span class="syn-ty">uint64</span>, updates [][]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span></span></div>
+          <div class="cm-line"><span class="cm-ln">17</span><span class="cm-gutter-badges"></span><span class="cm-code">    <span class="syn-fn">CompactRoom</span>(ctx context.Context, docID <span class="syn-ty">string</span>, snap []<span class="syn-ty">byte</span>, svHash [<span class="syn-str">32</span>]<span class="syn-ty">byte</span>) <span class="syn-ty">error</span></span></div>
+          <div class="cm-line"><span class="cm-ln">18</span><span class="cm-gutter-badges"></span><span class="cm-code">}</span></div>
+          <div class="cm-line"><span class="cm-ln">19</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">```</span></span></div>
+          <div class="cm-line"><span class="cm-ln">20</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">21</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 03 Engine Trade-off Matrix</span></span></div>
+          <div class="cm-line"><span class="cm-ln">22</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> Storage Backend         <span class="syn-p">|</span> Write p99 <span class="syn-p">|</span> 10k-op Compact <span class="syn-p">|</span> Idle RSS <span class="syn-p">|</span> CGO_ENABLED=0 <span class="syn-p">|</span></span></div>
+          <div class="cm-line"><span class="cm-ln">23</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">| :---------------------- | --------: | -------------: | -------: | :------------ |</span></span></div>
+          <div class="cm-line"><span class="cm-ln">24</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> **PostgreSQL 16**       <span class="syn-p">|</span>    1.1 ms <span class="syn-p">|</span>          18 ms <span class="syn-p">|</span>    42 MB <span class="syn-p">|</span> Yes (pgx/v5)  <span class="syn-p">|</span></span></div>
+          <div class="cm-line">
+            <span class="cm-ln">25</span>
+            <span class="cm-gutter-badges"><span class="g-badge g-com" title="Alice Park: ZFS recordsize=16K note">💬 1</span></span>
+            <span class="cm-code"><span class="syn-p">|</span> **SQLite 3.46 (WAL)**   <span class="syn-p">|</span>    0.4 ms <span class="syn-p">|</span>          24 ms <span class="syn-p">|</span>    31 MB <span class="syn-p">|</span> Yes (modernc) <span class="syn-p">|</span></span>
+          </div>
+          <div class="cm-line"><span class="cm-ln">26</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">|</span> **bbolt**               <span class="syn-p">|</span>    2.9 ms <span class="syn-p">|</span>          41 ms <span class="syn-p">|</span>    28 MB <span class="syn-p">|</span> Yes (no FTS5) <span class="syn-p">|</span></span></div>
+          <div class="cm-line"><span class="cm-ln">27</span><span class="cm-gutter-badges"></span><span class="cm-code"></span></div>
+          <div class="cm-line"><span class="cm-ln">28</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-h">## 04 v1 Rollout Checklist</span></span></div>
+          <div class="cm-line"><span class="cm-ln">29</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [x]</span> Verify <span class="syn-str">`reearth/ygo`</span> V2 snapshot parity across 50k concurrent mark ops</span></div>
+          <div class="cm-line"><span class="cm-ln">30</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [x]</span> Enforce <span class="syn-str">`gc: false`</span> on active rooms for lossless <span class="syn-str">`Y.Snapshot`</span> history</span></div>
+          <div class="cm-line"><span class="cm-ln">31</span><span class="cm-gutter-badges"></span><span class="cm-code"><span class="syn-p">- [ ]</span> Benchmark ZFS <span class="syn-str">`recordsize=16K`</span> WAL fsync latency before RC1</span></div>
+        </div>
+
+        <!-- Gutter Badge Inspector Rail -->
+        <aside class="margin-rail" style="width:320px;" aria-label="Line 7 collaboration inspector">
+          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-tertiary);">
+            Line 7 · Anchored Items (2)
+          </div>
+
+          <div class="m-card sug-card a3">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a3">BC</span>
+                <span class="m-author-name">Bob Chen</span>
+                <span class="m-time">· Line 7</span>
+              </div>
+              <span class="g-badge g-sug">✎ Pending</span>
+            </div>
+            <div class="m-summary">
+              Baseline shows committed <code>PostgreSQL 14</code>. Unaccepted replacement → <span class="diff-pill-ins">PostgreSQL 16</span> preserved in CRDT.
+            </div>
+          </div>
+
+          <div class="m-card comment-card">
+            <div class="m-card-head">
+              <div class="m-author">
+                <span class="avatar avatar-sm a1">ML</span>
+                <span class="m-author-name">Maya Lin</span>
+                <span class="m-time">· 2 messages</span>
+              </div>
+              <span class="g-badge g-com">💬 Line 7–8</span>
+            </div>
+            <div class="comment-quote">“250ms WAL batch window”</div>
+            <div class="comment-body" style="margin-bottom:0;">
+              Anchor pinned via <code>Y.RelativePosition</code>; editing surrounding Markdown words keeps this thread attached.
+            </div>
+          </div>
+
+          <div class="m-card" style="background:var(--bg-page);">
+            <div style="font-weight:600;font-size:11.5px;margin-bottom:4px;">Return to Rich Mode</div>
+            <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:8px;">
+              Switch back to WYSIWYG to review inline redlines or accept suggestions.
+            </div>
+            <button class="btn btn-sm btn-primary" type="button" style="width:100%;" data-goto="1">
+              Switch to Rich Mode (⌘⇧M)
+            </button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 7: DOCS HOME (FLAT LIST, SEARCH, TAGS, EMPTY NEW-DOC CTA)
+         ====================================================================== -->
+    <section class="screen" id="screen-7" aria-label="Documents home">
+      <header class="app-header">
+        <div class="header-left">
+          <span class="brand-btn" style="cursor:default;">
+            <svg class="icon icon-lg"><use href="#icon-logo"/></svg>
+            <span>Margin</span>
+          </span>
+          <span class="crumb-sep">/</span>
+          <span style="font-size:13px;font-weight:600;">Lattice Engineering</span>
+          <span class="badge" title="Single Go binary self-hosted instance">
+            <span class="badge-dot" style="background:var(--a2-solid);"></span>
+            Self-hosted · SQLite WAL
+          </span>
+        </div>
+
+        <div class="header-right">
+          <button class="btn" type="button" data-toast="Select a CommonMark / GFM .md file to import">
+            <svg class="icon"><use href="#icon-upload"/></svg>
+            <span>Import .md</span>
+          </button>
+          <button class="btn btn-primary" type="button" data-goto="1">
+            <svg class="icon"><use href="#icon-plus"/></svg>
+            <span>New doc</span>
+          </button>
+          <span class="avatar a1" title="Signed in via OIDC as Maya Lin">ML</span>
+        </div>
+      </header>
+
+      <div class="home-wrap">
+        <div class="home-container">
+          <div class="home-hero">
+            <div>
+              <h1 class="home-title">Documents</h1>
+              <div style="font-size:12.5px;color:var(--ink-secondary);">
+                Flat workspace index · 6 shared Markdown documents, full-text FTS5 indexed
+              </div>
+            </div>
+            <div class="seg-group" role="group" aria-label="Filter by status">
+              <button class="seg-btn active" type="button" data-status-filter="all">All (6)</button>
+              <button class="seg-btn" type="button" data-status-filter="review">In review (2)</button>
+              <button class="seg-btn" type="button" data-status-filter="approved">Approved (3)</button>
+              <button class="seg-btn" type="button" data-status-filter="draft">Drafts (1)</button>
+            </div>
+          </div>
+
+          <!-- Search Bar -->
+          <div class="search-filter-bar">
+            <div class="search-box">
+              <svg class="icon" style="color:var(--ink-tertiary);"><use href="#icon-search"/></svg>
+              <input type="search" id="homeSearchInput" placeholder="Search titles, Markdown prose, comments, or #tags…" aria-label="Search documents" />
+              <span class="kbd">⌘K</span>
+            </div>
+          </div>
+
+          <!-- Tag Filter Bar -->
+          <div class="tag-bar" id="homeTagBar" aria-label="Filter by tag">
+            <button class="tag-chip active" type="button" data-tag="all">All tags</button>
+            <button class="tag-chip" type="button" data-tag="rfc">#rfc</button>
+            <button class="tag-chip" type="button" data-tag="storage">#storage</button>
+            <button class="tag-chip" type="button" data-tag="runbook">#runbook</button>
+            <button class="tag-chip" type="button" data-tag="postmortem">#postmortem</button>
+            <button class="tag-chip" type="button" data-tag="security">#security</button>
+          </div>
+
+          <!-- Flat Document List -->
+          <div class="doc-list" id="homeDocList">
+            <div class="doc-row doc-row-head" aria-hidden="true">
+              <span>Document</span>
+              <span>Tags</span>
+              <span>Owner &amp; Live</span>
+              <span>Status</span>
+              <span style="text-align:right;">Last edited</span>
+            </div>
+
+            <div class="doc-row" data-tags="rfc storage" data-status="review" data-goto="1" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-012: Storage engine for event history</div>
+                <div class="doc-row-sub">Append-only Yjs update log, 250ms WAL batching &amp; PostgreSQL 16 vs SQLite benchmarks</div>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">#storage</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a1 avatar-live" title="Maya Lin (Owner)">ML</span>
+                <span class="avatar avatar-sm a2 avatar-live" title="Alice Park">AP</span>
+                <span class="avatar avatar-sm a3 avatar-live" title="Bob Chen">BC</span>
+              </div>
+              <div>
+                <span class="badge badge-review"><span class="badge-dot"></span>In review 1/2</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-secondary);">1m ago · Bob</div>
+            </div>
+
+            <div class="doc-row" data-tags="rfc security" data-status="approved" data-goto="3" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-011: Capability share links &amp; OIDC session binding</div>
+                <div class="doc-row-sub">SHA-256 token hashing, role ceiling enforcement &amp; guest awareness sessions</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">#security</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a4" title="Alex Rivera (Owner)">AR</span>
+              </div>
+              <div>
+                <span class="badge badge-ok"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg>Approved 2/2</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">4h ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="runbook storage" data-status="approved" data-goto="5" tabindex="0">
+              <div>
+                <div class="doc-row-title">Runbook: Primary PostgreSQL 16 WAL archive failover</div>
+                <div class="doc-row-sub">Step-by-step promotion checklist, pgBackRest stanza verification &amp; DNS TTL cutover</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <span class="doc-meta-tag">#runbook</span>
+                <span class="doc-meta-tag">#storage</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a5" title="Priya Nair (Owner)">PN</span>
+              </div>
+              <div>
+                <span class="badge badge-warn">Approved (outdated)</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">Yesterday</div>
+            </div>
+
+            <div class="doc-row" data-tags="postmortem" data-status="approved" data-goto="4" tabindex="0">
+              <div>
+                <div class="doc-row-title">Postmortem: 2026-11-04 WebSocket awareness reconnect storm</div>
+                <div class="doc-row-sub">Added 500ms–8s exponential jitter after Caddy reload synchronized 180 client retries</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <span class="doc-meta-tag">#postmortem</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a3" title="Bob Chen (Owner)">BC</span>
+              </div>
+              <div>
+                <span class="badge badge-ok"><svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-check"/></svg>Approved 3/3</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">3d ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="rfc" data-status="draft" data-goto="6" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-013: Two-level Myers structural diff for CodeMirror sync</div>
+                <div class="doc-row-sub">Preserving ProseMirror node IDs &amp; Y.RelativePosition comment anchors across raw edits</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <span class="doc-meta-tag">#rfc</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a2" title="Alice Park (Owner)">AP</span>
+              </div>
+              <div>
+                <span class="badge">Draft</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">5d ago</div>
+            </div>
+
+            <div class="doc-row" data-tags="security rfc" data-status="review" data-goto="5" tabindex="0">
+              <div>
+                <div class="doc-row-title">RFC-010: Suggest-role CRDT transaction validator in Go</div>
+                <div class="doc-row-sub">Rejecting forged raw deletions from Suggest-scoped WebSocket peers in DocRoom</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <span class="doc-meta-tag">#rfc</span>
+                <span class="doc-meta-tag">#security</span>
+              </div>
+              <div class="presence-cluster">
+                <span class="avatar avatar-sm a7" title="Tomas Lindqvist (Owner)">TL</span>
+              </div>
+              <div>
+                <span class="badge badge-warn">Changes requested</span>
+              </div>
+              <div style="text-align:right;font-size:12px;color:var(--ink-tertiary);">Nov 11</div>
+            </div>
+          </div>
+
+          <!-- Empty "New doc" Call to Action Card -->
+          <div class="empty-cta-card" role="region" aria-label="Create new document call to action">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <div style="width:38px;height:38px;border-radius:var(--r-md);background:var(--bg-elevated);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-xs);">
+                <svg class="icon icon-lg" style="color:var(--accent-sig);"><use href="#icon-plus"/></svg>
+              </div>
+              <div>
+                <div style="font-weight:600;font-size:13.5px;color:var(--ink-primary);">Start a new Markdown document</div>
+                <div style="font-size:12px;color:var(--ink-secondary);">
+                  Write from a clean CommonMark canvas, start from an RFC template, or drop any <code>.md</code> file from Git.
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+              <button class="btn" type="button" data-toast="Created new RFC from template">RFC template</button>
+              <button class="btn btn-primary" type="button" data-toast="Opened blank untitled.md document">
+                <svg class="icon icon-sm"><use href="#icon-plus"/></svg>
+                <span>New doc</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         SCREEN 8: MOBILE VIEWPORT (PHONE FRAME ~390x844, BOTTOM SHEET OPEN)
+         ====================================================================== -->
+    <section class="screen" id="screen-8" aria-label="Mobile document view inside phone frame">
+      <div class="mobile-stage">
+        <!-- Left Context Note -->
+        <div class="mobile-caption-aside">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-tertiary);margin-bottom:4px;">Responsive &lt; 768px</div>
+            <div style="font-family:var(--font-reading);font-size:19px;font-weight:500;color:var(--ink-primary);margin-bottom:6px;">Pocket Review Surface</div>
+            <div style="line-height:1.5;">
+              On narrow viewports, the 336px Marginalia Rail collapses cleanly so prose fills the full 390px leaf at a 16px reading size.
+            </div>
+          </div>
+          <div style="padding-top:12px;border-top:1px solid var(--border-subtle);line-height:1.5;">
+            <strong style="color:var(--ink-primary);display:block;margin-bottom:3px;">Touch-First Redlining</strong>
+            Tapping any inline mark slides up a half-height bottom sheet with 44px Accept/Reject controls and chevron stepping.
+          </div>
+        </div>
+
+        <!-- 390x840 Inner Viewport Phone Frame -->
+        <div class="phone-frame" role="region" aria-label="Mobile phone frame 390 by 844">
+          <div class="phone-screen">
+            <!-- iOS Status Bar -->
+            <div class="phone-statusbar">
+              <span>9:41</span>
+              <div class="phone-island" aria-hidden="true"></div>
+              <div style="display:flex;align-items:center;gap:5px;" aria-hidden="true">
+                <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0.5" y="7" width="2.3" height="3.5" rx="0.6"/><rect x="4" y="5" width="2.3" height="5.5" rx="0.6"/><rect x="7.5" y="2.8" width="2.3" height="7.7" rx="0.6"/><rect x="11" y="0.6" width="2.3" height="9.9" rx="0.6"/></svg>
+                <svg width="18" height="11" viewBox="0 0 18 11" fill="none"><rect x="0.8" y="1" width="14.4" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><rect x="2.4" y="2.6" width="10.2" height="5.8" rx="1" fill="currentColor"/><path d="M16.4 4V7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+              </div>
+            </div>
+
+            <!-- Compact Mobile Header -->
+            <div class="mob-header">
+              <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+                <button class="btn btn-icon btn-ghost" type="button" style="width:26px;height:26px;" data-goto="7" aria-label="Back">
+                  <svg class="icon"><use href="#icon-chevron-left"/></svg>
+                </button>
+                <div style="min-width:0;">
+                  <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">RFC-012: Storage engine…</div>
+                  <div style="font-size:10px;color:var(--status-review-fg);font-weight:500;">In review 1/2 · Suggesting</div>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <div class="presence-cluster" style="margin-right:0;">
+                  <span class="avatar avatar-sm a1">ML</span>
+                  <span class="avatar avatar-sm a2">AP</span>
+                  <span class="avatar avatar-sm a3">BC</span>
+                </div>
+                <span class="badge" style="padding:2px 7px;font-size:11px;">
+                  <svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-comment"/></svg>4
+                </span>
+              </div>
+            </div>
+
+            <!-- Mobile Prose Canvas with Inline Suggestions -->
+            <div class="mob-body prose">
+              <h1>RFC-012: Storage engine for event history</h1>
+              <div style="font-family:var(--font-ui);font-size:11px;color:var(--ink-tertiary);margin-bottom:10px;">
+                #rfc · #storage · Owner: Maya Lin
+              </div>
+
+              <h2><span class="sec-num">01</span>Summary &amp; Baseline</h2>
+              <p>
+                Margin persists every collaborative room as an append-only Yjs update log. For production deployments we standardize on
+                <span class="sug-span a3" style="box-shadow:0 0 0 2px var(--a3-bd);border-radius:3px;">
+                  <span class="sug-del">PostgreSQL 14</span><span class="sug-ins">PostgreSQL 16</span>
+                </span>
+                via <code>pgx/v5</code>, coalescing mutations inside a
+                <span class="comment-anchor">250ms WAL batch window</span>
+                before durable storage flush.
+              </p>
+              <p>
+                Homelab deployments use <code>modernc.org/sqlite</code> in WAL mode.
+                <span class="sug-span sug-ins a2">Cold zstd snapshot drills run <span class="sug-nested-del">monthly</span><span class="sug-nested-ins a3">weekly</span>.</span>
+              </p>
+            </div>
+
+            <!-- Collapsed Margin Cards into Swipeable Bottom Sheet (1 Card Open) -->
+            <div class="mob-sheet" role="dialog" aria-label="Active suggestion bottom sheet">
+              <div class="sheet-handle" aria-hidden="true"></div>
+
+              <!-- Stepper Header Showing Collapsed Stack (1 of 4) -->
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:11.5px;">
+                <span style="font-weight:600;color:var(--ink-secondary);" id="mobCardCounter">Suggestion · 1 of 4</span>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button class="btn btn-icon btn-sm" type="button" style="width:24px;height:24px;" id="mobPrevCard" aria-label="Previous card">
+                    <svg class="icon icon-sm"><use href="#icon-chevron-left"/></svg>
+                  </button>
+                  <button class="btn btn-icon btn-sm" type="button" style="width:24px;height:24px;" id="mobNextCard" aria-label="Next card">
+                    <svg class="icon icon-sm"><use href="#icon-chevron-right"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Open Card Content -->
+              <div id="mobCardBody">
+                <div class="m-author" style="margin-bottom:6px;">
+                  <span class="avatar avatar-md a3" id="mobAvatar">BC</span>
+                  <div>
+                    <div style="font-size:13px;font-weight:600;" id="mobAuthor">Bob Chen</div>
+                    <div style="font-size:11px;color:var(--ink-tertiary);" id="mobTime">Suggest access · 2m ago</div>
+                  </div>
+                </div>
+
+                <div style="background:var(--bg-page);border:1px solid var(--border-subtle);border-radius:var(--r-sm);padding:8px 10px;font-size:12.5px;" id="mobSummary">
+                  <strong>Replace:</strong>
+                  <span class="a3"><span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span></span>
+                  <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">
+                    “PG 16 bulk WAL writes cut p99 latency by 38%.”
+                  </div>
+                </div>
+
+                <div class="mob-touch-row">
+                  <button class="mob-touch-btn" type="button" style="background:var(--bg-page);color:var(--status-warn-fg);border-color:var(--status-warn-bd);" data-toast="Rejected suggestion on mobile">
+                    <svg class="icon"><use href="#icon-x"/></svg>
+                    <span>Reject</span>
+                  </button>
+                  <button class="mob-touch-btn" type="button" style="background:var(--a2-solid);color:#FFFFFF;border-color:var(--a2-solid);" data-toast="Accepted suggestion on mobile">
+                    <svg class="icon"><use href="#icon-check"/></svg>
+                    <span>Accept</span>
+                  </button>
+                </div>
+
+                <input class="text-input" style="width:100%;height:32px;margin-top:8px;font-size:12px;" type="text" placeholder="Reply to Bob Chen…" aria-label="Reply to suggestion" />
+              </div>
+            </div>
+
+            <!-- Sticky VisualViewport Formatting + Mode Bar -->
+            <div class="mob-toolbar" role="toolbar" aria-label="Mobile formatting bar">
+              <div style="display:flex;align-items:center;gap:2px;">
+                <button class="tool-btn" type="button" aria-label="Undo"><svg class="icon"><use href="#icon-undo"/></svg></button>
+                <button class="tool-btn" type="button" aria-label="Redo"><svg class="icon"><use href="#icon-redo"/></svg></button>
+                <span class="tool-divider"></span>
+                <button class="tool-btn" type="button"><strong>H2</strong></button>
+                <button class="tool-btn" type="button"><strong>B</strong></button>
+                <button class="tool-btn" type="button" aria-label="Checklist"><svg class="icon"><use href="#icon-list-check"/></svg></button>
+                <button class="tool-btn" type="button" aria-label="Add comment"><svg class="icon"><use href="#icon-comment"/></svg></button>
+              </div>
+              <span class="badge" style="color:var(--a2-fg);background:var(--a2-bg);border-color:var(--a2-bd);font-weight:600;">
+                <svg class="icon icon-sm" style="width:11px;height:11px;"><use href="#icon-suggest"/></svg>
+                Suggest ▾
+              </span>
+            </div>
+
+            <div class="mob-home-ind" aria-hidden="true"><span></span></div>
+          </div>
+        </div>
+
+        <!-- Right Context Note -->
+        <div class="mobile-caption-aside">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-tertiary);margin-bottom:4px;">Selection Ergonomics</div>
+            <div style="line-height:1.5;">
+              On <code>pointer: coarse</code> devices, Margin suppresses floating text-selection popovers so native iOS/Android Copy/Paste menus never collide; commenting lives in the docked keyboard bar.
+            </div>
+          </div>
+          <div style="padding-top:12px;border-top:1px solid var(--border-subtle);line-height:1.5;">
+            <strong style="color:var(--ink-primary);display:block;margin-bottom:3px;">Offline IndexedDB Queue</strong>
+            Subway or Wi-Fi drops buffer incremental Yjs updates locally and merge automatically on reconnect.
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Interactive Toast Notification -->
+  <div class="toast" id="appToast" role="status" aria-live="polite">
+    <span id="toastText">Action completed</span>
+    <button type="button" id="toastUndo">Dismiss</button>
+  </div>
+
+  <!-- ========================================================================
+       INLINE INTERACTION CONTROLLER (Zero dependencies, works over file://)
+       ======================================================================== -->
+  <script>
+    (function () {
+      const htmlEl = document.documentElement;
+      const tabs = Array.from(document.querySelectorAll('.proto-tab'));
+      const screens = Array.from(document.querySelectorAll('.screen'));
+      const themeBtn = document.getElementById('themeToggle');
+      const themeLabel = document.getElementById('themeLabel');
+      const themeIconUse = document.querySelector('#themeIcon use');
+      const toast = document.getElementById('appToast');
+      const toastText = document.getElementById('toastText');
+      const toastUndo = document.getElementById('toastUndo');
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastText.textContent = msg;
+        toast.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('visible'), 2800);
+      }
+      toastUndo.addEventListener('click', () => toast.classList.remove('visible'));
+
+      function setScreen(num, updateHash = true) {
+        const id = String(num);
+        tabs.forEach((t) => {
+          const active = t.dataset.screen === id;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        screens.forEach((s) => {
+          s.classList.toggle('active', s.id === 'screen-' + id);
+        });
+        if (updateHash) syncHash();
+      }
+
+      function setTheme(theme, updateHash = true) {
+        const next = theme === 'dark' ? 'dark' : 'light';
+        htmlEl.setAttribute('data-theme', next);
+        if (next === 'dark') {
+          themeLabel.textContent = 'Light theme';
+          themeIconUse.setAttribute('href', '#icon-sun');
+        } else {
+          themeLabel.textContent = 'Dark theme';
+          themeIconUse.setAttribute('href', '#icon-moon');
+        }
+        if (updateHash) syncHash();
+      }
+
+      function getActiveScreen() {
+        const activeTab = document.querySelector('.proto-tab.active');
+        return activeTab ? activeTab.dataset.screen : '1';
+      }
+
+      function syncHash() {
+        const scr = getActiveScreen();
+        const thm = htmlEl.getAttribute('data-theme') || 'light';
+        try {
+          history.replaceState(null, '', '#screen=' + scr + '&theme=' + thm);
+        } catch (_) {}
+      }
+
+      function applyFromHash() {
+        const raw = window.location.hash.replace(/^#/, '');
+        if (!raw) return;
+        const params = new URLSearchParams(raw);
+        const scr = params.get('screen');
+        const thm = params.get('theme');
+        if (thm === 'dark' || thm === 'light') setTheme(thm, false);
+        if (scr && /^[1-8]$/.test(scr)) setScreen(scr, false);
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => setScreen(tab.dataset.screen));
+      });
+
+      themeBtn.addEventListener('click', () => {
+        const cur = htmlEl.getAttribute('data-theme');
+        setTheme(cur === 'dark' ? 'light' : 'dark');
+      });
+
+      // Global navigation & toast triggers
+      document.addEventListener('click', (e) => {
+        const gotoEl = e.target.closest('[data-goto]');
+        if (gotoEl) {
+          setScreen(gotoEl.dataset.goto);
+          return;
+        }
+        const copyEl = e.target.closest('[data-copy]');
+        if (copyEl) {
+          const span = copyEl.querySelector('span');
+          if (span) {
+            const prev = span.textContent;
+            span.textContent = 'Copied!';
+            setTimeout(() => { span.textContent = prev; }, 1600);
+          }
+          showToast('Copied capability share link to clipboard');
+          return;
+        }
+        const toastEl = e.target.closest('[data-toast]');
+        if (toastEl) {
+          showToast(toastEl.dataset.toast);
+        }
+      });
+
+      // Keyboard shortcuts: 1-8 for screens, T for theme (when not focused in an input)
+      document.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (e.key >= '1' && e.key <= '8') {
+            setScreen(e.key);
+          } else if (e.key === 't' || e.key === 'T') {
+            const cur = htmlEl.getAttribute('data-theme');
+            setTheme(cur === 'dark' ? 'light' : 'dark');
+          }
+        }
+      });
+
+      // Screen 1: Editing / Suggesting / Viewing mode switch
+      const s1ModeGroup = document.getElementById('s1ModeGroup');
+      const s1Article = document.getElementById('s1Article');
+      if (s1ModeGroup && s1Article) {
+        s1ModeGroup.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-mode]');
+          if (!btn) return;
+          s1ModeGroup.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const mode = btn.dataset.mode;
+          s1Article.classList.toggle('viewing-clean', mode === 'viewing');
+          showToast(
+            mode === 'viewing'
+              ? 'Viewing mode: showing clean accepted baseline'
+              : 'Switched to ' + mode.charAt(0).toUpperCase() + mode.slice(1) + ' mode'
+          );
+        });
+      }
+
+      // Screen 1: Bidirectional inline suggestion <-> margin card hover highlight
+      document.querySelectorAll('[data-sug]').forEach((span) => {
+        const key = span.dataset.sug;
+        span.addEventListener('mouseenter', () => {
+          document.querySelectorAll('[data-sug-card="' + key + '"]').forEach((c) => c.classList.add('hovered'));
+        });
+        span.addEventListener('mouseleave', () => {
+          document.querySelectorAll('[data-sug-card="' + key + '"]').forEach((c) => c.classList.remove('hovered'));
+        });
+      });
+      document.querySelectorAll('[data-sug-card]').forEach((card) => {
+        const key = card.dataset.sugCard;
+        card.addEventListener('mouseenter', (e) => {
+          e.stopPropagation();
+          document.querySelectorAll('[data-sug="' + key + '"]').forEach((s) => s.classList.add('hovered'));
+        });
+        card.addEventListener('mouseleave', () => {
+          document.querySelectorAll('[data-sug="' + key + '"]').forEach((s) => s.classList.remove('hovered'));
+        });
+      });
+
+      // Screen 2: Interactive @mention selection
+      const s2Composer = document.getElementById('s2ComposerText');
+      document.querySelectorAll('.mention-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          document.querySelectorAll('.mention-item').forEach((i) => {
+            i.classList.remove('selected');
+            i.setAttribute('aria-selected', 'false');
+          });
+          item.classList.add('selected');
+          item.setAttribute('aria-selected', 'true');
+          const name = item.dataset.mention;
+          if (s2Composer && name) {
+            s2Composer.innerHTML = 'Makes sense. Looping in <span class="mention m-plum">@' + name + '</span> <span class="composer-caret"></span>';
+            showToast('Inserted @' + name + ' mention');
+          }
+        });
+      });
+
+      // Screen 4: Version timeline selection & diff toggle
+      const verItems = document.querySelectorAll('#versionList .ver-item');
+      const restoreVerLabel = document.getElementById('restoreVerLabel');
+      const histCompareBadge = document.getElementById('histCompareBadge');
+      const histDiffToggle = document.getElementById('histDiffToggle');
+      const histSheet = document.getElementById('histSheet');
+      verItems.forEach((v) => {
+        v.addEventListener('click', () => {
+          verItems.forEach((el) => el.classList.remove('selected'));
+          v.classList.add('selected');
+          const ver = v.dataset.ver;
+          if (restoreVerLabel) restoreVerLabel.textContent = 'Restore ' + ver;
+          if (histCompareBadge) histCompareBadge.textContent = 'Comparing ' + ver + ' → v8 (Current)';
+        });
+      });
+      if (histDiffToggle && histSheet) {
+        histDiffToggle.addEventListener('change', () => {
+          histSheet.classList.toggle('viewing-clean', !histDiffToggle.checked);
+        });
+      }
+
+      // Screen 5: Approve / Request changes live state preview
+      const s5ApproveBtn = document.getElementById('s5ApproveBtn');
+      const s5ReqChangesBtn = document.getElementById('s5ReqChangesBtn');
+      const s5StatusBadge = document.getElementById('s5StatusBadge');
+      if (s5ApproveBtn && s5StatusBadge) {
+        s5ApproveBtn.addEventListener('click', () => {
+          s5StatusBadge.className = 'badge badge-ok';
+          s5StatusBadge.innerHTML = '<svg class="icon icon-sm"><use href="#icon-check"/></svg><span>Approved 2/2 (v8 attested)</span>';
+          showToast('Signed off snapshot v8 (sv_8f31a0c)');
+        });
+      }
+      if (s5ReqChangesBtn && s5StatusBadge) {
+        s5ReqChangesBtn.addEventListener('click', () => {
+          s5StatusBadge.className = 'badge badge-warn';
+          s5StatusBadge.innerHTML = '<svg class="icon icon-sm"><use href="#icon-alert"/></svg><span>Changes requested</span>';
+          showToast('Marked as Changes requested · notified Maya Lin');
+        });
+      }
+
+      // Screen 7: Search & Tag Filter
+      const homeSearch = document.getElementById('homeSearchInput');
+      const docRows = Array.from(document.querySelectorAll('#homeDocList .doc-row:not(.doc-row-head)'));
+      let activeTag = 'all';
+      let activeStatus = 'all';
+
+      function filterDocs() {
+        const q = (homeSearch ? homeSearch.value : '').trim().toLowerCase();
+        docRows.forEach((row) => {
+          const tags = (row.dataset.tags || '').split(' ');
+          const st = row.dataset.status || '';
+          const txt = row.textContent.toLowerCase();
+          const matchTag = activeTag === 'all' || tags.includes(activeTag);
+          const matchStatus = activeStatus === 'all' || st === activeStatus;
+          const matchQ = !q || txt.includes(q);
+          row.style.display = matchTag && matchStatus && matchQ ? '' : 'none';
+        });
+      }
+      if (homeSearch) homeSearch.addEventListener('input', filterDocs);
+      document.querySelectorAll('#homeTagBar .tag-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          document.querySelectorAll('#homeTagBar .tag-chip').forEach((c) => c.classList.remove('active'));
+          chip.classList.add('active');
+          activeTag = chip.dataset.tag;
+          filterDocs();
+        });
+      });
+      document.querySelectorAll('[data-status-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-status-filter]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeStatus = btn.dataset.statusFilter;
+          filterDocs();
+        });
+      });
+
+      // Screen 8: Mobile bottom-sheet card stepper
+      const mobCards = [
+        {
+          label: 'Suggestion · 1 of 4',
+          initials: 'BC', cls: 'a3', author: 'Bob Chen', time: 'Suggest access · 2m ago',
+          html: '<strong>Replace:</strong> <span class="a3"><span class="diff-pill-del">PostgreSQL 14</span> → <span class="diff-pill-ins">PostgreSQL 16</span></span><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">“PG 16 bulk WAL writes cut p99 latency by 38%.”</div>'
+        },
+        {
+          label: 'Comment · 2 of 4',
+          initials: 'ML', cls: 'a1', author: 'Maya Lin', time: 'Thread · 2 replies',
+          html: '<strong>“250ms WAL batch window”</strong><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">Should @Alex Rivera confirm whether 250ms meets our RPO target?</div>'
+        },
+        {
+          label: 'Parent Suggestion · 3 of 4',
+          initials: 'AP', cls: 'a2', author: 'Alice Park', time: 'Suggest access · 4m ago',
+          html: '<strong>Add:</strong> <span class="a2"><span class="diff-pill-ins">“Cold zstd snapshot drills run…”</span></span><div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">Includes 1 nested edit by Bob Chen.</div>'
+        },
+        {
+          label: 'Nested Suggestion · 4 of 4',
+          initials: 'BC', cls: 'a3', author: 'Bob Chen', time: 'Inside Alice’s insertion · 1m ago',
+          html: '<strong>Replace:</strong> <span class="a3"><span class="diff-pill-del">monthly</span> → <span class="diff-pill-ins">weekly</span></span>'
+        }
+      ];
+      let mobIdx = 0;
+      function renderMobCard() {
+        const c = mobCards[mobIdx];
+        document.getElementById('mobCardCounter').textContent = c.label;
+        const av = document.getElementById('mobAvatar');
+        av.className = 'avatar avatar-md ' + c.cls;
+        av.textContent = c.initials;
+        document.getElementById('mobAuthor').textContent = c.author;
+        document.getElementById('mobTime').textContent = c.time;
+        document.getElementById('mobSummary').innerHTML = c.html;
+      }
+      const mobPrev = document.getElementById('mobPrevCard');
+      const mobNext = document.getElementById('mobNextCard');
+      if (mobPrev && mobNext) {
+        mobPrev.addEventListener('click', () => { mobIdx = (mobIdx + mobCards.length - 1) % mobCards.length; renderMobCard(); });
+        mobNext.addEventListener('click', () => { mobIdx = (mobIdx + 1) % mobCards.length; renderMobCard(); });
+      }
+
+      window.addEventListener('hashchange', applyFromHash);
+      applyFromHash();
+    })();
+  </script>
+</body>
+</html>
