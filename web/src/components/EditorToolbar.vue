@@ -49,7 +49,7 @@ watch(
 );
 
 const isMutationDisabled = computed(
-  () => !session.isHydrated || session.mode === "viewing",
+  () => !session.isHydrated || session.mode === "viewing" || session.docTrashed,
 );
 
 const isBlockMutationDisabled = computed(
@@ -282,7 +282,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'editing' ? 'active' : '']"
-          :disabled="!session.canEditRole"
+          :disabled="!session.canEditRole || session.docTrashed"
           data-testid="mode-editing"
           @click="emit('selectMode', 'editing')"
         >
@@ -291,7 +291,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'suggesting' ? 'active' : '']"
-          :disabled="!session.canSuggestRole"
+          :disabled="!session.canSuggestRole || session.docTrashed"
           data-testid="mode-suggesting"
           @click="emit('selectMode', 'suggesting')"
         >
@@ -300,6 +300,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'viewing' ? 'active' : '']"
+          :disabled="session.docTrashed"
           data-testid="mode-viewing"
           @click="emit('selectMode', 'viewing')"
         >

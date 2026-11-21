@@ -712,6 +712,7 @@ fn populate_children_from_pm(
         if item_type == "text" {
             let text_container = parent_list.push_container(LoroText::new())?;
             let mut char_pos: usize = 0;
+            let mut pending_marks: Vec<(std::ops::Range<usize>, String, LoroValue)> = Vec::new();
             while idx < items.len()
                 && items[idx].get("type").and_then(JsonValue::as_str) == Some("text")
             {
@@ -726,17 +727,20 @@ fn populate_children_from_pm(
                     if let Some(JsonValue::Array(marks)) = text_item.get("marks") {
                         for mark in marks {
                             if let Some((loro_key, loro_val)) = pm_mark_json_to_loro(mark) {
-                                text_container.mark(
+                                pending_marks.push((
                                     char_pos..(char_pos + char_len),
-                                    &loro_key,
+                                    loro_key,
                                     loro_val,
-                                )?;
+                                ));
                             }
                         }
                     }
                     char_pos += char_len;
                 }
                 idx += 1;
+            }
+            for (range, loro_key, loro_val) in pending_marks {
+                text_container.mark(range, &loro_key, loro_val)?;
             }
         } else {
             let child_map = parent_list.push_container(LoroMap::new())?;
@@ -813,6 +817,10 @@ pub(crate) fn json_to_loro_value(val: &JsonValue) -> LoroValue {
 /// Computes structural and collaboration summary metrics for a `LoroDoc`.
 pub fn summarize_doc(doc: &LoroDoc) -> Result<DocSummary, CoreError> {
     validate_doc_schema(doc)?;
+    Ok(summarize_doc_validated(doc))
+}
+
+pub(crate) fn summarize_doc_validated(doc: &LoroDoc) -> DocSummary {
     let root = doc.get_map(ROOT_DOC_KEY);
     let mut summary = DocSummary::default();
     let mut suggestion_ids = BTreeSet::new();
@@ -828,7 +836,7 @@ pub fn summarize_doc(doc: &LoroDoc) -> Result<DocSummary, CoreError> {
     }
 
     summary.open_suggestion_count = suggestion_ids.len();
-    Ok(summary)
+    summary
 }
 
 fn accumulate_summary(

@@ -90,6 +90,7 @@ async function startParaphServer() {
     env: {
       ...process.env,
       PARAPH__SERVER__LISTEN: "127.0.0.1:0",
+      PARAPH__DB__URL: `sqlite://${join(scratchDir, "paraph.db")}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -153,10 +154,48 @@ class CdpPageSession {
     await new Promise((resolvePromise, rejectPromise) => {
       const socket = new WebSocket(this.wsUrl);
       this.ws = socket;
-      socket.addEventListener("open", () => resolvePromise());
-      socket.addEventListener("error", (ev) =>
-        rejectPromise(new Error(`CDP WebSocket error (${this.label}): ${String(ev)}`)),
-      );
+      let settled = false;
+      const connectTimer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        try {
+          socket.close();
+        } catch {
+          // Ignore close error.
+        }
+        rejectPromise(new Error(`CDP WebSocket connect timed out after 10000ms (${this.label})`));
+      }, 10_000);
+
+      socket.addEventListener("open", () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(connectTimer);
+        resolvePromise();
+      });
+      socket.addEventListener("error", (ev) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(connectTimer);
+          rejectPromise(new Error(`CDP WebSocket error (${this.label}): ${String(ev)}`));
+          return;
+        }
+        this._rejectPending(`CDP WebSocket error (${this.label}): ${String(ev)}`);
+      });
+      socket.addEventListener("close", (ev) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(connectTimer);
+          rejectPromise(
+            new Error(`CDP WebSocket closed before open (${this.label}, code=${ev.code})`),
+          );
+          return;
+        }
+        this._rejectPending(`CDP WebSocket closed (${this.label}, code=${ev.code})`);
+      });
       socket.addEventListener("message", (ev) => {
         const text = typeof ev.data === "string" ? ev.data : new TextDecoder().decode(ev.data);
         const msg = JSON.parse(text);
@@ -164,6 +203,7 @@ class CdpPageSession {
           const entry = this.pending.get(msg.id);
           if (entry) {
             this.pending.delete(msg.id);
+            clearTimeout(entry.timer);
             if (msg.error) {
               entry.reject(new Error(`CDP ${entry.method} failed: ${JSON.stringify(msg.error)}`));
             } else {
@@ -199,20 +239,50 @@ class CdpPageSession {
     await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   }
 
-  send(method, params = {}) {
+  _rejectPending(reason) {
+    for (const [id, entry] of this.pending.entries()) {
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(new Error(`${reason} (pending CDP ${entry.method})`));
+    }
+  }
+
+  send(method, params = {}, timeoutMs = 10_000) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(
+        new Error(`CDP ${method} failed: WebSocket is not open (${this.label})`),
+      );
+    }
     const id = this.nextId++;
     return new Promise((resolvePromise, rejectPromise) => {
-      this.pending.set(id, { method, resolve: resolvePromise, reject: rejectPromise });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        const entry = this.pending.get(id);
+        if (entry) {
+          this.pending.delete(id);
+          entry.reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms (${this.label})`));
+        }
+      }, timeoutMs);
+      this.pending.set(id, { method, resolve: resolvePromise, reject: rejectPromise, timer });
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        rejectPromise(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
-  async evaluate(expression) {
-    const res = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+  async evaluate(expression, timeoutMs = 10_000) {
+    const res = await this.send(
+      "Runtime.evaluate",
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      timeoutMs,
+    );
     if (res.exceptionDetails) {
       throw new Error(
         `Runtime.evaluate exception in ${this.label}: ${
@@ -235,6 +305,7 @@ class CdpPageSession {
   }
 
   close() {
+    this._rejectPending(`CDP session closed (${this.label})`);
     try {
       this.ws?.close();
     } catch {
@@ -304,23 +375,30 @@ async function launchChromiumBrowser(label, userDataDir, targetUrl) {
   await cdp.connect();
   await cdp.send("Page.navigate", { url: targetUrl });
 
-  await pollUntil(`${label} editor live + hydrated + WASM ready`, async () => {
-    return await cdp.evaluate(`(() => {
-      const hook = window.__PARAPH_TEST_HOOK__;
-      const pill = document.querySelector('[data-testid="connection-pill"]');
-      const wasm = document.querySelector('[data-testid="wasm-status"]');
-      return Boolean(
-        hook &&
-        hook.isHydrated() &&
-        pill &&
-        pill.textContent &&
-        pill.textContent.trim() === "Live" &&
-        wasm &&
-        wasm.textContent &&
-        wasm.textContent.trim().startsWith("v")
+  await pollUntil(
+    `${label} editor live + hydrated + WASM ready`,
+    async () => {
+      return await cdp.evaluate(
+        `(() => {
+          const hook = window.__PARAPH_TEST_HOOK__;
+          const pill = document.querySelector('[data-testid="connection-pill"]');
+          const wasm = document.querySelector('[data-testid="wasm-status"]');
+          return Boolean(
+            hook &&
+            hook.isHydrated() &&
+            pill &&
+            pill.textContent &&
+            pill.textContent.trim() === "Live" &&
+            wasm &&
+            wasm.textContent &&
+            wasm.textContent.trim().startsWith("v")
+          );
+        })()`,
+        4_000,
       );
-    })()`);
-  });
+    },
+    15_000,
+  );
 
   cdp.assertZeroErrors();
   return { proc, cdp };

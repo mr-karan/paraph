@@ -16,6 +16,18 @@ max_doc_bytes = 16777216
 # Seconds before an empty document room unloads from memory (default: 300 = 5 minutes)
 idle_unload_secs = 300
 
+[db]
+# Database connection URL: sqlite://path/to/paraph.db or postgres://user:pass@host/paraph
+url = "sqlite://paraph.db"
+
 [crdt]
 # Shallow snapshot compaction threshold in bytes (default: 10 MiB)
 shallow_threshold_bytes = 10485760
+# Write-behind WAL flush interval in milliseconds (default: 250, min: 10)
+wal_flush_ms = 250
+# Immediate WAL flush threshold in buffered bytes (default: 65536 = 64 KiB, min: 1024)
+wal_flush_bytes = 65536
+# Number of persisted WAL updates before rolling snapshot compaction (default: 200, min: 1)
+compact_op_threshold = 200
+# Maximum seconds a dirty room waits before rolling snapshot compaction (default: 300 = 5 minutes, min: 5)
+compact_interval_secs = 300

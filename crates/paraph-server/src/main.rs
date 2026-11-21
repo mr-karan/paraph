@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use paraph_server::{build_app, Config, ServerError};
+use paraph_server::{build_app, Config, DbStore, ServerError};
 use tokio::net::TcpListener;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -55,6 +55,8 @@ fn init_json_stdout_tracing() {
 
 async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerError> {
     let config = Config::load(config_path)?;
+    let store = DbStore::connect(&config.db.url).await?;
+    let db_backend = store.backend_name();
     let listen_target = config.server.listen.clone();
 
     let listener = TcpListener::bind(&listen_target)
@@ -68,15 +70,17 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
     info!(
         listen_addr = %local_addr,
         public_url = %config.app.public_url,
+        db_backend,
         "paraph server listening"
     );
 
-    let app = build_app(config);
+    let (app, room_hub) = build_app(config, store);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(ServerError::Serve)?;
 
+    room_hub.shutdown_all().await;
     info!("paraph server shut down cleanly");
     Ok(())
 }

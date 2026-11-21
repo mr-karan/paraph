@@ -17,12 +17,15 @@ use paraph_server::rooms::protocol::{
     MSG_AUTH_STATUS, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1, SYNC_STEP_2, SYNC_UPDATE,
 };
 use paraph_server::rooms::RoomHub;
-use paraph_server::{build_app, build_app_with_hub, Config};
+use paraph_server::{build_app, build_app_with_hub, Config, DbStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 async fn spawn_test_server_with_config(cfg: Config) -> SocketAddr {
-    let app = build_app(cfg);
+    let store = DbStore::connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory sqlite");
+    let (app, _hub) = build_app(cfg, store);
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");
@@ -506,8 +509,16 @@ async fn cumulative_max_doc_bytes_closes_with_1009_without_corrupting_doc() {
 #[tokio::test]
 async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
     let cfg = Config::default();
-    let hub = RoomHub::with_idle_timeout(cfg.server.max_doc_bytes, Duration::from_millis(50));
-    let app = build_app_with_hub(cfg, hub.clone());
+    let store = DbStore::connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory sqlite");
+    let hub = RoomHub::with_idle_timeout(
+        store.clone(),
+        cfg.server.max_doc_bytes,
+        Duration::from_millis(50),
+        cfg.crdt.clone(),
+    );
+    let app = build_app_with_hub(cfg, store, hub.clone());
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -560,7 +571,7 @@ async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
     }
     assert_eq!(hub.active_room_count(), 0);
 
-    // Subsequent join cleanly respawns a fresh room actor.
+    // Subsequent join cleanly respawns the room actor and reloads persisted edits from DB.
     let (mut bob_ws, _, bob_doc) =
         handshake_peer_in_doc(addr, "idle-doc", "name=Bob&role=edit&color=1").await;
     assert_eq!(hub.active_room_count(), 1);
@@ -568,8 +579,8 @@ async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
         String::from_utf8(export_prosemirror_json(&bob_doc, ViewProjection::Full).unwrap())
             .unwrap();
     assert!(
-        !bob_pm.contains("Temporary room content"),
-        "respawned in-memory room must start clean, got: {bob_pm}"
+        bob_pm.contains("Temporary room content"),
+        "respawned persistent room must reload compacted edits from DB, got: {bob_pm}"
     );
     bob_ws.send_close().await;
 }

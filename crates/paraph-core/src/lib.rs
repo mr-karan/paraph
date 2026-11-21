@@ -1,4 +1,5 @@
 pub mod error;
+pub mod markdown;
 pub mod schema;
 pub mod suggest;
 
@@ -6,6 +7,9 @@ pub mod suggest;
 pub mod wasm;
 
 pub use error::{CoreError, SchemaError, SuggestViolation};
+pub use markdown::{
+    project_markdown, project_markdown_and_summary, MarkdownExportMode, ProjectedMarkdown,
+};
 pub use schema::{
     configure_loro_styles, export_prosemirror_json, import_prosemirror_json, init_empty_doc,
     is_safe_image_src, is_safe_link_href, summarize_doc, validate_doc_schema, DocSummary, Role,

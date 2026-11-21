@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import DocsHome from "./components/DocsHome.vue";
 import ParaphEditor from "./components/ParaphEditor.vue";
 
 export const router = createRouter({
@@ -6,7 +7,8 @@ export const router = createRouter({
   routes: [
     {
       path: "/",
-      redirect: "/d/welcome",
+      name: "home",
+      component: DocsHome,
     },
     {
       path: "/d/:slug",

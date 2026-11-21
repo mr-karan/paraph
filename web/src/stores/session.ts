@@ -1,6 +1,32 @@
 import type { DocRole, EditorInteractionMode } from "loro-prosemirror";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import type { DocRecord } from "../api/client";
+
+const THEME_STORAGE_KEY = "paraph:theme";
+
+function loadInitialTheme(): "light" | "dark" {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "light" || stored === "dark") {
+      return stored;
+    }
+  } catch {
+    // Ignore storage unavailability in restricted contexts.
+  }
+  return "light";
+}
+
+function applyThemeToDocument(next: "light" | "dark"): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-theme", next);
+  }
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
 
 export type ConnectionStatus =
   | "connecting"
@@ -61,8 +87,15 @@ const EMPTY_SUMMARY: WasmDocSummary = {
 };
 
 export const useDocSessionStore = defineStore("docSession", () => {
-  const theme = ref<"light" | "dark">("light");
+  const initialTheme = loadInitialTheme();
+  applyThemeToDocument(initialTheme);
+  const theme = ref<"light" | "dark">(initialTheme);
   const docId = ref<string>("spike");
+  const docUuid = ref<string>("");
+  const docTitle = ref<string>("");
+  const docTags = ref<string[]>([]);
+  const reviewStatus = ref<string>("draft");
+  const docTrashed = ref<boolean>(false);
   const ephemeralKey = ref<string>("");
   const actorKey = ref<string>("");
   const displayName = ref<string>("Collaborator");
@@ -99,16 +132,39 @@ export const useDocSessionStore = defineStore("docSession", () => {
 
   function setTheme(next: "light" | "dark"): void {
     theme.value = next;
-    document.documentElement.setAttribute("data-theme", next);
+    applyThemeToDocument(next);
   }
 
   function toggleTheme(): void {
     setTheme(theme.value === "light" ? "dark" : "light");
   }
 
+  function resetDocMetadata(slug: string): void {
+    docId.value = slug;
+    docUuid.value = "";
+    docTitle.value = "";
+    docTags.value = [];
+    reviewStatus.value = "draft";
+    docTrashed.value = false;
+  }
+
+  function applyDocRecord(record: DocRecord): void {
+    docUuid.value = record.id;
+    docId.value = record.slug;
+    docTitle.value = record.title;
+    docTags.value = [...record.tags];
+    reviewStatus.value = record.reviewStatus;
+    docTrashed.value = record.trashedAt !== null;
+  }
+
   return {
     theme,
     docId,
+    docUuid,
+    docTitle,
+    docTags,
+    reviewStatus,
+    docTrashed,
     ephemeralKey,
     actorKey,
     displayName,
@@ -132,5 +188,7 @@ export const useDocSessionStore = defineStore("docSession", () => {
     canSuggestRole,
     setTheme,
     toggleTheme,
+    resetDocMetadata,
+    applyDocRecord,
   };
 });

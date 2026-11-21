@@ -1,20 +1,25 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use paraph_core::Role;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::config::Config;
+use crate::error::ServerError;
 use crate::rooms::{PeerIdentity, RoomHub};
+use crate::store::{CreateDocInput, DbStore, DocListQuery, DocStatusFilter, DEFAULT_LIST_LIMIT};
 
 const WS_PING_INTERVAL: Duration = Duration::from_secs(20);
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -26,6 +31,7 @@ struct WebAssets;
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub store: DbStore,
     pub room_hub: RoomHub,
     pub csp_header: HeaderValue,
 }
@@ -50,6 +56,7 @@ pub struct ApiErrorBody {
 pub struct HealthResponse {
     pub status: &'static str,
     pub version: &'static str,
+    pub db: &'static str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +64,29 @@ pub struct WsConnectQuery {
     pub name: Option<String>,
     pub role: Option<String>,
     pub color: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListDocsParams {
+    pub q: Option<String>,
+    pub status: Option<String>,
+    pub tag: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CreateDocRequest {
+    pub title: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub slug: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateDocMetaRequest {
+    pub title: Option<String>,
+    pub tags: Option<Vec<String>>,
 }
 
 fn build_csp_header(public_url: &str) -> HeaderValue {
@@ -75,31 +105,90 @@ fn build_csp_header(public_url: &str) -> HeaderValue {
     HeaderValue::from_str(&policy).expect("CSP policy header must be valid ASCII")
 }
 
-pub fn build_app(config: Config) -> Router {
+pub fn build_app(config: Config, store: DbStore) -> (Router, RoomHub) {
     let room_hub = RoomHub::with_idle_timeout(
+        store.clone(),
         config.server.max_doc_bytes,
         Duration::from_secs(config.server.idle_unload_secs),
+        config.crdt.clone(),
     );
-    build_app_with_hub(config, room_hub)
+    let router = build_app_with_hub(config, store, room_hub.clone());
+    (router, room_hub)
 }
 
-pub fn build_app_with_hub(config: Config, room_hub: RoomHub) -> Router {
+pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> Router {
     let csp_header = build_csp_header(&config.app.public_url);
     let state = AppState {
         config: Arc::new(config),
+        store,
         room_hub,
         csp_header,
     };
 
     Router::new()
         .route("/api/v1/health", get(health_handler))
-        .route("/api/v1/docs/{doc_id}/ws", get(doc_ws_handler))
+        .route(
+            "/api/v1/docs",
+            get(list_docs_handler).post(create_doc_handler),
+        )
+        .route(
+            "/api/v1/docs/{id_or_slug}",
+            get(get_doc_handler)
+                .patch(update_doc_handler)
+                .delete(trash_doc_handler),
+        )
+        .route("/api/v1/docs/{id}/restore", post(restore_doc_handler))
+        .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
         .fallback(spa_static_handler)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers_middleware,
         ))
         .with_state(state)
+}
+
+fn error_response(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(ApiErrorEnvelope {
+            error: ApiErrorBody {
+                code,
+                message: message.into(),
+            },
+        }),
+    )
+        .into_response()
+}
+
+fn server_error_to_response(err: ServerError) -> Response {
+    match err {
+        ServerError::InvalidInput { code, message } => {
+            error_response(StatusCode::BAD_REQUEST, code, message)
+        }
+        ServerError::DocNotFound(id) => error_response(
+            StatusCode::NOT_FOUND,
+            "DOC_NOT_FOUND",
+            format!("document '{id}' was not found"),
+        ),
+        ServerError::DocTrashed(id) => error_response(
+            StatusCode::GONE,
+            "DOC_TRASHED",
+            format!("document '{id}' is in trash"),
+        ),
+        ServerError::SlugConflict(slug) => error_response(
+            StatusCode::CONFLICT,
+            "SLUG_CONFLICT",
+            format!("document slug '{slug}' is already in use"),
+        ),
+        other => {
+            tracing::error!(error = %other, "internal server error");
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "an internal server error occurred",
+            )
+        }
+    }
 }
 
 async fn security_headers_middleware(
@@ -121,33 +210,236 @@ async fn security_headers_middleware(
     res
 }
 
-async fn health_handler() -> Json<ApiEnvelope<HealthResponse>> {
-    Json(ApiEnvelope {
-        data: HealthResponse {
-            status: "ok",
-            version: env!("CARGO_PKG_VERSION"),
+async fn health_handler(State(state): State<AppState>) -> Response {
+    if let Err(err) = state.store.ping().await {
+        tracing::error!(error = %err, "database health check failed");
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DB_UNAVAILABLE",
+            "database is temporarily unavailable",
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(ApiEnvelope {
+            data: HealthResponse {
+                status: "ok",
+                version: env!("CARGO_PKG_VERSION"),
+                db: state.store.backend_name(),
+            },
+        }),
+    )
+        .into_response()
+}
+
+async fn list_docs_handler(
+    State(state): State<AppState>,
+    params_res: Result<Query<ListDocsParams>, QueryRejection>,
+) -> Response {
+    let Query(params) = match params_res {
+        Ok(q) => q,
+        Err(rejection) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "INVALID_QUERY",
+                rejection.body_text(),
+            );
+        }
+    };
+
+    let status = match params.status.as_deref() {
+        Some(raw) => match DocStatusFilter::parse(raw) {
+            Ok(parsed) => parsed,
+            Err(err) => return server_error_to_response(err),
         },
-    })
+        None => DocStatusFilter::All,
+    };
+
+    let query = DocListQuery {
+        q: params.q,
+        status,
+        tag: params.tag,
+        limit: params.limit.unwrap_or(DEFAULT_LIST_LIMIT),
+        offset: params.offset.unwrap_or(0),
+    };
+
+    match state.store.list_docs(&query).await {
+        Ok(page) => (StatusCode::OK, Json(ApiEnvelope { data: page })).into_response(),
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn create_doc_handler(State(state): State<AppState>, body: Bytes) -> Response {
+    let req: CreateDocRequest = if body.is_empty() {
+        CreateDocRequest::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_JSON",
+                    format!("invalid JSON request body: {err}"),
+                );
+            }
+        }
+    };
+
+    let input = CreateDocInput {
+        title: req.title,
+        tags: req.tags,
+        slug: req.slug,
+        owner_id: None,
+    };
+
+    match state.store.create_doc(input).await {
+        Ok(doc) => (StatusCode::CREATED, Json(ApiEnvelope { data: doc })).into_response(),
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn get_doc_handler(
+    State(state): State<AppState>,
+    Path(id_or_slug): Path<String>,
+) -> Response {
+    let found = if let Ok(uuid) = Uuid::parse_str(&id_or_slug) {
+        state.store.get_doc_by_id(uuid).await
+    } else {
+        state.store.get_doc_by_slug(&id_or_slug).await
+    };
+
+    match found {
+        Ok(Some(doc)) => (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response(),
+        Ok(None) => server_error_to_response(ServerError::DocNotFound(id_or_slug)),
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn update_doc_handler(
+    State(state): State<AppState>,
+    Path(id_raw): Path<String>,
+    payload_res: Result<Json<UpdateDocMetaRequest>, JsonRejection>,
+) -> Response {
+    let Json(body) = match payload_res {
+        Ok(parsed) => parsed,
+        Err(rejection) => {
+            return error_response(rejection.status(), "INVALID_JSON", rejection.body_text());
+        }
+    };
+
+    let Ok(id) = Uuid::parse_str(&id_raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_DOC_ID",
+            format!("expected UUID document id, got '{id_raw}'"),
+        );
+    };
+
+    match state.store.update_doc_meta(id, body.title, body.tags).await {
+        Ok(doc) => {
+            state
+                .room_hub
+                .broadcast_doc_event(
+                    doc.id,
+                    serde_json::json!({
+                        "type": "doc.updated",
+                        "data": doc
+                    }),
+                )
+                .await;
+            (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
+        }
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn trash_doc_handler(State(state): State<AppState>, Path(id_raw): Path<String>) -> Response {
+    let Ok(id) = Uuid::parse_str(&id_raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_DOC_ID",
+            format!("expected UUID document id, got '{id_raw}'"),
+        );
+    };
+
+    match state.store.trash_doc(id).await {
+        Ok(doc) => {
+            state.room_hub.notify_doc_trashed(doc.id).await;
+            (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
+        }
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn restore_doc_handler(
+    State(state): State<AppState>,
+    Path(id_raw): Path<String>,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&id_raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_DOC_ID",
+            format!("expected UUID document id, got '{id_raw}'"),
+        );
+    };
+
+    match state.store.restore_doc(id).await {
+        Ok(doc) => {
+            state
+                .room_hub
+                .broadcast_doc_event(
+                    doc.id,
+                    serde_json::json!({
+                        "type": "doc.updated",
+                        "data": doc
+                    }),
+                )
+                .await;
+            (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
+        }
+        Err(err) => server_error_to_response(err),
+    }
 }
 
 async fn doc_ws_handler(
-    Path(doc_id): Path<String>,
-    Query(query): Query<WsConnectQuery>,
+    Path(id_or_slug): Path<String>,
+    query_res: Result<Query<WsConnectQuery>, QueryRejection>,
     State(state): State<AppState>,
     ws: WebSocketUpgrade,
-) -> impl IntoResponse {
-    if doc_id.is_empty() || doc_id.len() > 128 {
-        return (
+) -> Response {
+    let Query(query) = match query_res {
+        Ok(parsed) => parsed,
+        Err(rejection) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "INVALID_QUERY",
+                rejection.body_text(),
+            );
+        }
+    };
+    if id_or_slug.is_empty() || id_or_slug.len() > 128 {
+        return error_response(
             StatusCode::BAD_REQUEST,
-            Json(ApiErrorEnvelope {
-                error: ApiErrorBody {
-                    code: "INVALID_DOC_ID",
-                    message: "document id must be 1..=128 characters".to_owned(),
-                },
-            }),
-        )
-            .into_response();
+            "INVALID_DOC_ID",
+            "document id must be 1..=128 characters",
+        );
     }
+
+    let doc = if let Ok(uuid) = Uuid::parse_str(&id_or_slug) {
+        match state.store.get_doc_by_id(uuid).await {
+            Ok(Some(found)) if found.trashed_at.is_some() => {
+                return server_error_to_response(ServerError::DocTrashed(id_or_slug));
+            }
+            Ok(Some(found)) => found,
+            Ok(None) => return server_error_to_response(ServerError::DocNotFound(id_or_slug)),
+            Err(err) => return server_error_to_response(err),
+        }
+    } else {
+        match state.store.get_or_create_doc_by_slug(&id_or_slug).await {
+            Ok(found) => found,
+            Err(err) => return server_error_to_response(err),
+        }
+    };
 
     let display_name = query
         .name
@@ -188,21 +480,34 @@ async fn doc_ws_handler(
     let max_msg = state.config.server.max_ws_message_bytes;
     let max_frame = max_msg.min(256 * 1024);
     let room_hub = state.room_hub.clone();
+    let canonical_doc_id = doc.id;
 
     ws.max_message_size(max_msg)
         .max_frame_size(max_frame)
-        .on_upgrade(move |socket| run_peer_ws_loop(socket, room_hub, doc_id, identity))
+        .on_upgrade(move |socket| run_peer_ws_loop(socket, room_hub, canonical_doc_id, identity))
 }
 
 async fn run_peer_ws_loop(
     mut socket: WebSocket,
     room_hub: RoomHub,
-    doc_id: String,
+    doc_id: Uuid,
     identity: PeerIdentity,
 ) {
-    let Some((room, mut reg)) = room_hub.join_room(&doc_id, identity).await else {
-        let _ = socket.send(Message::Close(None)).await;
-        return;
+    let (room, mut reg) = match room_hub.join_room(doc_id, identity).await {
+        Ok(joined) => joined,
+        Err(ServerError::DocTrashed(_)) => {
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4410,
+                    reason: "document trashed".into(),
+                })))
+                .await;
+            return;
+        }
+        Err(_) => {
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
     };
 
     let conn_id = reg.conn_id;
@@ -216,6 +521,11 @@ async fn run_peer_ws_loop(
         tokio::select! {
             biased;
             close_res = &mut reg.close_rx => {
+                while let Ok(frame) = reg.outbound_rx.try_recv() {
+                    if socket.send(Message::Binary(frame.into())).await.is_err() {
+                        break;
+                    }
+                }
                 if let Ok((code, reason)) = close_res {
                     let _ = socket.send(Message::Close(Some(CloseFrame {
                         code,
@@ -291,16 +601,11 @@ async fn spa_static_handler(uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
 
     if raw_path.starts_with("api/") || raw_path == "api" {
-        return (
+        return error_response(
             StatusCode::NOT_FOUND,
-            Json(ApiErrorEnvelope {
-                error: ApiErrorBody {
-                    code: "NOT_FOUND",
-                    message: format!("unknown API route '{}'", uri.path()),
-                },
-            }),
-        )
-            .into_response();
+            "NOT_FOUND",
+            format!("unknown API route '{}'", uri.path()),
+        );
     }
 
     let lookup = if raw_path.is_empty() {

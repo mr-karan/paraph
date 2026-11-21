@@ -20,6 +20,26 @@ pub enum ServerError {
     },
     Serve(std::io::Error),
     Protocol(String),
+    DbConnect {
+        backend: &'static str,
+        message: String,
+    },
+    DbMigrate {
+        backend: &'static str,
+        source: sqlx::migrate::MigrateError,
+    },
+    DbQuery {
+        context: &'static str,
+        source: sqlx::Error,
+    },
+    DocNotFound(String),
+    DocTrashed(String),
+    SlugConflict(String),
+    InvalidInput {
+        code: &'static str,
+        message: String,
+    },
+    Core(paraph_core::CoreError),
 }
 
 impl fmt::Display for ServerError {
@@ -33,16 +53,35 @@ impl fmt::Display for ServerError {
                 f,
                 "failed to parse TOML in '{path}': {source}; check syntax against config.sample.toml"
             ),
-            Self::ConfigInvalid { field, message } => write!(
-                f,
-                "invalid configuration for '{field}': {message}"
-            ),
+            Self::ConfigInvalid { field, message } => {
+                write!(f, "invalid configuration for '{field}': {message}")
+            }
             Self::Bind { addr, source } => write!(
                 f,
                 "failed to bind TCP listener on '{addr}': {source}; set PARAPH__SERVER__LISTEN to a free host:port"
             ),
             Self::Serve(source) => write!(f, "HTTP server terminated with I/O error: {source}"),
             Self::Protocol(msg) => write!(f, "wire protocol error: {msg}"),
+            Self::DbConnect { backend, message } => write!(
+                f,
+                "failed to connect to {backend} database: {message}; verify PARAPH__DB__URL and database reachability"
+            ),
+            Self::DbMigrate { backend, source } => write!(
+                f,
+                "failed to run embedded {backend} migrations: {source}; check database permissions and schema state"
+            ),
+            Self::DbQuery { context, source } => {
+                write!(f, "database query failed during {context}: {source}")
+            }
+            Self::DocNotFound(id) => write!(f, "document '{id}' was not found"),
+            Self::DocTrashed(id) => {
+                write!(f, "document '{id}' is in trash; restore it before editing")
+            }
+            Self::SlugConflict(slug) => {
+                write!(f, "document slug '{slug}' is already in use")
+            }
+            Self::InvalidInput { message, .. } => write!(f, "{message}"),
+            Self::Core(err) => write!(f, "CRDT core error: {err}"),
         }
     }
 }
@@ -54,7 +93,22 @@ impl std::error::Error for ServerError {
             Self::ConfigParse { source, .. } => Some(source),
             Self::Bind { source, .. } => Some(source),
             Self::Serve(source) => Some(source),
-            Self::ConfigInvalid { .. } | Self::Protocol(_) => None,
+            Self::DbMigrate { source, .. } => Some(source),
+            Self::DbQuery { source, .. } => Some(source),
+            Self::Core(err) => Some(err),
+            Self::ConfigInvalid { .. }
+            | Self::Protocol(_)
+            | Self::DbConnect { .. }
+            | Self::DocNotFound(_)
+            | Self::DocTrashed(_)
+            | Self::SlugConflict(_)
+            | Self::InvalidInput { .. } => None,
         }
+    }
+}
+
+impl From<paraph_core::CoreError> for ServerError {
+    fn from(value: paraph_core::CoreError) -> Self {
+        Self::Core(value)
     }
 }

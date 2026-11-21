@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value as JsonValue;
 use wasm_bindgen::prelude::*;
 
+use crate::markdown::{project_markdown, MarkdownExportMode};
 use crate::schema::{
     configure_loro_styles, export_prosemirror_json, init_empty_doc, summarize_doc,
     validate_doc_schema, VerifiedActor, ViewProjection,
@@ -62,6 +63,24 @@ pub fn export_snapshot_to_pm_json(
     let bytes =
         export_prosemirror_json(&doc, mode).map_err(|e| JsValue::from_str(&e.to_string()))?;
     String::from_utf8(bytes).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen(js_name = projectSnapshotToMarkdown)]
+pub fn project_snapshot_to_markdown(
+    snapshot_bytes: &[u8],
+    critic_markup: bool,
+) -> Result<String, JsValue> {
+    let doc = LoroDoc::new();
+    configure_loro_styles(&doc);
+    doc.import(snapshot_bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let mode = if critic_markup {
+        MarkdownExportMode::CriticMarkup
+    } else {
+        MarkdownExportMode::AcceptedBaseline
+    };
+    let projected = project_markdown(&doc, mode).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(projected.markdown)
 }
 
 #[derive(Serialize)]

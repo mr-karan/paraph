@@ -2,22 +2,29 @@ use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use loro::awareness::EphemeralStore;
 use loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paraph_core::{
-    configure_loro_styles, init_empty_doc, validate_doc_schema,
-    validate_suggest_update_with_size_hint, Role, SuggestViolation, VerifiedActor,
+    configure_loro_styles, init_empty_doc, project_markdown_and_summary, validate_doc_schema,
+    validate_suggest_update_with_size_hint, MarkdownExportMode, Role, SuggestViolation,
+    VerifiedActor,
 };
+use serde_json::Value as JsonValue;
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::{mpsc, oneshot};
-use tracing::warn;
+use tracing::{error, info, warn};
+use uuid::Uuid;
 
+use crate::config::CrdtConfig;
+use crate::error::ServerError;
 use crate::rooms::protocol::{
-    decode_inbound_frame, encode_auth_status, encode_ephemeral, encode_full_reset,
-    encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload, InboundWireFrame,
+    decode_inbound_frame, encode_auth_status, encode_doc_event, encode_ephemeral,
+    encode_full_reset, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
+    InboundWireFrame,
 };
+use crate::store::{CompactionInput, DbStore, PendingWalUpdate};
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_ROOM_GEN: AtomicU64 = AtomicU64::new(1);
@@ -27,6 +34,7 @@ const PEER_OUTBOUND_QUEUE_CAPACITY: usize = 128;
 const EPHEMERAL_TIMEOUT_MS: i64 = 30_000;
 const MAX_CURSOR_BYTES: usize = 256;
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct PeerIdentity {
@@ -46,7 +54,7 @@ pub struct RegisteredPeer {
 enum RoomCommand {
     Join {
         identity: PeerIdentity,
-        reply: oneshot::Sender<RegisteredPeer>,
+        reply: oneshot::Sender<Result<RegisteredPeer, ServerError>>,
     },
     Inbound {
         conn_id: u64,
@@ -58,6 +66,13 @@ enum RoomCommand {
     FlushEphemeralTombstone {
         ephemeral_key: String,
     },
+    BroadcastDocEvent {
+        event_json: JsonValue,
+    },
+    NotifyTrashed,
+    Shutdown {
+        reply: oneshot::Sender<()>,
+    },
 }
 
 #[derive(Clone)]
@@ -67,7 +82,10 @@ pub struct DocRoomHandle {
 }
 
 impl DocRoomHandle {
-    pub async fn join(&self, identity: PeerIdentity) -> Option<RegisteredPeer> {
+    pub async fn join(
+        &self,
+        identity: PeerIdentity,
+    ) -> Option<Result<RegisteredPeer, ServerError>> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(RoomCommand::Join {
@@ -90,21 +108,30 @@ impl DocRoomHandle {
 
 #[derive(Clone)]
 pub struct RoomHub {
-    rooms: Arc<RwLock<HashMap<String, DocRoomHandle>>>,
+    store: DbStore,
+    rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
     max_doc_bytes: usize,
     idle_timeout: Duration,
+    crdt: CrdtConfig,
 }
 
 impl RoomHub {
-    pub fn new(max_doc_bytes: usize) -> Self {
-        Self::with_idle_timeout(max_doc_bytes, DEFAULT_IDLE_TIMEOUT)
+    pub fn new(store: DbStore, max_doc_bytes: usize, crdt: CrdtConfig) -> Self {
+        Self::with_idle_timeout(store, max_doc_bytes, DEFAULT_IDLE_TIMEOUT, crdt)
     }
 
-    pub fn with_idle_timeout(max_doc_bytes: usize, idle_timeout: Duration) -> Self {
+    pub fn with_idle_timeout(
+        store: DbStore,
+        max_doc_bytes: usize,
+        idle_timeout: Duration,
+        crdt: CrdtConfig,
+    ) -> Self {
         Self {
+            store,
             rooms: Arc::new(RwLock::new(HashMap::new())),
             max_doc_bytes,
             idle_timeout,
+            crdt,
         }
     }
 
@@ -112,10 +139,10 @@ impl RoomHub {
         self.rooms.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
-    pub fn get_or_create_room(&self, doc_id: &str) -> DocRoomHandle {
+    pub fn get_or_create_room(&self, doc_id: Uuid) -> DocRoomHandle {
         {
             let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
-            if let Some(existing) = guard.get(doc_id) {
+            if let Some(existing) = guard.get(&doc_id) {
                 if !existing.tx.is_closed() {
                     return existing.clone();
                 }
@@ -123,35 +150,94 @@ impl RoomHub {
         }
 
         let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = guard.get(doc_id) {
+        if let Some(existing) = guard.get(&doc_id) {
             if !existing.tx.is_closed() {
                 return existing.clone();
             }
         }
 
         let handle = spawn_doc_room_actor(
-            doc_id.to_owned(),
+            doc_id,
+            self.store.clone(),
             self.max_doc_bytes,
             self.idle_timeout,
+            self.crdt.clone(),
             Arc::clone(&self.rooms),
         );
-        guard.insert(doc_id.to_owned(), handle.clone());
+        guard.insert(doc_id, handle.clone());
         handle
     }
 
-    /// Joins `doc_id`, retrying once if the room actor raced with idle eviction.
+    /// Joins `doc_id`, retrying briefly if the room actor raced with idle eviction.
     pub async fn join_room(
         &self,
-        doc_id: &str,
+        doc_id: Uuid,
         identity: PeerIdentity,
-    ) -> Option<(DocRoomHandle, RegisteredPeer)> {
+    ) -> Result<(DocRoomHandle, RegisteredPeer), ServerError> {
         for _ in 0..3 {
             let room = self.get_or_create_room(doc_id);
-            if let Some(reg) = room.join(identity.clone()).await {
-                return Some((room, reg));
+            match room.join(identity.clone()).await {
+                Some(Ok(reg)) => return Ok((room, reg)),
+                Some(Err(err)) => return Err(err),
+                None => continue,
             }
         }
-        None
+        Err(ServerError::Protocol(format!(
+            "room actor for '{doc_id}' is unavailable"
+        )))
+    }
+
+    /// Broadcasts a `MsgDocEvent` JSON payload to any currently loaded peers for `doc_id`.
+    pub async fn broadcast_doc_event(&self, doc_id: Uuid, event_json: JsonValue) {
+        let handle = {
+            let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
+            guard.get(&doc_id).cloned()
+        };
+        if let Some(room) = handle {
+            let _ = room
+                .tx
+                .send(RoomCommand::BroadcastDocEvent { event_json })
+                .await;
+        }
+    }
+
+    /// Removes the room from `RoomHub`, emits `doc.trashed`, disconnects peers, and rejects in-flight joins.
+    pub async fn notify_doc_trashed(&self, doc_id: Uuid) {
+        let handle = {
+            let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
+            guard.remove(&doc_id)
+        };
+        if let Some(room) = handle {
+            let _ = room.tx.send(RoomCommand::NotifyTrashed).await;
+        }
+    }
+
+    /// Gracefully flushes WAL buffers, compacts dirty snapshots, and shuts down all active rooms.
+    pub async fn shutdown_all(&self) {
+        let handles: Vec<DocRoomHandle> = {
+            let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
+            guard.drain().map(|(_, h)| h).collect()
+        };
+
+        let mut waiters = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if handle
+                .tx
+                .send(RoomCommand::Shutdown { reply: reply_tx })
+                .await
+                .is_ok()
+            {
+                waiters.push(reply_rx);
+            }
+        }
+
+        let _ = tokio::time::timeout(SHUTDOWN_WAIT_TIMEOUT, async move {
+            for rx in waiters {
+                let _ = rx.await;
+            }
+        })
+        .await;
     }
 }
 
@@ -164,55 +250,194 @@ struct PeerSession {
 }
 
 struct DocRoomActor {
-    doc_id: String,
+    doc_id: Uuid,
+    store: DbStore,
     doc: LoroDoc,
     validation_shadow: Option<LoroDoc>,
     approx_snapshot_bytes: usize,
     ephemeral: EphemeralStore,
     snapshot_epoch: u64,
     restore_epoch: u64,
+    last_seq: i64,
     max_doc_bytes: usize,
+    crdt: CrdtConfig,
+    pending_wal: Vec<PendingWalUpdate>,
+    pending_wal_bytes: usize,
+    wal_retry_attempt: u32,
+    compact_retry_attempt: u32,
+    ops_since_compaction: usize,
+    dirty_since_compaction: bool,
+    trashed: bool,
     peers: HashMap<u64, PeerSession>,
     self_tx: mpsc::WeakSender<RoomCommand>,
 }
 
 fn spawn_doc_room_actor(
-    doc_id: String,
+    doc_id: Uuid,
+    store: DbStore,
     max_doc_bytes: usize,
     idle_timeout: Duration,
-    rooms: Arc<RwLock<HashMap<String, DocRoomHandle>>>,
+    crdt: CrdtConfig,
+    rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
 ) -> DocRoomHandle {
     let (tx, mut rx) = mpsc::channel(ROOM_ACTOR_QUEUE_CAPACITY);
     let room_gen = NEXT_ROOM_GEN.fetch_add(1, Ordering::Relaxed);
     let self_tx = tx.downgrade();
 
-    let doc = LoroDoc::new();
-    init_empty_doc(&doc).expect("canonical empty LoroDoc initialization must succeed");
-    let approx_snapshot_bytes = doc
-        .export(ExportMode::Snapshot)
-        .map(|bytes| bytes.len())
-        .unwrap_or(0);
-
-    let mut actor = DocRoomActor {
-        doc_id,
-        doc,
-        validation_shadow: None,
-        approx_snapshot_bytes,
-        ephemeral: EphemeralStore::new(EPHEMERAL_TIMEOUT_MS),
-        snapshot_epoch: 0,
-        restore_epoch: 0,
-        max_doc_bytes,
-        peers: HashMap::new(),
-        self_tx,
-    };
-
     tokio::spawn(async move {
+        // Cold room load runs asynchronously inside the actor task, never under RoomHub.rooms lock.
+        let load_start = Instant::now();
+        let loaded = match store.load_room_state(doc_id).await {
+            Ok(state) => state,
+            Err(err) => {
+                let is_trashed = matches!(err, ServerError::DocTrashed(_));
+                if !is_trashed {
+                    error!(doc_id = %doc_id, error = %err, "failed to load document room state");
+                }
+                {
+                    let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
+                    if guard
+                        .get(&doc_id)
+                        .is_some_and(|handle| handle.room_gen == room_gen)
+                    {
+                        guard.remove(&doc_id);
+                    }
+                    rx.close();
+                }
+                if is_trashed {
+                    while let Some(cmd) = rx.recv().await {
+                        if let RoomCommand::Join { reply, .. } = cmd {
+                            let _ = reply.send(Err(ServerError::DocTrashed(doc_id.to_string())));
+                        }
+                    }
+                }
+                return;
+            }
+        };
+
+        let doc = LoroDoc::new();
+        configure_loro_styles(&doc);
+        if loaded.snapshot_blob.is_empty() {
+            if let Err(err) = init_empty_doc(&doc) {
+                error!(doc_id = %doc_id, error = %err, "failed to initialize empty document");
+                let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
+                if guard
+                    .get(&doc_id)
+                    .is_some_and(|handle| handle.room_gen == room_gen)
+                {
+                    guard.remove(&doc_id);
+                }
+                rx.close();
+                return;
+            }
+        } else if let Err(err) = doc.import(&loaded.snapshot_blob) {
+            error!(doc_id = %doc_id, error = %err, "failed to import persisted document snapshot");
+            let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
+            if guard
+                .get(&doc_id)
+                .is_some_and(|handle| handle.room_gen == room_gen)
+            {
+                guard.remove(&doc_id);
+            }
+            rx.close();
+            return;
+        }
+
+        let mut last_seq = loaded.last_seq;
+        for tail in &loaded.tail_updates {
+            if let Err(err) = doc.import(&tail.update_blob) {
+                error!(
+                    doc_id = %doc_id,
+                    seq = tail.seq,
+                    error = %err,
+                    "failed to replay persisted WAL update"
+                );
+                let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
+                if guard
+                    .get(&doc_id)
+                    .is_some_and(|handle| handle.room_gen == room_gen)
+                {
+                    guard.remove(&doc_id);
+                }
+                rx.close();
+                return;
+            }
+            last_seq = last_seq.max(tail.seq);
+        }
+
+        assert!(
+            !doc.is_detached(),
+            "loaded DocRoom LoroDoc must never enter detached mode"
+        );
+
+        let tail_updates = loaded.tail_updates.len();
+        let cold_load_us = load_start.elapsed().as_micros() as u64;
+        info!(
+            doc_id = %doc_id,
+            cold_load_us,
+            tail_updates,
+            compacted = (tail_updates == 0),
+            "loaded document room"
+        );
+
+        let approx_snapshot_bytes = if tail_updates == 0 && !loaded.snapshot_blob.is_empty() {
+            loaded.snapshot_blob.len()
+        } else {
+            doc.export(ExportMode::Snapshot)
+                .map(|bytes| bytes.len())
+                .unwrap_or(0)
+        };
+
+        let mut actor = DocRoomActor {
+            doc_id,
+            store,
+            doc,
+            validation_shadow: None,
+            approx_snapshot_bytes,
+            ephemeral: EphemeralStore::new(EPHEMERAL_TIMEOUT_MS),
+            snapshot_epoch: loaded.snapshot_epoch,
+            restore_epoch: loaded.restore_epoch,
+            last_seq,
+            max_doc_bytes,
+            crdt,
+            pending_wal: Vec::new(),
+            pending_wal_bytes: 0,
+            wal_retry_attempt: 0,
+            compact_retry_attempt: 0,
+            ops_since_compaction: tail_updates,
+            dirty_since_compaction: tail_updates > 0,
+            trashed: false,
+            peers: HashMap::new(),
+            self_tx,
+        };
+
         let mut idle_deadline: Option<Pin<Box<tokio::time::Sleep>>> =
             Some(Box::pin(tokio::time::sleep(idle_timeout)));
+        let mut wal_flush_deadline: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        let mut compact_deadline: Option<Pin<Box<tokio::time::Sleep>>> =
+            if actor.dirty_since_compaction {
+                Some(Box::pin(tokio::time::sleep(Duration::from_secs(
+                    actor.crdt.compact_interval_secs,
+                ))))
+            } else {
+                None
+            };
 
         loop {
             let idle_fut = async {
                 match &mut idle_deadline {
+                    Some(sleep) => sleep.as_mut().await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            let wal_fut = async {
+                match &mut wal_flush_deadline {
+                    Some(sleep) => sleep.as_mut().await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            let compact_fut = async {
+                match &mut compact_deadline {
                     Some(sleep) => sleep.as_mut().await,
                     None => std::future::pending::<()>().await,
                 }
@@ -223,12 +448,46 @@ fn spawn_doc_room_actor(
                     let Some(cmd) = cmd else {
                         break;
                     };
-                    actor.dispatch_command(cmd, &mut idle_deadline, idle_timeout);
+                    if actor
+                        .dispatch_command(
+                            cmd,
+                            &mut idle_deadline,
+                            idle_timeout,
+                            &mut wal_flush_deadline,
+                            &mut compact_deadline,
+                        )
+                        .await
+                    {
+                        break;
+                    }
+                }
+                () = wal_fut => {
+                    wal_flush_deadline = None;
+                    actor
+                        .flush_wal(&mut wal_flush_deadline, &mut compact_deadline)
+                        .await;
+                }
+                () = compact_fut => {
+                    compact_deadline = None;
+                    actor
+                        .compact_snapshot(&mut wal_flush_deadline, &mut compact_deadline)
+                        .await;
                 }
                 () = idle_fut => {
                     if !actor.peers.is_empty() {
                         idle_deadline = None;
                         continue;
+                    }
+
+                    // Flush/compact any pending edits BEFORE attempting to remove the room from RoomHub.
+                    if actor.needs_persistence() {
+                        actor
+                            .compact_snapshot(&mut wal_flush_deadline, &mut compact_deadline)
+                            .await;
+                        if !actor.trashed && actor.needs_persistence() {
+                            idle_deadline = Some(Box::pin(tokio::time::sleep(idle_timeout)));
+                            continue;
+                        }
                     }
 
                     let mut raced_cmd: Option<RoomCommand> = None;
@@ -256,7 +515,18 @@ fn spawn_doc_room_actor(
                         break;
                     }
                     if let Some(cmd) = raced_cmd {
-                        actor.dispatch_command(cmd, &mut idle_deadline, idle_timeout);
+                        if actor
+                            .dispatch_command(
+                                cmd,
+                                &mut idle_deadline,
+                                idle_timeout,
+                                &mut wal_flush_deadline,
+                                &mut compact_deadline,
+                            )
+                            .await
+                        {
+                            break;
+                        }
                     }
                 }
             }
@@ -267,21 +537,33 @@ fn spawn_doc_room_actor(
 }
 
 impl DocRoomActor {
-    fn dispatch_command(
+    fn needs_persistence(&self) -> bool {
+        !self.pending_wal.is_empty() || self.dirty_since_compaction || self.ops_since_compaction > 0
+    }
+
+    async fn dispatch_command(
         &mut self,
         cmd: RoomCommand,
         idle_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
         idle_timeout: Duration,
-    ) {
-        let is_join = matches!(cmd, RoomCommand::Join { .. });
+        wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+        compact_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    ) -> bool {
+        let mut joined_peer = false;
         match cmd {
             RoomCommand::Join { identity, reply } => {
-                *idle_deadline = None;
-                let reg = self.on_join(identity);
-                let _ = reply.send(reg);
+                if self.trashed {
+                    let _ = reply.send(Err(ServerError::DocTrashed(self.doc_id.to_string())));
+                } else {
+                    *idle_deadline = None;
+                    let reg = self.on_join(identity);
+                    let _ = reply.send(Ok(reg));
+                    joined_peer = true;
+                }
             }
             RoomCommand::Inbound { conn_id, data } => {
-                self.on_inbound(conn_id, &data);
+                self.on_inbound(conn_id, &data, wal_flush_deadline, compact_deadline)
+                    .await;
             }
             RoomCommand::Leave { conn_id } => {
                 self.on_leave(conn_id);
@@ -289,10 +571,46 @@ impl DocRoomActor {
             RoomCommand::FlushEphemeralTombstone { ephemeral_key } => {
                 self.delete_and_broadcast_ephemeral(&ephemeral_key);
             }
+            RoomCommand::BroadcastDocEvent { event_json } => {
+                if let Ok(frame) = encode_doc_event(&event_json) {
+                    self.broadcast_all(&frame);
+                }
+            }
+            RoomCommand::NotifyTrashed => {
+                self.trashed = true;
+                let event_json = serde_json::json!({
+                    "type": "doc.trashed",
+                    "data": { "id": self.doc_id }
+                });
+                if let Ok(frame) = encode_doc_event(&event_json) {
+                    self.broadcast_all(&frame);
+                }
+                let conn_ids: Vec<u64> = self.peers.keys().copied().collect();
+                for cid in conn_ids {
+                    self.disconnect_peer_with_close(cid, 4410, "document trashed");
+                }
+                if self.needs_persistence() {
+                    self.compact_snapshot(wal_flush_deadline, compact_deadline)
+                        .await;
+                }
+            }
+            RoomCommand::Shutdown { reply } => {
+                let conn_ids: Vec<u64> = self.peers.keys().copied().collect();
+                for cid in conn_ids {
+                    self.disconnect_peer_with_close(cid, 1001, "server shutting down");
+                }
+                if self.needs_persistence() {
+                    self.compact_snapshot(wal_flush_deadline, compact_deadline)
+                        .await;
+                }
+                let _ = reply.send(());
+                return true;
+            }
         }
-        if !is_join && self.peers.is_empty() && idle_deadline.is_none() {
+        if !joined_peer && self.peers.is_empty() && idle_deadline.is_none() {
             *idle_deadline = Some(Box::pin(tokio::time::sleep(idle_timeout)));
         }
+        false
     }
 
     fn on_join(&mut self, identity: PeerIdentity) -> RegisteredPeer {
@@ -356,7 +674,13 @@ impl DocRoomActor {
         }
     }
 
-    fn on_inbound(&mut self, conn_id: u64, data: &[u8]) {
+    async fn on_inbound(
+        &mut self,
+        conn_id: u64,
+        data: &[u8],
+        wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+        compact_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    ) {
         debug_assert!(
             !self.doc.is_detached(),
             "live DocRoom LoroDoc must never enter detached mode"
@@ -403,7 +727,14 @@ impl DocRoomActor {
                 snapshot_epoch,
                 loro_bytes,
             } => {
-                self.handle_sync_mutation(conn_id, snapshot_epoch, loro_bytes);
+                self.handle_sync_mutation(
+                    conn_id,
+                    snapshot_epoch,
+                    loro_bytes,
+                    wal_flush_deadline,
+                    compact_deadline,
+                )
+                .await;
             }
             InboundWireFrame::Ephemeral { payload } => {
                 self.handle_ephemeral(conn_id, payload);
@@ -492,11 +823,13 @@ impl DocRoomActor {
         }
     }
 
-    fn handle_sync_mutation(
+    async fn handle_sync_mutation(
         &mut self,
         conn_id: u64,
         client_snapshot_epoch: u64,
         loro_bytes: &[u8],
+        wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+        compact_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
     ) {
         if loro_bytes.is_empty() {
             return;
@@ -537,6 +870,7 @@ impl DocRoomActor {
             return;
         }
 
+        let actor_key_for_wal = peer_identity.actor_key.clone();
         let next_approx = if peer_identity.role == Role::Suggest {
             let verified_actor = VerifiedActor {
                 actor_key: peer_identity.actor_key,
@@ -588,7 +922,6 @@ impl DocRoomActor {
                 }
             }
         } else {
-            // Validate incoming CRDT bytes on a hot pre-synced shadow doc (O(|Delta|) on happy path).
             let shadow = self.validation_shadow.get_or_insert_with(|| {
                 let forked = self.doc.fork();
                 configure_loro_styles(&forked);
@@ -617,8 +950,6 @@ impl DocRoomActor {
                 return;
             }
 
-            // ExportMode::Snapshot encodes both state and oplog (~2x updates); use a 3x + 4 KiB
-            // headroom estimate so exact snapshot sizing always runs before crossing max_doc_bytes.
             let projected_approx = self
                 .approx_snapshot_bytes
                 .saturating_add(loro_bytes.len().saturating_mul(3).saturating_add(4096));
@@ -675,8 +1006,185 @@ impl DocRoomActor {
         self.approx_snapshot_bytes = next_approx;
         debug_assert!(!self.doc.is_detached());
 
+        // Hot path: fan out to peers immediately (<1ms) before queuing write-behind WAL persistence.
         let broadcast = encode_sync_update(self.snapshot_epoch, loro_bytes);
         self.broadcast_except(conn_id, &broadcast);
+
+        self.pending_wal_bytes = self.pending_wal_bytes.saturating_add(loro_bytes.len());
+        self.pending_wal.push(PendingWalUpdate {
+            actor_user_id: None,
+            actor_link_id: None,
+            actor_key: actor_key_for_wal,
+            update_blob: loro_bytes.to_vec(),
+        });
+        self.dirty_since_compaction = true;
+
+        if compact_deadline.is_none() {
+            *compact_deadline = Some(Box::pin(tokio::time::sleep(Duration::from_secs(
+                self.crdt.compact_interval_secs,
+            ))));
+        }
+
+        if self.pending_wal_bytes >= self.crdt.wal_flush_bytes
+            || self
+                .ops_since_compaction
+                .saturating_add(self.pending_wal.len())
+                >= self.crdt.compact_op_threshold
+        {
+            *wal_flush_deadline = None;
+            self.flush_wal(wal_flush_deadline, compact_deadline).await;
+        } else if wal_flush_deadline.is_none() {
+            *wal_flush_deadline = Some(Box::pin(tokio::time::sleep(Duration::from_millis(
+                self.crdt.wal_flush_ms,
+            ))));
+        }
+    }
+
+    async fn flush_wal(
+        &mut self,
+        wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+        compact_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    ) {
+        if self.pending_wal.is_empty() {
+            return;
+        }
+
+        let batch = std::mem::take(&mut self.pending_wal);
+        let batch_len = batch.len();
+        let batch_bytes = self.pending_wal_bytes;
+        self.pending_wal_bytes = 0;
+
+        let (content_md, open_suggestions_count) = self.project_search_metadata();
+
+        match self
+            .store
+            .append_updates(
+                self.doc_id,
+                self.snapshot_epoch,
+                &batch,
+                content_md.as_deref(),
+                open_suggestions_count,
+            )
+            .await
+        {
+            Ok(new_last_seq) => {
+                self.wal_retry_attempt = 0;
+                self.last_seq = self.last_seq.max(new_last_seq);
+                self.ops_since_compaction = self.ops_since_compaction.saturating_add(batch_len);
+                self.dirty_since_compaction = true;
+                if self.ops_since_compaction >= self.crdt.compact_op_threshold {
+                    *compact_deadline = None;
+                    self.compact_snapshot(wal_flush_deadline, compact_deadline)
+                        .await;
+                }
+            }
+            Err(err) => {
+                let retry_delay = wal_retry_backoff(self.wal_retry_attempt);
+                self.wal_retry_attempt = self.wal_retry_attempt.saturating_add(1);
+                let newer = std::mem::replace(&mut self.pending_wal, batch);
+                self.pending_wal.extend(newer);
+                self.pending_wal_bytes = self.pending_wal_bytes.saturating_add(batch_bytes);
+                self.dirty_since_compaction = true;
+                *wal_flush_deadline = Some(Box::pin(tokio::time::sleep(retry_delay)));
+                error!(
+                    doc_id = %self.doc_id,
+                    batch_len,
+                    retry_ms = retry_delay.as_millis() as u64,
+                    error = %err,
+                    "failed to flush WAL batch; retaining batch and scheduling retry"
+                );
+            }
+        }
+    }
+
+    async fn compact_snapshot(
+        &mut self,
+        wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+        compact_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
+    ) {
+        if !self.needs_persistence() {
+            return;
+        }
+
+        let snapshot_blob = match self.doc.export(ExportMode::Snapshot) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let retry_delay = compact_retry_backoff(self.compact_retry_attempt);
+                self.compact_retry_attempt = self.compact_retry_attempt.saturating_add(1);
+                *compact_deadline = Some(Box::pin(tokio::time::sleep(retry_delay)));
+                error!(
+                    doc_id = %self.doc_id,
+                    retry_secs = retry_delay.as_secs(),
+                    error = %err,
+                    "failed to export snapshot for compaction; scheduling retry"
+                );
+                return;
+            }
+        };
+        let version_vector = self.doc.oplog_vv().encode();
+        let frontiers = self.doc.oplog_frontiers().encode();
+        let (content_md, open_suggestions_count) = self.project_search_metadata();
+        let snapshot_bytes = snapshot_blob.len();
+
+        let input = CompactionInput {
+            doc_id: self.doc_id,
+            snapshot_epoch: self.snapshot_epoch,
+            last_seq: self.last_seq,
+            version_vector,
+            frontiers,
+            shallow_since_frontiers: None,
+            snapshot_blob,
+            content_md,
+            open_suggestions_count,
+        };
+
+        match self.store.compact_room_snapshot(input).await {
+            Ok(()) => {
+                self.pending_wal.clear();
+                self.pending_wal_bytes = 0;
+                *wal_flush_deadline = None;
+                *compact_deadline = None;
+                self.wal_retry_attempt = 0;
+                self.compact_retry_attempt = 0;
+                self.ops_since_compaction = 0;
+                self.dirty_since_compaction = false;
+                self.approx_snapshot_bytes = snapshot_bytes;
+                info!(
+                    doc_id = %self.doc_id,
+                    last_seq = self.last_seq,
+                    snapshot_bytes,
+                    "compacted document snapshot"
+                );
+            }
+            Err(err) => {
+                let retry_delay = compact_retry_backoff(self.compact_retry_attempt);
+                self.compact_retry_attempt = self.compact_retry_attempt.saturating_add(1);
+                *compact_deadline = Some(Box::pin(tokio::time::sleep(retry_delay)));
+                error!(
+                    doc_id = %self.doc_id,
+                    retry_secs = retry_delay.as_secs(),
+                    error = %err,
+                    "failed to compact document snapshot; scheduling retry"
+                );
+            }
+        }
+    }
+
+    fn project_search_metadata(&self) -> (Option<String>, Option<i32>) {
+        match project_markdown_and_summary(&self.doc, MarkdownExportMode::AcceptedBaseline) {
+            Ok((projected, summary)) => (
+                Some(projected.markdown),
+                Some(summary.open_suggestion_count as i32),
+            ),
+            Err(err) => {
+                warn!(
+                    doc_id = %self.doc_id,
+                    error = %err,
+                    "failed to project baseline Markdown and summary; preserving existing docs.content_md"
+                );
+                (None, None)
+            }
+        }
     }
 
     fn handle_ephemeral(&mut self, conn_id: u64, payload: &[u8]) {
@@ -693,7 +1201,6 @@ impl DocRoomActor {
             return;
         }
 
-        // Enforce per-connection key ownership: ignore any key other than the sender's assigned key.
         let Some(raw_entry) = scratch.get(&peer.ephemeral_key) else {
             return;
         };
@@ -878,9 +1385,49 @@ fn sanitize_cursor_bytes(val: Option<&LoroValue>) -> LoroValue {
     }
 }
 
+fn wal_retry_backoff(attempt: u32) -> Duration {
+    let ms = match attempt {
+        0 => 250,
+        1 => 500,
+        2 => 1_000,
+        3 => 2_000,
+        _ => 5_000,
+    };
+    Duration::from_millis(ms)
+}
+
+fn compact_retry_backoff(attempt: u32) -> Duration {
+    let shift = attempt.min(5);
+    let secs = 1u64.saturating_mul(1u64 << shift).min(30);
+    Duration::from_secs(secs)
+}
+
 fn current_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wal_and_compaction_backoffs_are_bounded_exponential() {
+        assert_eq!(wal_retry_backoff(0), Duration::from_millis(250));
+        assert_eq!(wal_retry_backoff(1), Duration::from_millis(500));
+        assert_eq!(wal_retry_backoff(2), Duration::from_secs(1));
+        assert_eq!(wal_retry_backoff(3), Duration::from_secs(2));
+        assert_eq!(wal_retry_backoff(4), Duration::from_secs(5));
+        assert_eq!(wal_retry_backoff(20), Duration::from_secs(5));
+
+        assert_eq!(compact_retry_backoff(0), Duration::from_secs(1));
+        assert_eq!(compact_retry_backoff(1), Duration::from_secs(2));
+        assert_eq!(compact_retry_backoff(2), Duration::from_secs(4));
+        assert_eq!(compact_retry_backoff(3), Duration::from_secs(8));
+        assert_eq!(compact_retry_backoff(4), Duration::from_secs(16));
+        assert_eq!(compact_retry_backoff(5), Duration::from_secs(30));
+        assert_eq!(compact_retry_backoff(50), Duration::from_secs(30));
+    }
 }

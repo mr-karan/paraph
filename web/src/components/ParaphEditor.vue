@@ -13,8 +13,12 @@ import {
 } from "loro-prosemirror";
 import type { EditorState } from "prosemirror-state";
 import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
-import { useRoute } from "vue-router";
-import { DocCollabClient } from "../api/client";
+import { RouterLink, useRoute } from "vue-router";
+import {
+  DocCollabClient,
+  type DocEventMessage,
+  getDoc,
+} from "../api/client";
 import {
   applySuggestFormatOnSelection,
   createParaphEditorExtensions,
@@ -76,6 +80,7 @@ const session = useDocSessionStore();
 const editorRef = shallowRef<Editor | undefined>(undefined);
 let collabClient: DocCollabClient | null = null;
 let activeSuggestController: SuggestModeController | null = null;
+let metadataRequestToken = 0;
 
 function parseRole(raw: unknown): DocRole {
   if (
@@ -110,8 +115,29 @@ function refreshUndoRedoFlags(ed: { state: EditorState }): void {
 }
 
 function syncEditorEditable(): void {
-  const nextEditable = session.isHydrated && session.mode !== "viewing";
+  const nextEditable =
+    session.isHydrated && session.mode !== "viewing" && !session.docTrashed;
   editorRef.value?.setEditable(nextEditable);
+}
+
+async function loadDocMetadata(slug: string, token: number): Promise<void> {
+  try {
+    const record = await getDoc(slug);
+    if (token !== metadataRequestToken) {
+      return;
+    }
+    session.applyDocRecord(record);
+    document.title = `${record.title} · Paraph`;
+    if (record.trashedAt !== null) {
+      collabClient?.markDocTrashed();
+      syncEditorEditable();
+    }
+  } catch (err) {
+    if (token !== metadataRequestToken) {
+      return;
+    }
+    console.warn(`Unable to load document metadata for '${slug}':`, err);
+  }
 }
 
 function mountDocumentSession(resetSeed?: {
@@ -139,7 +165,9 @@ function mountDocumentSession(resetSeed?: {
         ? "suggesting"
         : "viewing";
 
-  session.docId = slug;
+  const token = ++metadataRequestToken;
+  session.resetDocMetadata(slug);
+  document.title = `${slug} · Paraph`;
   session.displayName = userName;
   session.role = userRole;
   session.colorIndex = userColor;
@@ -160,6 +188,13 @@ function mountDocumentSession(resetSeed?: {
     callbacks: {
       onStatusChange: (status) => {
         session.connectionStatus = status;
+        if (
+          status === "reconnecting" &&
+          !session.isHydrated &&
+          session.docUuid.length === 0
+        ) {
+          void loadDocMetadata(slug, token);
+        }
       },
       onHydrationChange: (hydrated) => {
         session.isHydrated = hydrated;
@@ -178,6 +213,10 @@ function mountDocumentSession(resetSeed?: {
           collabClient?.setMode(clampedMode);
         }
         syncEditorEditable();
+
+        if (session.docUuid.length === 0) {
+          void loadDocMetadata(slug, token);
+        }
 
         if (auth.errorCode) {
           session.syncError = {
@@ -201,6 +240,23 @@ function mountDocumentSession(resetSeed?: {
       onFullReset: (snapshotBytes, snapshotEpoch, restoreEpoch) => {
         mountDocumentSession({ snapshotBytes, snapshotEpoch, restoreEpoch });
       },
+      onDocEvent: (event: DocEventMessage) => {
+        if (event.type === "doc.updated") {
+          session.applyDocRecord(event.data);
+          document.title = `${event.data.title} · Paraph`;
+          syncEditorEditable();
+        } else if (event.type === "doc.trashed") {
+          if (
+            event.data.id.length === 0 ||
+            session.docUuid.length === 0 ||
+            event.data.id === session.docUuid
+          ) {
+            session.docTrashed = true;
+            collabClient?.markDocTrashed();
+            syncEditorEditable();
+          }
+        }
+      },
     },
   });
   collabClient = client;
@@ -209,6 +265,9 @@ function mountDocumentSession(resetSeed?: {
   const suggestController: SuggestModeController = {
     getMode: () => session.mode,
     applyTextEdit: (containerId, startUtf16, endUtf16, insertText) => {
+      if (session.docTrashed) {
+        return null;
+      }
       const res = client.applyWasmSuggestTextEdit(
         containerId,
         startUtf16,
@@ -231,6 +290,9 @@ function mountDocumentSession(resetSeed?: {
       op,
       markAttrs,
     ) => {
+      if (session.docTrashed) {
+        return null;
+      }
       const res = client.applyWasmSuggestFormatEdit(
         containerId,
         startUtf16,
@@ -249,7 +311,8 @@ function mountDocumentSession(resetSeed?: {
 
   // Always start non-editable until initial server SyncStep2/FullReset hydration completes.
   const editor = new Editor({
-    editable: session.isHydrated && initialMode !== "viewing",
+    editable:
+      session.isHydrated && initialMode !== "viewing" && !session.docTrashed,
     extensions: createParaphEditorExtensions(
       client.doc,
       client.ephemeralStore,
@@ -283,8 +346,14 @@ function mountDocumentSession(resetSeed?: {
       session.simulateOffline = offline;
       client.setSimulateOffline(offline);
     },
-    triggerUndo: () => undo(editor.view.state, editor.view.dispatch, editor.view),
-    triggerRedo: () => redo(editor.view.state, editor.view.dispatch, editor.view),
+    triggerUndo: () =>
+      session.docTrashed
+        ? false
+        : undo(editor.view.state, editor.view.dispatch, editor.view),
+    triggerRedo: () =>
+      session.docTrashed
+        ? false
+        : redo(editor.view.state, editor.view.dispatch, editor.view),
     suggestTextEdit: (from: number, to: number, insertText: string) => {
       const loroState = loroSyncPluginKey.getState(editor.view.state);
       if (!loroState) {
@@ -337,11 +406,12 @@ function mountDocumentSession(resetSeed?: {
       );
     },
     withdrawOwnSuggestion: (sugId: string) =>
-      client.withdrawOwnSuggestion(sugId),
+      session.docTrashed ? false : client.withdrawOwnSuggestion(sugId),
   };
 }
 
 function teardownSession(): void {
+  metadataRequestToken += 1;
   if (window.__PARAPH_TEST_HOOK__) {
     delete window.__PARAPH_TEST_HOOK__;
   }
@@ -356,7 +426,12 @@ function handleSuggestFormat(
   markType: "bold" | "italic" | "strike" | "code",
 ): void {
   const ed = editorRef.value;
-  if (!ed || !activeSuggestController || session.mode !== "suggesting") {
+  if (
+    session.docTrashed ||
+    !ed ||
+    !activeSuggestController ||
+    session.mode !== "suggesting"
+  ) {
     return;
   }
   applySuggestFormatOnSelection(ed.view, activeSuggestController, markType);
@@ -373,6 +448,9 @@ function handleToggleOffline(): void {
 }
 
 function handleSelectMode(nextMode: EditorInteractionMode): void {
+  if (session.docTrashed) {
+    return;
+  }
   if (nextMode === "editing" && !session.canEditRole) {
     return;
   }
@@ -405,6 +483,17 @@ onBeforeUnmount(() => {
 <template>
   <div class="paraph-shell">
     <EditorHeader @toggle-offline="handleToggleOffline" />
+    <div
+      v-if="session.docTrashed"
+      class="doc-trashed-banner"
+      role="status"
+      data-testid="doc-trashed-banner"
+    >
+      <span>Document moved to Trash</span>
+      <RouterLink to="/" class="btn" data-testid="btn-trashed-back-home">
+        Back to Documents
+      </RouterLink>
+    </div>
     <EditorToolbar
       :editor="editorRef"
       @select-mode="handleSelectMode"

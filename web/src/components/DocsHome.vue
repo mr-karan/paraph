@@ -1,0 +1,947 @@
+<script setup lang="ts">
+import {
+  Check,
+  FileText,
+  Moon,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Sun,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-vue-next";
+import {
+  PopoverContent,
+  PopoverPortal,
+  PopoverRoot,
+  PopoverTrigger,
+} from "reka-ui";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
+import {
+  ApiClientError,
+  createDoc,
+  type DocRecord,
+  type DocStatusFilter,
+  fetchHealth,
+  type HealthInfo,
+  listDocs,
+  restoreDoc,
+  trashDoc,
+  updateDocMeta,
+} from "../api/client";
+import { useDocSessionStore } from "../stores/session";
+
+const router = useRouter();
+const session = useDocSessionStore();
+
+const PAGE_SIZE = 50;
+
+const health = ref<HealthInfo | null>(null);
+const docs = ref<DocRecord[]>([]);
+const total = ref<number>(0);
+const availableTags = ref<string[]>([]);
+const loading = ref<boolean>(true);
+const loadingMore = ref<boolean>(false);
+const creating = ref<boolean>(false);
+const errorMessage = ref<string | null>(null);
+
+const statusFilter = ref<DocStatusFilter>("all");
+const selectedTag = ref<string>("");
+const searchInput = ref<string>("");
+const searchInputRef = ref<HTMLInputElement | null>(null);
+
+const renamingDocId = ref<string | null>(null);
+const renameDraft = ref<string>("");
+const renameInputRef = ref<HTMLInputElement | null>(null);
+let renameCancelled = false;
+let renameSaving = false;
+
+const openTagPopoverDocId = ref<string | null>(null);
+const newTagDraft = ref<string>("");
+const tagSaving = ref<boolean>(false);
+
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let fetchSequence = 0;
+
+const STATUS_TABS: ReadonlyArray<{
+  value: DocStatusFilter;
+  label: string;
+  testId: string;
+}> = [
+  { value: "all", label: "All", testId: "filter-status-all" },
+  { value: "draft", label: "Draft", testId: "filter-status-draft" },
+  { value: "in_review", label: "In review", testId: "filter-status-in_review" },
+  { value: "approved", label: "Approved", testId: "filter-status-approved" },
+  { value: "trash", label: "Trash", testId: "filter-status-trash" },
+];
+
+const dbBackendLabel = computed(() => {
+  if (!health.value) {
+    return null;
+  }
+  return health.value.db === "postgres" ? "PostgreSQL" : "SQLite WAL";
+});
+
+const countLabel = computed(() =>
+  total.value === 1 ? "1 document" : `${total.value} documents`,
+);
+
+const hasActiveFilters = computed(
+  () =>
+    searchInput.value.trim().length > 0 ||
+    selectedTag.value.length > 0 ||
+    statusFilter.value !== "all",
+);
+
+function formatError(err: unknown): string {
+  if (err instanceof ApiClientError) {
+    return err.message;
+  }
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return "Unexpected request error";
+}
+
+async function loadHealth(): Promise<void> {
+  try {
+    health.value = await fetchHealth();
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  }
+}
+
+async function loadDocs(): Promise<void> {
+  const seq = ++fetchSequence;
+  loading.value = true;
+  loadingMore.value = false;
+  try {
+    const page = await listDocs({
+      q: searchInput.value.trim() || undefined,
+      status: statusFilter.value,
+      tag: selectedTag.value || undefined,
+      limit: PAGE_SIZE,
+      offset: 0,
+    });
+    if (seq !== fetchSequence) {
+      return;
+    }
+    docs.value = page.items;
+    total.value = page.total;
+    availableTags.value = page.availableTags;
+    errorMessage.value = null;
+  } catch (err) {
+    if (seq !== fetchSequence) {
+      return;
+    }
+    errorMessage.value = formatError(err);
+  } finally {
+    if (seq === fetchSequence) {
+      loading.value = false;
+    }
+  }
+}
+
+async function loadMoreDocs(): Promise<void> {
+  if (loading.value || loadingMore.value || docs.value.length >= total.value) {
+    return;
+  }
+  const seq = fetchSequence;
+  loadingMore.value = true;
+  try {
+    const page = await listDocs({
+      q: searchInput.value.trim() || undefined,
+      status: statusFilter.value,
+      tag: selectedTag.value || undefined,
+      limit: PAGE_SIZE,
+      offset: docs.value.length,
+    });
+    if (seq !== fetchSequence) {
+      return;
+    }
+    const existingIds = new Set(docs.value.map((item) => item.id));
+    const appended = page.items.filter((item) => !existingIds.has(item.id));
+    docs.value = [...docs.value, ...appended];
+    total.value = page.total;
+    availableTags.value = page.availableTags;
+    errorMessage.value = null;
+  } catch (err) {
+    if (seq !== fetchSequence) {
+      return;
+    }
+    errorMessage.value = formatError(err);
+  } finally {
+    if (seq === fetchSequence) {
+      loadingMore.value = false;
+    }
+  }
+}
+
+function scheduleSearchFetch(): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+  }
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    void loadDocs();
+  }, 180);
+}
+
+function handleSearchInput(): void {
+  scheduleSearchFetch();
+}
+
+function clearSearch(): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  searchInput.value = "";
+  void loadDocs();
+}
+
+function handleSearchEscape(): void {
+  if (searchInput.value.length > 0) {
+    clearSearch();
+  }
+  searchInputRef.value?.blur();
+}
+
+function selectStatus(next: DocStatusFilter): void {
+  if (statusFilter.value === next) {
+    return;
+  }
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  statusFilter.value = next;
+  if (next === "trash") {
+    selectedTag.value = "";
+  }
+  void loadDocs();
+}
+
+function selectTag(tag: string): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  selectedTag.value = selectedTag.value === tag ? "" : tag;
+  void loadDocs();
+}
+
+function clearAllFilters(): void {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  searchInput.value = "";
+  selectedTag.value = "";
+  statusFilter.value = "all";
+  void loadDocs();
+}
+
+async function handleCreateDoc(): Promise<void> {
+  if (creating.value) {
+    return;
+  }
+  creating.value = true;
+  errorMessage.value = null;
+  try {
+    const created = await createDoc({ title: "Untitled" });
+    await router.push({ name: "document", params: { slug: created.slug } });
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  } finally {
+    creating.value = false;
+  }
+}
+
+function handleRowClick(doc: DocRecord): void {
+  if (doc.trashedAt !== null) {
+    return;
+  }
+  if (renamingDocId.value === doc.id || openTagPopoverDocId.value === doc.id) {
+    return;
+  }
+  void router.push({ name: "document", params: { slug: doc.slug } });
+}
+
+function setRenameInputEl(el: unknown): void {
+  if (el instanceof HTMLInputElement) {
+    renameInputRef.value = el;
+  }
+}
+
+async function startRename(doc: DocRecord): Promise<void> {
+  openTagPopoverDocId.value = null;
+  renamingDocId.value = doc.id;
+  renameDraft.value = doc.title;
+  renameCancelled = false;
+  renameSaving = false;
+  await nextTick();
+  renameInputRef.value?.focus();
+  renameInputRef.value?.select();
+}
+
+function cancelRename(): void {
+  renameCancelled = true;
+  renamingDocId.value = null;
+  renameDraft.value = "";
+}
+
+async function commitRename(doc: DocRecord): Promise<void> {
+  if (renameCancelled || renameSaving || renamingDocId.value !== doc.id) {
+    return;
+  }
+  const trimmed = renameDraft.value.trim();
+  renamingDocId.value = null;
+  if (trimmed.length === 0 || trimmed === doc.title) {
+    return;
+  }
+  renameSaving = true;
+  errorMessage.value = null;
+  try {
+    const updated = await updateDocMeta(doc.id, { title: trimmed });
+    docs.value = docs.value.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  } finally {
+    renameSaving = false;
+  }
+}
+
+function handleTagPopoverOpen(doc: DocRecord, open: boolean): void {
+  if (open) {
+    renamingDocId.value = null;
+    openTagPopoverDocId.value = doc.id;
+    newTagDraft.value = "";
+  } else if (openTagPopoverDocId.value === doc.id) {
+    openTagPopoverDocId.value = null;
+    newTagDraft.value = "";
+  }
+}
+
+function normalizeTagDraft(raw: string): string {
+  return raw.trim().replace(/^#+/, "").trim();
+}
+
+async function addTagToDoc(doc: DocRecord): Promise<void> {
+  if (tagSaving.value) {
+    return;
+  }
+  const cleaned = normalizeTagDraft(newTagDraft.value);
+  if (cleaned.length === 0) {
+    return;
+  }
+  if (doc.tags.includes(cleaned)) {
+    newTagDraft.value = "";
+    return;
+  }
+  const nextTags = [...doc.tags, cleaned];
+  tagSaving.value = true;
+  errorMessage.value = null;
+  try {
+    const updated = await updateDocMeta(doc.id, { tags: nextTags });
+    docs.value = docs.value.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+    newTagDraft.value = "";
+    await loadDocs();
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  } finally {
+    tagSaving.value = false;
+  }
+}
+
+async function removeTagFromDoc(doc: DocRecord, tagToRemove: string): Promise<void> {
+  if (tagSaving.value) {
+    return;
+  }
+  const nextTags = doc.tags.filter((tag) => tag !== tagToRemove);
+  tagSaving.value = true;
+  errorMessage.value = null;
+  try {
+    const updated = await updateDocMeta(doc.id, { tags: nextTags });
+    docs.value = docs.value.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+    await loadDocs();
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  } finally {
+    tagSaving.value = false;
+  }
+}
+
+async function handleTrashDoc(doc: DocRecord): Promise<void> {
+  errorMessage.value = null;
+  try {
+    await trashDoc(doc.id);
+    await loadDocs();
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  }
+}
+
+async function handleRestoreDoc(doc: DocRecord): Promise<void> {
+  errorMessage.value = null;
+  try {
+    await restoreDoc(doc.id);
+    await loadDocs();
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  }
+}
+
+function statusBadgeMeta(doc: DocRecord): {
+  label: string;
+  cssClass: string;
+  showDot: boolean;
+  showCheck: boolean;
+} {
+  if (doc.trashedAt !== null) {
+    return {
+      label: "Trashed",
+      cssClass: "badge badge-danger",
+      showDot: false,
+      showCheck: false,
+    };
+  }
+  switch (doc.reviewStatus) {
+    case "in_review":
+      return {
+        label: "In review",
+        cssClass: "badge badge-warn",
+        showDot: true,
+        showCheck: false,
+      };
+    case "approved":
+      return {
+        label: "Approved",
+        cssClass: "badge badge-ok",
+        showDot: false,
+        showCheck: true,
+      };
+    case "approved_outdated":
+      return {
+        label: "Outdated",
+        cssClass: "badge badge-warn",
+        showDot: true,
+        showCheck: false,
+      };
+    case "changes_requested":
+      return {
+        label: "Changes requested",
+        cssClass: "badge badge-danger",
+        showDot: false,
+        showCheck: false,
+      };
+    default:
+      return {
+        label: "Draft",
+        cssClass: "badge",
+        showDot: false,
+        showCheck: false,
+      };
+  }
+}
+
+function initialsFor(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) {
+    return "?";
+  }
+  if (parts.length === 1) {
+    return (parts[0] ?? "?").slice(0, 2).toUpperCase();
+  }
+  const first = parts[0]?.[0] ?? "";
+  const last = parts[parts.length - 1]?.[0] ?? "";
+  return `${first}${last}`.toUpperCase();
+}
+
+function slotClass(colorIndex: number): string {
+  const normalized = ((Math.trunc(colorIndex) % 8) + 8) % 8;
+  return `a${normalized + 1}`;
+}
+
+function formatEditedTime(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) {
+    return "";
+  }
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  if (diffSec < 60) {
+    return "Just now";
+  }
+  if (diffSec < 3600) {
+    return `${Math.floor(diffSec / 60)}m ago`;
+  }
+  if (diffSec < 86400) {
+    return `${Math.floor(diffSec / 3600)}h ago`;
+  }
+  if (diffSec < 172800) {
+    return "Yesterday";
+  }
+  if (diffSec < 604800) {
+    return `${Math.floor(diffSec / 86400)}d ago`;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+  }).format(new Date(parsed));
+}
+
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (
+    event.key !== "/" ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  ) {
+    return;
+  }
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  ) {
+    return;
+  }
+  event.preventDefault();
+  searchInputRef.value?.focus();
+}
+
+onMounted(() => {
+  document.title = "Documents · Paraph";
+  session.setTheme(session.theme);
+  window.addEventListener("keydown", handleGlobalKeydown);
+  void Promise.all([loadHealth(), loadDocs()]);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleGlobalKeydown);
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+});
+</script>
+
+<template>
+  <div class="paraph-shell">
+    <header class="app-header">
+      <div class="header-left">
+        <span class="brand-lockup" aria-label="Paraph">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M9.5 3.5H14.5M11.5 3.5V13.5M14.5 3.5V13.5"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M9.5 3.5C7.1 3.5 5.4 5.0 5.4 7.1C5.4 9.2 7.1 10.6 9.5 10.6H11.5"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M3.5 16.4C6.8 14.9 11.4 14.8 16.5 16.1"
+              stroke="var(--accent)"
+              stroke-width="1.75"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span>Paraph</span>
+        </span>
+        <span class="crumb-sep">/</span>
+        <span
+          v-if="dbBackendLabel"
+          class="badge"
+          data-testid="db-backend-badge"
+        >
+          <span class="badge-dot db-dot-ok" />
+          {{ dbBackendLabel }}
+        </span>
+      </div>
+
+      <div class="header-right">
+        <button
+          type="button"
+          class="btn btn-primary"
+          data-testid="btn-new-doc"
+          :disabled="creating"
+          @click="handleCreateDoc"
+        >
+          <Plus :size="14" />
+          <span>New doc</span>
+        </button>
+
+        <button
+          type="button"
+          class="btn"
+          data-testid="toggle-theme"
+          :aria-label="session.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+          @click="session.toggleTheme()"
+        >
+          <Moon v-if="session.theme === 'light'" :size="14" />
+          <Sun v-else :size="14" />
+          <span>{{ session.theme === "light" ? "Light" : "Dark" }}</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="home-wrap">
+      <div class="home-container">
+        <div class="home-hero">
+          <div>
+            <h1 class="home-title">Documents</h1>
+            <div class="home-count tabular" data-testid="docs-count">
+              {{ countLabel }}
+            </div>
+          </div>
+
+          <div class="seg-group home-status-group" role="group" aria-label="Status filter">
+            <button
+              v-for="tab in STATUS_TABS"
+              :key="tab.value"
+              type="button"
+              :class="['seg-btn', statusFilter === tab.value ? 'active' : '']"
+              :data-testid="tab.testId"
+              @click="selectStatus(tab.value)"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="search-filter-bar">
+          <div class="search-box">
+            <Search :size="15" class="search-icon" />
+            <input
+              ref="searchInputRef"
+              v-model="searchInput"
+              type="text"
+              placeholder="Search titles or document prose..."
+              aria-label="Search documents"
+              data-testid="docs-search-input"
+              @input="handleSearchInput"
+              @keydown.escape.prevent="handleSearchEscape"
+            />
+            <button
+              v-if="searchInput.length > 0"
+              type="button"
+              class="search-clear-btn"
+              aria-label="Clear search"
+              data-testid="btn-clear-search"
+              @click="clearSearch"
+            >
+              <X :size="13" />
+            </button>
+            <span v-else class="kbd">/</span>
+          </div>
+        </div>
+
+        <div class="tag-bar" role="group" aria-label="Filter by tag">
+          <button
+            type="button"
+            :class="['tag-chip', selectedTag === '' ? 'active' : '']"
+            data-testid="tag-chip-all"
+            @click="selectTag('')"
+          >
+            All tags
+          </button>
+          <button
+            v-for="tag in availableTags"
+            :key="tag"
+            type="button"
+            :class="['tag-chip', selectedTag === tag ? 'active' : '']"
+            :data-testid="`tag-chip-${tag}`"
+            @click="selectTag(tag)"
+          >
+            #{{ tag }}
+          </button>
+        </div>
+
+        <div
+          v-if="errorMessage"
+          class="docs-error-banner"
+          role="alert"
+          data-testid="docs-error-banner"
+        >
+          <span>{{ errorMessage }}</span>
+          <button
+            type="button"
+            class="row-action-btn"
+            aria-label="Dismiss error"
+            @click="errorMessage = null"
+          >
+            <X :size="14" />
+          </button>
+        </div>
+
+        <div v-if="docs.length > 0" class="doc-list" data-testid="docs-list">
+          <div class="doc-row doc-row-head" aria-hidden="true">
+            <span>Document</span>
+            <span>Tags</span>
+            <span>Status</span>
+            <span class="doc-col-right">Edited</span>
+            <span class="doc-col-right">Actions</span>
+          </div>
+
+          <div
+            v-for="doc in docs"
+            :key="doc.id"
+            :class="['doc-row', doc.trashedAt !== null ? 'doc-row-trashed' : '']"
+            data-testid="doc-row"
+            :data-doc-slug="doc.slug"
+            :data-doc-id="doc.id"
+            :tabindex="doc.trashedAt === null ? 0 : undefined"
+            @click="handleRowClick(doc)"
+            @keydown.enter.self="handleRowClick(doc)"
+          >
+            <div class="doc-col-main">
+              <span
+                :class="['avatar', 'doc-owner-avatar', slotClass(doc.ownerColorIndex)]"
+                :title="doc.ownerName"
+                :aria-label="`Owner: ${doc.ownerName}`"
+                data-testid="doc-owner-avatar"
+              >
+                {{ initialsFor(doc.ownerName) }}
+              </span>
+              <div class="doc-main-copy">
+                <div v-if="renamingDocId === doc.id" @click.stop>
+                  <input
+                    :ref="setRenameInputEl"
+                    v-model="renameDraft"
+                    type="text"
+                    class="doc-rename-input"
+                    data-testid="doc-rename-input"
+                    maxlength="200"
+                    aria-label="Rename document"
+                    @keydown.enter.prevent="commitRename(doc)"
+                    @keydown.escape.prevent="cancelRename"
+                    @blur="commitRename(doc)"
+                  />
+                </div>
+                <div v-else class="doc-row-title">{{ doc.title }}</div>
+                <div v-if="doc.excerpt" class="doc-row-sub">{{ doc.excerpt }}</div>
+              </div>
+            </div>
+
+            <div class="doc-col-tags">
+              <span
+                v-for="tag in doc.tags"
+                :key="tag"
+                class="doc-meta-tag"
+              >
+                #{{ tag }}
+              </span>
+            </div>
+
+            <div class="doc-col-status">
+              <span :class="statusBadgeMeta(doc).cssClass">
+                <span v-if="statusBadgeMeta(doc).showDot" class="badge-dot" />
+                <Check
+                  v-else-if="statusBadgeMeta(doc).showCheck"
+                  :size="11"
+                />
+                {{ statusBadgeMeta(doc).label }}
+              </span>
+              <span
+                v-if="doc.openSuggestionsCount > 0 && doc.trashedAt === null"
+                class="doc-sug-count tabular"
+              >
+                {{
+                  doc.openSuggestionsCount === 1
+                    ? "1 suggestion"
+                    : `${doc.openSuggestionsCount} suggestions`
+                }}
+              </span>
+            </div>
+
+            <div class="doc-col-edited tabular">
+              {{ formatEditedTime(doc.updatedAt) }}
+            </div>
+
+            <div class="doc-col-actions" @click.stop>
+              <template v-if="doc.trashedAt === null">
+                <button
+                  type="button"
+                  class="row-action-btn"
+                  title="Rename"
+                  aria-label="Rename document"
+                  data-testid="btn-doc-rename"
+                  @click.stop="startRename(doc)"
+                >
+                  <Pencil :size="14" />
+                </button>
+
+                <PopoverRoot
+                  :open="openTagPopoverDocId === doc.id"
+                  @update:open="(open) => handleTagPopoverOpen(doc, open)"
+                >
+                  <PopoverTrigger as-child>
+                    <button
+                      type="button"
+                      class="row-action-btn"
+                      title="Edit tags"
+                      aria-label="Edit tags"
+                      data-testid="btn-doc-tags"
+                      @click.stop
+                    >
+                      <Tag :size="14" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      class="tag-popover"
+                      side="bottom"
+                      align="end"
+                      :side-offset="6"
+                      @click.stop
+                    >
+                      <div class="tag-popover-head">Tags</div>
+                      <div v-if="doc.tags.length > 0" class="tag-popover-list">
+                        <span
+                          v-for="tag in doc.tags"
+                          :key="tag"
+                          class="tag-popover-pill"
+                        >
+                          #{{ tag }}
+                          <button
+                            type="button"
+                            class="tag-pill-remove"
+                            :aria-label="`Remove tag ${tag}`"
+                            :disabled="tagSaving"
+                            @click.stop="removeTagFromDoc(doc, tag)"
+                          >
+                            <X :size="11" />
+                          </button>
+                        </span>
+                      </div>
+                      <form
+                        class="tag-popover-form"
+                        @submit.prevent="addTagToDoc(doc)"
+                      >
+                        <input
+                          v-model="newTagDraft"
+                          type="text"
+                          class="tag-popover-input"
+                          placeholder="Add tag..."
+                          maxlength="32"
+                          aria-label="Add tag"
+                          data-testid="doc-tags-input"
+                        />
+                        <button
+                          type="submit"
+                          class="btn btn-primary"
+                          data-testid="btn-doc-tag-add"
+                          :disabled="tagSaving || normalizeTagDraft(newTagDraft).length === 0"
+                        >
+                          Add
+                        </button>
+                      </form>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+
+                <button
+                  type="button"
+                  class="row-action-btn row-action-danger"
+                  title="Move to trash"
+                  aria-label="Move to trash"
+                  data-testid="btn-doc-trash"
+                  @click.stop="handleTrashDoc(doc)"
+                >
+                  <Trash2 :size="14" />
+                </button>
+              </template>
+
+              <template v-else>
+                <button
+                  type="button"
+                  class="btn"
+                  data-testid="btn-doc-restore"
+                  @click.stop="handleRestoreDoc(doc)"
+                >
+                  <RotateCcw :size="13" />
+                  <span>Restore</span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="docs.length > 0 && docs.length < total"
+          class="docs-load-more"
+        >
+          <button
+            type="button"
+            class="btn"
+            data-testid="btn-load-more"
+            :disabled="loadingMore || loading"
+            @click="loadMoreDocs"
+          >
+            {{
+              loadingMore
+                ? "Loading..."
+                : `Load more (${docs.length} of ${total})`
+            }}
+          </button>
+        </div>
+
+        <div
+          v-if="docs.length === 0 && !loading"
+          class="docs-empty-state"
+          data-testid="docs-empty-state"
+        >
+          <div class="docs-empty-icon" aria-hidden="true">
+            <FileText :size="18" />
+          </div>
+          <div class="docs-empty-title">
+            {{
+              hasActiveFilters
+                ? statusFilter === "trash" && searchInput.trim().length === 0
+                  ? "Trash is empty"
+                  : "No matching documents"
+                : "No documents yet"
+            }}
+          </div>
+          <button
+            v-if="hasActiveFilters"
+            type="button"
+            class="btn"
+            data-testid="btn-clear-filters"
+            @click="clearAllFilters"
+          >
+            Clear filters
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn btn-primary"
+            data-testid="btn-empty-new-doc"
+            :disabled="creating"
+            @click="handleCreateDoc"
+          >
+            <Plus :size="14" />
+            <span>New doc</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>

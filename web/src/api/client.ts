@@ -36,6 +36,398 @@ const SYNC_FULL_RESET = 0x03;
 const IDB_NAME = "paraph_offline_v1";
 const IDB_STORE = "doc_snapshots";
 const IDB_DEBOUNCE_MS = 500;
+const WS_CLOSE_DOC_TRASHED = 4410;
+
+export interface HealthInfo {
+  status: string;
+  version: string;
+  db: "sqlite" | "postgres";
+}
+
+export type DocStatusFilter =
+  | "all"
+  | "draft"
+  | "in_review"
+  | "approved"
+  | "approved_outdated"
+  | "changes_requested"
+  | "trash";
+
+export interface DocRecord {
+  id: string;
+  slug: string;
+  title: string;
+  tags: string[];
+  reviewStatus: string;
+  restoreEpoch: number;
+  openSuggestionsCount: number;
+  openCommentsCount: number;
+  excerpt: string;
+  ownerName: string;
+  ownerColorIndex: number;
+  createdAt: string;
+  updatedAt: string;
+  trashedAt: string | null;
+}
+
+export interface DocListPage {
+  items: DocRecord[];
+  total: number;
+  availableTags: string[];
+}
+
+export type DocEventMessage =
+  | { type: "doc.updated"; data: DocRecord }
+  | { type: "doc.trashed"; data: { id: string } };
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function expectString(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): string {
+  const val = rec[field];
+  if (typeof val !== "string") {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected string for '${field}'`,
+    );
+  }
+  return val;
+}
+
+function expectNumber(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): number {
+  const val = rec[field];
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected finite number for '${field}'`,
+    );
+  }
+  return val;
+}
+
+function expectNullableString(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | null {
+  const val = rec[field];
+  if (val === null) {
+    return null;
+  }
+  if (typeof val !== "string") {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected string or null for '${field}'`,
+    );
+  }
+  return val;
+}
+
+function expectStringArray(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): string[] {
+  const val = rec[field];
+  if (!Array.isArray(val)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected array for '${field}'`,
+    );
+  }
+  const out: string[] = [];
+  for (const item of val) {
+    if (typeof item !== "string") {
+      throw new ApiClientError(
+        502,
+        "INVALID_RESPONSE",
+        `Invalid ${context}: expected string items in '${field}'`,
+      );
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+export function parseApiError(raw: unknown, status: number): ApiClientError {
+  if (isRecord(raw) && isRecord(raw["error"])) {
+    const errObj = raw["error"];
+    const code =
+      typeof errObj["code"] === "string" && errObj["code"].length > 0
+        ? errObj["code"]
+        : `HTTP_${status}`;
+    const message =
+      typeof errObj["message"] === "string" && errObj["message"].length > 0
+        ? errObj["message"]
+        : `Request failed with status ${status}`;
+    return new ApiClientError(status, code, message);
+  }
+  return new ApiClientError(
+    status,
+    `HTTP_${status}`,
+    `Request failed with status ${status}`,
+  );
+}
+
+export function parseHealthInfo(raw: unknown): HealthInfo {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid health response: expected object",
+    );
+  }
+  const status = expectString(raw, "status", "health response");
+  const version = expectString(raw, "version", "health response");
+  const dbRaw = expectString(raw, "db", "health response");
+  if (dbRaw !== "sqlite" && dbRaw !== "postgres") {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid health response: unsupported db backend '${dbRaw}'`,
+    );
+  }
+  return { status, version, db: dbRaw };
+}
+
+export function parseDocRecord(raw: unknown): DocRecord {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid document response: expected object",
+    );
+  }
+  return {
+    id: expectString(raw, "id", "document"),
+    slug: expectString(raw, "slug", "document"),
+    title: expectString(raw, "title", "document"),
+    tags: expectStringArray(raw, "tags", "document"),
+    reviewStatus: expectString(raw, "reviewStatus", "document"),
+    restoreEpoch: expectNumber(raw, "restoreEpoch", "document"),
+    openSuggestionsCount: expectNumber(raw, "openSuggestionsCount", "document"),
+    openCommentsCount: expectNumber(raw, "openCommentsCount", "document"),
+    excerpt: expectString(raw, "excerpt", "document"),
+    ownerName: expectString(raw, "ownerName", "document"),
+    ownerColorIndex: expectNumber(raw, "ownerColorIndex", "document"),
+    createdAt: expectString(raw, "createdAt", "document"),
+    updatedAt: expectString(raw, "updatedAt", "document"),
+    trashedAt: expectNullableString(raw, "trashedAt", "document"),
+  };
+}
+
+export function parseDocListPage(raw: unknown): DocListPage {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid document list response: expected object",
+    );
+  }
+  const itemsRaw = raw["items"];
+  if (!Array.isArray(itemsRaw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid document list response: expected array for 'items'",
+    );
+  }
+  const items = itemsRaw.map((entry) => parseDocRecord(entry));
+  const total = expectNumber(raw, "total", "document list");
+  const availableTags = expectStringArray(
+    raw,
+    "availableTags",
+    "document list",
+  );
+  return { items, total, availableTags };
+}
+
+function parseDocEventMessage(raw: unknown): DocEventMessage | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const type = raw["type"];
+  if (type === "doc.updated") {
+    try {
+      return { type: "doc.updated", data: parseDocRecord(raw["data"]) };
+    } catch {
+      return null;
+    }
+  }
+  if (type === "doc.trashed") {
+    const data = raw["data"];
+    if (isRecord(data) && typeof data["id"] === "string") {
+      return { type: "doc.trashed", data: { id: data["id"] } };
+    }
+    return null;
+  }
+  return null;
+}
+
+async function requestEnvelope<T>(
+  url: string,
+  init: RequestInit,
+  parseData: (raw: unknown) => T,
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new ApiClientError(0, "NETWORK_ERROR", `Network error: ${detail}`);
+  }
+
+  let body: unknown = null;
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw parseApiError(body, response.status);
+  }
+
+  if (!isRecord(body) || !("data" in body)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Server response missing 'data' envelope",
+    );
+  }
+
+  return parseData(body["data"]);
+}
+
+export async function fetchHealth(): Promise<HealthInfo> {
+  return requestEnvelope("/api/v1/health", { method: "GET" }, parseHealthInfo);
+}
+
+export async function listDocs(params?: {
+  q?: string;
+  status?: DocStatusFilter;
+  tag?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<DocListPage> {
+  const search = new URLSearchParams();
+  if (params?.q !== undefined && params.q.trim().length > 0) {
+    search.set("q", params.q.trim());
+  }
+  if (params?.status !== undefined && params.status !== "all") {
+    search.set("status", params.status);
+  }
+  if (params?.tag !== undefined && params.tag.trim().length > 0) {
+    search.set("tag", params.tag.trim());
+  }
+  if (params?.limit !== undefined) {
+    search.set("limit", String(params.limit));
+  }
+  if (params?.offset !== undefined && params.offset > 0) {
+    search.set("offset", String(params.offset));
+  }
+  const qs = search.toString();
+  const url = qs.length > 0 ? `/api/v1/docs?${qs}` : "/api/v1/docs";
+  return requestEnvelope(url, { method: "GET" }, parseDocListPage);
+}
+
+export async function createDoc(input?: {
+  title?: string;
+  tags?: string[];
+  slug?: string;
+}): Promise<DocRecord> {
+  const payload: Record<string, unknown> = {};
+  if (input?.title !== undefined) {
+    payload["title"] = input.title;
+  }
+  if (input?.tags !== undefined) {
+    payload["tags"] = input.tags;
+  }
+  if (input?.slug !== undefined) {
+    payload["slug"] = input.slug;
+  }
+  return requestEnvelope(
+    "/api/v1/docs",
+    { method: "POST", body: JSON.stringify(payload) },
+    parseDocRecord,
+  );
+}
+
+export async function getDoc(idOrSlug: string): Promise<DocRecord> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(idOrSlug)}`,
+    { method: "GET" },
+    parseDocRecord,
+  );
+}
+
+export async function updateDocMeta(
+  id: string,
+  patch: { title?: string; tags?: string[] },
+): Promise<DocRecord> {
+  const payload: Record<string, unknown> = {};
+  if (patch.title !== undefined) {
+    payload["title"] = patch.title;
+  }
+  if (patch.tags !== undefined) {
+    payload["tags"] = patch.tags;
+  }
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+    parseDocRecord,
+  );
+}
+
+export async function trashDoc(id: string): Promise<DocRecord> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    parseDocRecord,
+  );
+}
+
+export async function restoreDoc(id: string): Promise<DocRecord> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(id)}/restore`,
+    { method: "POST" },
+    parseDocRecord,
+  );
+}
 
 export interface AuthStatusMessage {
   ephemeralKey: string;
@@ -67,6 +459,7 @@ export interface CollabClientCallbacks {
     snapshotEpoch: number,
     restoreEpoch: number,
   ) => void;
+  onDocEvent?: (event: DocEventMessage) => void;
 }
 
 export interface ConnectSessionOptions {
@@ -92,10 +485,10 @@ function isDocRole(val: unknown): val is DocRole {
 }
 
 function parseAuthStatusMessage(raw: unknown): AuthStatusMessage | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isRecord(raw)) {
     return null;
   }
-  const rec = raw as Record<string, unknown>;
+  const rec = raw;
   if (
     typeof rec["ephemeralKey"] !== "string" ||
     typeof rec["actorKey"] !== "string" ||
@@ -248,6 +641,7 @@ export class DocCollabClient {
   private displayName: string;
   private ws: WebSocket | null = null;
   private destroyed = false;
+  private docTrashed = false;
   private hydrated = false;
   private simulateOffline = false;
   private isImportingRemote = false;
@@ -587,7 +981,7 @@ export class DocCollabClient {
   }
 
   private connectWebSocket(): void {
-    if (this.destroyed || this.simulateOffline) {
+    if (this.destroyed || this.simulateOffline || this.docTrashed) {
       return;
     }
     this.clearReconnectTimer();
@@ -628,12 +1022,25 @@ export class DocCollabClient {
       this.handleBinaryFrame(new Uint8Array(ev.data));
     });
 
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (ev) => {
       if (this.ws !== socket) {
         return;
       }
       this.ws = null;
       if (this.destroyed) {
+        return;
+      }
+      if (ev.code === WS_CLOSE_DOC_TRASHED || this.docTrashed) {
+        const wasTrashed = this.docTrashed;
+        this.docTrashed = true;
+        this.clearReconnectTimer();
+        if (!wasTrashed) {
+          this.options.callbacks.onDocEvent?.({
+            type: "doc.trashed",
+            data: { id: "" },
+          });
+        }
+        this.options.callbacks.onStatusChange("offline");
         return;
       }
       if (this.simulateOffline) {
@@ -821,9 +1228,35 @@ export class DocCollabClient {
     }
 
     if (outerTag === MSG_DOC_EVENT && subTag === 0x00) {
-      // Reserved for Milestone 4+ comment/approval/version live events.
+      let event: DocEventMessage | null = null;
+      try {
+        const jsonStr = new TextDecoder().decode(bytes.subarray(2));
+        event = parseDocEventMessage(JSON.parse(jsonStr));
+      } catch (err) {
+        console.error("Failed to parse MsgDocEvent JSON:", err);
+        return;
+      }
+      if (!event) {
+        return;
+      }
+      if (event.type === "doc.trashed") {
+        this.docTrashed = true;
+        this.clearReconnectTimer();
+      }
+      this.options.callbacks.onDocEvent?.(event);
       return;
     }
+  }
+
+  markDocTrashed(): void {
+    this.docTrashed = true;
+    this.clearReconnectTimer();
+    const active = this.ws;
+    this.ws = null;
+    if (active) {
+      active.close(1000, "document-trashed");
+    }
+    this.options.callbacks.onStatusChange("offline");
   }
 
   private importRemoteLoroBytes(loroBytes: Uint8Array): void {
@@ -1015,6 +1448,7 @@ export class DocCollabClient {
     if (
       this.destroyed ||
       this.simulateOffline ||
+      this.docTrashed ||
       this.reconnectTimer !== null
     ) {
       return;

@@ -32,9 +32,12 @@ test: web-build
     cargo test --workspace
 
 verify-spike-a: build
-    bun scripts/verify-spike-a.mjs
+    timeout --kill-after=10 180 bun scripts/verify-spike-a.mjs
 
 verify-spike-b: build
-    bun scripts/verify-spike-b.mjs
+    timeout --kill-after=10 180 bun scripts/verify-spike-b.mjs
 
-check: fmt-check clippy test verify-spike-a verify-spike-b
+verify-milestone-2: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-2.mjs
+
+check: fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2

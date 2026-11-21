@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Moon, Sun, Wifi, WifiOff } from "lucide-vue-next";
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { RouterLink } from "vue-router";
+import { ApiClientError, updateDocMeta } from "../api/client";
 import { useDocSessionStore } from "../stores/session";
 
 const emit = defineEmits<{
@@ -8,6 +10,38 @@ const emit = defineEmits<{
 }>();
 
 const session = useDocSessionStore();
+
+const isEditingTitle = ref<boolean>(false);
+const titleDraft = ref<string>("");
+const titleError = ref<string | null>(null);
+const titleInputRef = ref<HTMLInputElement | null>(null);
+let titleCancelled = false;
+let titleSaving = false;
+let isMounted = true;
+
+onBeforeUnmount(() => {
+  isMounted = false;
+});
+
+watch(
+  () => [session.docUuid, session.docId],
+  () => {
+    isEditingTitle.value = false;
+    titleDraft.value = "";
+    titleError.value = null;
+    titleCancelled = false;
+    titleSaving = false;
+  },
+);
+
+const displayTitle = computed(() => session.docTitle || session.docId);
+
+const canRenameTitle = computed(
+  () =>
+    session.canEditRole &&
+    session.docUuid.length > 0 &&
+    !session.docTrashed,
+);
 
 function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -50,12 +84,77 @@ const statusLabel = computed(() => {
       return "Connecting";
   }
 });
+
+async function startTitleEdit(): Promise<void> {
+  if (!canRenameTitle.value) {
+    return;
+  }
+  titleError.value = null;
+  titleDraft.value = displayTitle.value;
+  titleCancelled = false;
+  titleSaving = false;
+  isEditingTitle.value = true;
+  await nextTick();
+  titleInputRef.value?.focus();
+  titleInputRef.value?.select();
+}
+
+function cancelTitleEdit(): void {
+  titleCancelled = true;
+  isEditingTitle.value = false;
+  titleDraft.value = "";
+}
+
+async function commitTitleEdit(): Promise<void> {
+  if (titleCancelled || titleSaving || !isEditingTitle.value) {
+    return;
+  }
+  const trimmed = titleDraft.value.trim();
+  const currentUuid = session.docUuid;
+  isEditingTitle.value = false;
+  if (
+    trimmed.length === 0 ||
+    trimmed === session.docTitle ||
+    currentUuid.length === 0
+  ) {
+    return;
+  }
+  titleSaving = true;
+  titleError.value = null;
+  try {
+    const updated = await updateDocMeta(currentUuid, { title: trimmed });
+    if (!isMounted || session.docUuid !== currentUuid) {
+      return;
+    }
+    session.applyDocRecord(updated);
+    document.title = `${updated.title} · Paraph`;
+  } catch (err) {
+    if (!isMounted || session.docUuid !== currentUuid) {
+      return;
+    }
+    titleError.value =
+      err instanceof ApiClientError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : "Failed to rename document";
+  } finally {
+    if (isMounted && session.docUuid === currentUuid) {
+      titleSaving = false;
+    }
+  }
+}
 </script>
 
 <template>
   <header class="app-header">
     <div class="header-left">
-      <div class="brand-lockup" aria-label="Paraph">
+      <RouterLink
+        to="/"
+        class="brand-lockup brand-link"
+        data-testid="nav-docs-home"
+        aria-label="Paraph"
+      >
         <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path
             d="M9.5 3.5H14.5M11.5 3.5V13.5M14.5 3.5V13.5"
@@ -79,12 +178,54 @@ const statusLabel = computed(() => {
           />
         </svg>
         <span>Paraph</span>
-      </div>
+      </RouterLink>
       <span class="crumb-sep">/</span>
-      <span class="doc-slug-title" data-testid="doc-slug">{{ session.docId }}</span>
+
+      <input
+        v-if="isEditingTitle"
+        ref="titleInputRef"
+        v-model="titleDraft"
+        type="text"
+        class="doc-title-input"
+        data-testid="editor-doc-title-input"
+        maxlength="200"
+        aria-label="Document title"
+        @keydown.enter.prevent="commitTitleEdit"
+        @keydown.escape.prevent="cancelTitleEdit"
+        @blur="commitTitleEdit"
+      />
+      <button
+        v-else-if="canRenameTitle"
+        type="button"
+        class="doc-slug-title doc-title-btn"
+        data-testid="editor-doc-title"
+        :data-doc-slug="session.docId"
+        title="Rename document"
+        @click="startTitleEdit"
+      >
+        {{ displayTitle }}
+      </button>
+      <span
+        v-else
+        class="doc-slug-title"
+        data-testid="editor-doc-title"
+        :data-doc-slug="session.docId"
+      >
+        {{ displayTitle }}
+      </span>
+
       <span :class="statusBadgeClass" data-testid="connection-pill">
         <span class="badge-dot" />
         {{ statusLabel }}
+      </span>
+
+      <span
+        v-if="titleError"
+        class="badge badge-danger"
+        role="alert"
+        data-testid="editor-title-error"
+      >
+        {{ titleError }}
       </span>
     </div>
 
