@@ -40,4 +40,7 @@ verify-spike-b: build
 verify-milestone-2: build
     timeout --kill-after=10 240 bun scripts/verify-milestone-2.mjs
 
-check: fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2
+verify-milestone-3: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-3.mjs
+
+check: fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2 verify-milestone-3

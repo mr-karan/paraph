@@ -1,19 +1,28 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use paraph_core::Role;
+use serde_json::Value as JsonValue;
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteRow,
+    SqliteSynchronous,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
+use time::{Duration as TimeDuration, OffsetDateTime};
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::error::ServerError;
 use crate::store::{
-    build_initial_doc_snapshot, build_sqlite_fts_query, clamp_list_limit, clamp_search_query,
-    generate_slug, make_excerpt, normalize_tags, now_rfc3339_utc, title_from_slug, validate_slug,
-    validate_title, CompactionInput, CreateDocInput, DocListPage, DocListQuery, DocRecord,
-    DocStatusFilter, LoadedRoomState, PendingWalUpdate, ReviewStatus, TailUpdate,
-    DEFAULT_OWNER_COLOR_INDEX, DEFAULT_OWNER_EMAIL, DEFAULT_OWNER_ID, DEFAULT_OWNER_NAME,
+    build_initial_doc_snapshot, build_sqlite_fts_query, clamp_audit_limit, clamp_list_limit,
+    clamp_search_query, clamp_user_search_limit, format_rfc3339_utc, generate_slug, make_excerpt,
+    normalize_tags, now_rfc3339_utc, parse_db_role, parse_rfc3339_utc, role_to_db_str,
+    title_from_slug, validate_slug, validate_title, AuditLogEntry, AuditLogPage, AuditLogQuery,
+    CompactionInput, CreateDocInput, CreateShareLinkInput, DocListPage, DocListQuery,
+    DocMemberRecord, DocRecord, DocStatusFilter, LoadedRoomState, NewAuditLog, PendingWalUpdate,
+    ReviewStatus, SessionUserRecord, ShareLinkGrantLookup, ShareLinkLookup, ShareLinkRecord,
+    TailUpdate, UserRecord, DEFAULT_OWNER_COLOR_INDEX, DEFAULT_OWNER_EMAIL, DEFAULT_OWNER_ID,
+    DEFAULT_OWNER_NAME,
 };
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
@@ -135,6 +144,586 @@ impl SqliteStore {
         Ok(())
     }
 
+    // ---- Users & Sessions ----
+
+    pub async fn upsert_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        email: &str,
+        display_name: &str,
+        avatar_url: Option<&str>,
+        color_index: i16,
+    ) -> Result<UserRecord, ServerError> {
+        let email_norm = email.trim().to_ascii_lowercase();
+        let now = now_rfc3339_utc();
+
+        let mut tx = self
+            .write_pool
+            .begin()
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "upsert_oidc_user begin",
+                source,
+            })?;
+
+        let existing_by_oidc: Option<String> =
+            sqlx::query_scalar("SELECT id FROM users WHERE oidc_issuer = ?1 AND oidc_subject = ?2")
+                .bind(issuer)
+                .bind(subject)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|source| ServerError::DbQuery {
+                    context: "upsert_oidc_user lookup oidc",
+                    source,
+                })?;
+
+        let user_id_str = if let Some(id_str) = existing_by_oidc {
+            let upd = sqlx::query(
+                "UPDATE users
+                 SET email = ?1, display_name = ?2, avatar_url = ?3, last_seen_at = ?4
+                 WHERE id = ?5",
+            )
+            .bind(&email_norm)
+            .bind(display_name)
+            .bind(avatar_url)
+            .bind(&now)
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await;
+            if let Err(err) = upd {
+                if is_unique_violation(&err) {
+                    return Err(ServerError::Forbidden {
+                        code: "OIDC_EMAIL_CONFLICT",
+                        message: "an account with this email already exists with a different authentication method".to_owned(),
+                    });
+                }
+                return Err(ServerError::DbQuery {
+                    context: "upsert_oidc_user update oidc",
+                    source: err,
+                });
+            }
+            id_str
+        } else {
+            let existing_by_email = sqlx::query(
+                "SELECT id, oidc_issuer, oidc_subject, is_instance_admin, password_hash
+                 FROM users
+                 WHERE lower(email) = lower(?1)",
+            )
+            .bind(&email_norm)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "upsert_oidc_user lookup email",
+                source,
+            })?;
+
+            if let Some(row) = existing_by_email {
+                let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
+                    context: "upsert_oidc_user existing id",
+                    source,
+                })?;
+                let existing_issuer: Option<String> =
+                    row.try_get("oidc_issuer")
+                        .map_err(|source| ServerError::DbQuery {
+                            context: "upsert_oidc_user existing oidc_issuer",
+                            source,
+                        })?;
+                let existing_subject: Option<String> =
+                    row.try_get("oidc_subject")
+                        .map_err(|source| ServerError::DbQuery {
+                            context: "upsert_oidc_user existing oidc_subject",
+                            source,
+                        })?;
+                let is_admin: i64 =
+                    row.try_get("is_instance_admin")
+                        .map_err(|source| ServerError::DbQuery {
+                            context: "upsert_oidc_user existing is_instance_admin",
+                            source,
+                        })?;
+                let password_hash: Option<String> =
+                    row.try_get("password_hash")
+                        .map_err(|source| ServerError::DbQuery {
+                            context: "upsert_oidc_user existing password_hash",
+                            source,
+                        })?;
+
+                if existing_issuer.is_some()
+                    || existing_subject.is_some()
+                    || is_admin != 0
+                    || password_hash.is_some()
+                {
+                    return Err(ServerError::Forbidden {
+                        code: "OIDC_EMAIL_CONFLICT",
+                        message: "an account with this email already exists with a different authentication method".to_owned(),
+                    });
+                }
+
+                let linked = sqlx::query(
+                    "UPDATE users
+                     SET oidc_issuer = ?1,
+                         oidc_subject = ?2,
+                         display_name = ?3,
+                         avatar_url = COALESCE(?4, avatar_url),
+                         last_seen_at = ?5
+                     WHERE id = ?6
+                       AND oidc_issuer IS NULL
+                       AND oidc_subject IS NULL
+                       AND is_instance_admin = 0
+                       AND password_hash IS NULL",
+                )
+                .bind(issuer)
+                .bind(subject)
+                .bind(display_name)
+                .bind(avatar_url)
+                .bind(&now)
+                .bind(&id_str)
+                .execute(&mut *tx)
+                .await
+                .map_err(|source| ServerError::DbQuery {
+                    context: "upsert_oidc_user link email",
+                    source,
+                })?;
+                if linked.rows_affected() == 0 {
+                    return Err(ServerError::Forbidden {
+                        code: "OIDC_EMAIL_CONFLICT",
+                        message: "an account with this email already exists with a different authentication method".to_owned(),
+                    });
+                }
+                id_str
+            } else {
+                let id_str = Uuid::now_v7().to_string();
+                let ins = sqlx::query(
+                    "INSERT INTO users
+                        (id, oidc_issuer, oidc_subject, email, display_name, avatar_url, color_index, is_instance_admin, created_at, last_seen_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?8)",
+                )
+                .bind(&id_str)
+                .bind(issuer)
+                .bind(subject)
+                .bind(&email_norm)
+                .bind(display_name)
+                .bind(avatar_url)
+                .bind(i64::from(color_index.rem_euclid(8)))
+                .bind(&now)
+                .execute(&mut *tx)
+                .await;
+                if let Err(err) = ins {
+                    if is_unique_violation(&err) {
+                        return Err(ServerError::Forbidden {
+                            code: "OIDC_EMAIL_CONFLICT",
+                            message: "an account with this email already exists with a different authentication method".to_owned(),
+                        });
+                    }
+                    return Err(ServerError::DbQuery {
+                        context: "upsert_oidc_user insert",
+                        source: err,
+                    });
+                }
+                id_str
+            }
+        };
+
+        tx.commit().await.map_err(|source| ServerError::DbQuery {
+            context: "upsert_oidc_user commit",
+            source,
+        })?;
+
+        let uid = parse_uuid_str(&user_id_str, "upsert_oidc_user id")?;
+        self.get_user_by_id(uid)
+            .await?
+            .ok_or_else(|| ServerError::NotFound {
+                code: "USER_NOT_FOUND",
+                message: format!("user '{uid}' not found after upsert"),
+            })
+    }
+
+    pub async fn upsert_local_admin(
+        &self,
+        email: &str,
+        display_name: &str,
+        password_hash: &str,
+        color_index: i16,
+    ) -> Result<UserRecord, ServerError> {
+        let email_norm = email.trim().to_ascii_lowercase();
+        let now = now_rfc3339_utc();
+
+        let mut tx = self
+            .write_pool
+            .begin()
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "upsert_local_admin begin",
+                source,
+            })?;
+
+        let existing = sqlx::query(
+            "SELECT id, oidc_issuer, oidc_subject
+             FROM users
+             WHERE lower(email) = lower(?1)",
+        )
+        .bind(&email_norm)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "upsert_local_admin lookup",
+            source,
+        })?;
+
+        let user_id_str = if let Some(row) = existing {
+            let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
+                context: "upsert_local_admin existing id",
+                source,
+            })?;
+            let existing_issuer: Option<String> =
+                row.try_get("oidc_issuer")
+                    .map_err(|source| ServerError::DbQuery {
+                        context: "upsert_local_admin existing oidc_issuer",
+                        source,
+                    })?;
+            let existing_subject: Option<String> =
+                row.try_get("oidc_subject")
+                    .map_err(|source| ServerError::DbQuery {
+                        context: "upsert_local_admin existing oidc_subject",
+                        source,
+                    })?;
+            if existing_issuer.is_some() || existing_subject.is_some() {
+                return Err(ServerError::Forbidden {
+                    code: "LOCAL_ADMIN_EMAIL_CONFLICT",
+                    message: "cannot bootstrap local admin for an email already bound to an OIDC identity".to_owned(),
+                });
+            }
+
+            let updated = sqlx::query(
+                "UPDATE users
+                 SET password_hash = ?1, is_instance_admin = 1
+                 WHERE id = ?2
+                   AND oidc_issuer IS NULL
+                   AND oidc_subject IS NULL",
+            )
+            .bind(password_hash)
+            .bind(&id_str)
+            .execute(&mut *tx)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "upsert_local_admin update",
+                source,
+            })?;
+            if updated.rows_affected() == 0 {
+                return Err(ServerError::Forbidden {
+                    code: "LOCAL_ADMIN_EMAIL_CONFLICT",
+                    message: "cannot bootstrap local admin for an email already bound to an OIDC identity".to_owned(),
+                });
+            }
+            id_str
+        } else {
+            let id_str = Uuid::now_v7().to_string();
+            let ins = sqlx::query(
+                "INSERT INTO users
+                    (id, email, display_name, color_index, is_instance_admin, password_hash, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
+            )
+            .bind(&id_str)
+            .bind(&email_norm)
+            .bind(display_name)
+            .bind(i64::from(color_index.rem_euclid(8)))
+            .bind(password_hash)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await;
+            if let Err(err) = ins {
+                if is_unique_violation(&err) {
+                    return Err(ServerError::Forbidden {
+                        code: "LOCAL_ADMIN_EMAIL_CONFLICT",
+                        message: "cannot bootstrap local admin for an email already bound to another account".to_owned(),
+                    });
+                }
+                return Err(ServerError::DbQuery {
+                    context: "upsert_local_admin insert",
+                    source: err,
+                });
+            }
+            id_str
+        };
+
+        tx.commit().await.map_err(|source| ServerError::DbQuery {
+            context: "upsert_local_admin commit",
+            source,
+        })?;
+
+        let uid = parse_uuid_str(&user_id_str, "upsert_local_admin id")?;
+        self.get_user_by_id(uid)
+            .await?
+            .ok_or_else(|| ServerError::NotFound {
+                code: "USER_NOT_FOUND",
+                message: format!("admin user '{uid}' not found after upsert"),
+            })
+    }
+
+    pub async fn get_user_by_id(&self, user_id: Uuid) -> Result<Option<UserRecord>, ServerError> {
+        let row = sqlx::query(
+            "SELECT id, email, display_name, avatar_url, color_index, is_instance_admin,
+                    oidc_issuer, oidc_subject
+             FROM users
+             WHERE id = ?1",
+        )
+        .bind(user_id.to_string())
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "get_user_by_id",
+            source,
+        })?;
+
+        row.map(row_to_user_record).transpose()
+    }
+
+    pub async fn get_user_with_password_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Option<(UserRecord, Option<String>)>, ServerError> {
+        let email_norm = email.trim().to_ascii_lowercase();
+        let row = sqlx::query(
+            "SELECT id, email, display_name, avatar_url, color_index, is_instance_admin,
+                    oidc_issuer, oidc_subject, password_hash
+             FROM users
+             WHERE lower(email) = lower(?1)",
+        )
+        .bind(&email_norm)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "get_user_with_password_by_email",
+            source,
+        })?;
+
+        match row {
+            Some(r) => {
+                let hash: Option<String> =
+                    r.try_get("password_hash")
+                        .map_err(|source| ServerError::DbQuery {
+                            context: "decode password_hash",
+                            source,
+                        })?;
+                let user = row_to_user_record(r)?;
+                Ok(Some((user, hash)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub async fn search_users(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<UserRecord>, ServerError> {
+        let trimmed = query.trim();
+        let capped_limit = clamp_user_search_limit(limit);
+        let rows = if trimmed.is_empty() {
+            sqlx::query(
+                "SELECT id, email, display_name, avatar_url, color_index, is_instance_admin,
+                        oidc_issuer, oidc_subject
+                 FROM users
+                 WHERE id != ?1
+                 ORDER BY display_name ASC, email ASC
+                 LIMIT ?2",
+            )
+            .bind(DEFAULT_OWNER_ID.to_string())
+            .bind(capped_limit)
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "search_users all",
+                source,
+            })?
+        } else {
+            let needle = clamp_search_query(trimmed);
+            sqlx::query(
+                "SELECT id, email, display_name, avatar_url, color_index, is_instance_admin,
+                        oidc_issuer, oidc_subject
+                 FROM users
+                 WHERE id != ?1
+                   AND (instr(lower(email), lower(?2)) > 0 OR instr(lower(display_name), lower(?2)) > 0)
+                 ORDER BY display_name ASC, email ASC
+                 LIMIT ?3",
+            )
+            .bind(DEFAULT_OWNER_ID.to_string())
+            .bind(&needle)
+            .bind(capped_limit)
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "search_users filtered",
+                source,
+            })?
+        };
+
+        rows.into_iter().map(row_to_user_record).collect()
+    }
+
+    pub async fn create_session(
+        &self,
+        token_hash: &[u8],
+        user_id: Uuid,
+        ip_addr: Option<&str>,
+        user_agent: Option<&str>,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), ServerError> {
+        let now = now_rfc3339_utc();
+        let exp_str = format_rfc3339_utc(expires_at);
+        sqlx::query(
+            "INSERT INTO sessions (token_hash, user_id, ip_addr, user_agent, created_at, last_active_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        )
+        .bind(token_hash)
+        .bind(user_id.to_string())
+        .bind(ip_addr)
+        .bind(user_agent)
+        .bind(&now)
+        .bind(&exp_str)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "create_session",
+            source,
+        })?;
+        Ok(())
+    }
+
+    pub async fn get_session_user(
+        &self,
+        token_hash: &[u8],
+        sliding_ttl_days: u64,
+    ) -> Result<Option<SessionUserRecord>, ServerError> {
+        let now_dt = OffsetDateTime::now_utc();
+        let now_str = format_rfc3339_utc(now_dt);
+
+        let row = sqlx::query(
+            "SELECT u.id, u.email, u.display_name, u.avatar_url, u.color_index, u.is_instance_admin,
+                    u.oidc_issuer, u.oidc_subject, s.last_active_at, s.expires_at
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1
+               AND s.revoked_at IS NULL
+               AND s.expires_at > ?2",
+        )
+        .bind(token_hash)
+        .bind(&now_str)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "get_session_user",
+            source,
+        })?;
+
+        let Some(r) = row else {
+            return Ok(None);
+        };
+        let last_active_raw: String =
+            r.try_get("last_active_at")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "get_session_user last_active_at",
+                    source,
+                })?;
+        let expires_raw: String =
+            r.try_get("expires_at")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "get_session_user expires_at",
+                    source,
+                })?;
+        let mut session_expires_at = parse_rfc3339_utc(&expires_raw)?;
+        let user = row_to_user_record(r)?;
+
+        let should_touch = parse_rfc3339_utc(&last_active_raw)
+            .map(|dt| now_dt - dt >= TimeDuration::minutes(5))
+            .unwrap_or(true);
+        let mut slid = false;
+        if should_touch {
+            let new_exp_dt = now_dt + TimeDuration::days(sliding_ttl_days as i64);
+            let new_exp = format_rfc3339_utc(new_exp_dt);
+            match sqlx::query(
+                "UPDATE sessions SET last_active_at = ?1, expires_at = ?2 WHERE token_hash = ?3 AND revoked_at IS NULL",
+            )
+            .bind(&now_str)
+            .bind(&new_exp)
+            .bind(token_hash)
+            .execute(&self.write_pool)
+            .await
+            {
+                Ok(res) => {
+                    if res.rows_affected() > 0 {
+                        slid = true;
+                        session_expires_at = new_exp_dt;
+                    }
+                }
+                Err(err) => {
+                    warn!(user_id = %user.id, error = %err, "failed to slide SQLite session expiry");
+                }
+            }
+        }
+
+        Ok(Some(SessionUserRecord {
+            user,
+            slid,
+            session_expires_at,
+        }))
+    }
+
+    pub async fn lookup_active_session(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<(UserRecord, OffsetDateTime)>, ServerError> {
+        let now_str = now_rfc3339_utc();
+        let row = sqlx::query(
+            "SELECT u.id, u.email, u.display_name, u.avatar_url, u.color_index, u.is_instance_admin,
+                    u.oidc_issuer, u.oidc_subject, s.expires_at
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1
+               AND s.revoked_at IS NULL
+               AND s.expires_at > ?2",
+        )
+        .bind(token_hash)
+        .bind(&now_str)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "lookup_active_session",
+            source,
+        })?;
+
+        let Some(r) = row else {
+            return Ok(None);
+        };
+        let expires_raw: String =
+            r.try_get("expires_at")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "lookup_active_session expires_at",
+                    source,
+                })?;
+        let expires_at = parse_rfc3339_utc(&expires_raw)?;
+        let user = row_to_user_record(r)?;
+        Ok(Some((user, expires_at)))
+    }
+
+    pub async fn revoke_session(&self, token_hash: &[u8]) -> Result<bool, ServerError> {
+        let now = now_rfc3339_utc();
+        let res = sqlx::query(
+            "UPDATE sessions SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL",
+        )
+        .bind(&now)
+        .bind(token_hash)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "revoke_session",
+            source,
+        })?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    // ---- Documents ----
+
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
         let id = Uuid::now_v7();
         let title = match input.title {
@@ -218,7 +807,7 @@ impl SqliteStore {
         let row = sqlx::query(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
                     d.created_at, d.updated_at, d.trashed_at
              FROM docs d
              JOIN users u ON u.id = d.owner_id
@@ -239,7 +828,7 @@ impl SqliteStore {
         let row = sqlx::query(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
                     d.created_at, d.updated_at, d.trashed_at
              FROM docs d
              JOIN users u ON u.id = d.owner_id
@@ -277,7 +866,6 @@ impl SqliteStore {
         match created {
             Ok(doc) => Ok(doc),
             Err(ServerError::SlugConflict(_)) => {
-                // Concurrent WS upgrade raced on creating the same slug; re-fetch cleanly.
                 let existing = self
                     .get_doc_by_slug(&clean_slug)
                     .await?
@@ -292,7 +880,8 @@ impl SqliteStore {
     }
 
     pub async fn list_docs(&self, query: &DocListQuery) -> Result<DocListPage, ServerError> {
-        let available_tags = self.list_available_tags().await?;
+        let user_id_str = query.user_id.map(|u| u.to_string());
+        let available_tags = self.list_available_tags(user_id_str.as_deref()).await?;
         let trimmed_q = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let trimmed_tag = query
             .tag
@@ -302,7 +891,6 @@ impl SqliteStore {
         let limit = clamp_list_limit(query.limit);
         let offset = i64::from(query.offset);
 
-        // Distinguish active FTS5 search vs non-search vs Trash search.
         let fts_expr = if query.status != DocStatusFilter::Trash {
             match trimmed_q {
                 Some(raw) => match build_sqlite_fts_query(raw) {
@@ -337,6 +925,7 @@ impl SqliteStore {
             trimmed_tag,
             fts_expr.as_deref(),
             trash_q.as_deref(),
+            user_id_str.as_deref(),
         );
         let total: i64 = count_qb
             .build_query_scalar()
@@ -350,11 +939,22 @@ impl SqliteStore {
         let mut list_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at
-             FROM docs d
-             JOIN users u ON u.id = d.owner_id ",
+                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.created_at, d.updated_at, d.trashed_at, ",
         );
+        if let Some(uid) = user_id_str.as_deref() {
+            list_qb.push("CASE WHEN d.owner_id = ");
+            list_qb.push_bind(uid);
+            list_qb.push(" THEN 'owner' ELSE dm.role END AS effective_role ");
+        } else {
+            list_qb.push("'owner' AS effective_role ");
+        }
+        list_qb.push("FROM docs d JOIN users u ON u.id = d.owner_id ");
+        if let Some(uid) = user_id_str.as_deref() {
+            list_qb.push("LEFT JOIN doc_members dm ON dm.doc_id = d.id AND dm.user_id = ");
+            list_qb.push_bind(uid);
+            list_qb.push(" ");
+        }
         if fts_expr.is_some() {
             list_qb.push("INNER JOIN docs_fts ON docs_fts.rowid = d.rowid ");
         }
@@ -364,6 +964,7 @@ impl SqliteStore {
             trimmed_tag,
             fts_expr.as_deref(),
             trash_q.as_deref(),
+            user_id_str.as_deref(),
         );
         if fts_expr.is_some() {
             list_qb.push(" ORDER BY bm25(docs_fts, 2.0, 1.0) ASC, d.updated_at DESC ");
@@ -396,19 +997,36 @@ impl SqliteStore {
         })
     }
 
-    async fn list_available_tags(&self) -> Result<Vec<String>, ServerError> {
-        let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT je.value
-             FROM docs d, json_each(d.tags) je
-             WHERE d.trashed_at IS NULL
-             ORDER BY je.value ASC",
-        )
-        .fetch_all(&self.read_pool)
-        .await
-        .map_err(|source| ServerError::DbQuery {
-            context: "list_available_tags",
-            source,
-        })?;
+    async fn list_available_tags(&self, user_id: Option<&str>) -> Result<Vec<String>, ServerError> {
+        let rows: Vec<String> = if let Some(uid) = user_id {
+            sqlx::query_scalar(
+                "SELECT DISTINCT je.value
+                 FROM docs d, json_each(d.tags) je
+                 WHERE d.trashed_at IS NULL
+                   AND (d.owner_id = ?1 OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = ?1))
+                 ORDER BY je.value ASC",
+            )
+            .bind(uid)
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "list_available_tags scoped",
+                source,
+            })?
+        } else {
+            sqlx::query_scalar(
+                "SELECT DISTINCT je.value
+                 FROM docs d, json_each(d.tags) je
+                 WHERE d.trashed_at IS NULL
+                 ORDER BY je.value ASC",
+            )
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "list_available_tags",
+                source,
+            })?
+        };
         Ok(rows)
     }
 
@@ -537,6 +1155,717 @@ impl SqliteStore {
             .await?
             .ok_or_else(|| ServerError::DocNotFound(id.to_string()))
     }
+
+    // ---- Doc Members & Share Links ----
+
+    pub async fn get_doc_member_role(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<Role>, ServerError> {
+        let row = sqlx::query(
+            "SELECT CASE WHEN d.owner_id = ?2 THEN 'owner' ELSE m.role END AS role
+             FROM docs d
+             LEFT JOIN doc_members m ON m.doc_id = d.id AND m.user_id = ?2
+             WHERE d.id = ?1",
+        )
+        .bind(doc_id.to_string())
+        .bind(user_id.to_string())
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "get_doc_member_role",
+            source,
+        })?;
+
+        let Some(r) = row else {
+            return Ok(None);
+        };
+        let role_opt: Option<String> =
+            r.try_get("role").map_err(|source| ServerError::DbQuery {
+                context: "decode member role",
+                source,
+            })?;
+        role_opt.as_deref().map(parse_db_role).transpose()
+    }
+
+    pub async fn list_doc_members(
+        &self,
+        doc_id: Uuid,
+    ) -> Result<Vec<DocMemberRecord>, ServerError> {
+        let doc_id_str = doc_id.to_string();
+        let owner_row = sqlx::query(
+            "SELECT d.id AS doc_id, u.id AS user_id, u.email, u.display_name, u.avatar_url,
+                    u.color_index, d.created_at
+             FROM docs d
+             JOIN users u ON u.id = d.owner_id
+             WHERE d.id = ?1",
+        )
+        .bind(&doc_id_str)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "list_doc_members owner",
+            source,
+        })?
+        .ok_or_else(|| ServerError::DocNotFound(doc_id_str.clone()))?;
+
+        let owner_id_str: String =
+            owner_row
+                .try_get("user_id")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "decode owner user_id",
+                    source,
+                })?;
+        let owner_color: i64 =
+            owner_row
+                .try_get("color_index")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "decode owner color",
+                    source,
+                })?;
+        let mut out = vec![DocMemberRecord {
+            doc_id,
+            user_id: parse_uuid_str(&owner_id_str, "owner user_id")?,
+            email: owner_row
+                .try_get("email")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "decode owner email",
+                    source,
+                })?,
+            display_name: owner_row.try_get("display_name").map_err(|source| {
+                ServerError::DbQuery {
+                    context: "decode owner display_name",
+                    source,
+                }
+            })?,
+            avatar_url: owner_row
+                .try_get("avatar_url")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "decode owner avatar_url",
+                    source,
+                })?,
+            color_index: owner_color as i16,
+            role: Role::Owner,
+            is_owner: true,
+            created_at: owner_row
+                .try_get("created_at")
+                .map_err(|source| ServerError::DbQuery {
+                    context: "decode owner created_at",
+                    source,
+                })?,
+        }];
+
+        let member_rows = sqlx::query(
+            "SELECT m.doc_id, m.user_id, m.role, m.created_at,
+                    u.email, u.display_name, u.avatar_url, u.color_index
+             FROM doc_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.doc_id = ?1 AND m.user_id != ?2
+             ORDER BY m.created_at ASC",
+        )
+        .bind(&doc_id_str)
+        .bind(&owner_id_str)
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "list_doc_members rows",
+            source,
+        })?;
+
+        for row in member_rows {
+            out.push(row_to_doc_member_record(row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn upsert_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+        role: Role,
+        added_by: Uuid,
+    ) -> Result<DocMemberRecord, ServerError> {
+        if role == Role::Owner {
+            return Err(ServerError::InvalidInput {
+                code: "INVALID_ROLE",
+                message: "cannot assign owner role via document members; choose view, comment, suggest, or edit".to_owned(),
+            });
+        }
+        let doc = self
+            .get_doc_by_id(doc_id)
+            .await?
+            .ok_or_else(|| ServerError::DocNotFound(doc_id.to_string()))?;
+        if doc.trashed_at.is_some() {
+            return Err(ServerError::DocTrashed(doc_id.to_string()));
+        }
+        if doc.owner_id == user_id {
+            return Err(ServerError::InvalidInput {
+                code: "CANNOT_MODIFY_OWNER",
+                message: "cannot change the document owner's membership role".to_owned(),
+            });
+        }
+        if self.get_user_by_id(user_id).await?.is_none() {
+            return Err(ServerError::NotFound {
+                code: "USER_NOT_FOUND",
+                message: format!("user '{user_id}' was not found"),
+            });
+        }
+
+        let now = now_rfc3339_utc();
+        let res = sqlx::query(
+            "INSERT INTO doc_members (doc_id, user_id, role, added_by, created_at)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE EXISTS (SELECT 1 FROM docs d WHERE d.id = ?1 AND d.trashed_at IS NULL)
+             ON CONFLICT (doc_id, user_id) DO UPDATE SET
+                 role = excluded.role,
+                 added_by = excluded.added_by
+             WHERE EXISTS (SELECT 1 FROM docs d WHERE d.id = doc_members.doc_id AND d.trashed_at IS NULL)",
+        )
+        .bind(doc_id.to_string())
+        .bind(user_id.to_string())
+        .bind(role_to_db_str(role))
+        .bind(added_by.to_string())
+        .bind(&now)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "upsert_doc_member",
+            source,
+        })?;
+        if res.rows_affected() == 0 {
+            return Err(match self.get_doc_by_id(doc_id).await? {
+                Some(d) if d.trashed_at.is_some() => ServerError::DocTrashed(doc_id.to_string()),
+                None => ServerError::DocNotFound(doc_id.to_string()),
+                Some(_) => ServerError::DocTrashed(doc_id.to_string()),
+            });
+        }
+
+        self.fetch_single_doc_member(doc_id, user_id)
+            .await?
+            .ok_or_else(|| ServerError::NotFound {
+                code: "MEMBER_NOT_FOUND",
+                message: format!("member '{user_id}' not found after upsert"),
+            })
+    }
+
+    pub async fn update_doc_member_role(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+        role: Role,
+    ) -> Result<DocMemberRecord, ServerError> {
+        if role == Role::Owner {
+            return Err(ServerError::InvalidInput {
+                code: "INVALID_ROLE",
+                message: "cannot assign owner role via document members; choose view, comment, suggest, or edit".to_owned(),
+            });
+        }
+        let doc = self
+            .get_doc_by_id(doc_id)
+            .await?
+            .ok_or_else(|| ServerError::DocNotFound(doc_id.to_string()))?;
+        if doc.trashed_at.is_some() {
+            return Err(ServerError::DocTrashed(doc_id.to_string()));
+        }
+        if doc.owner_id == user_id {
+            return Err(ServerError::InvalidInput {
+                code: "CANNOT_MODIFY_OWNER",
+                message: "cannot change the document owner's membership role".to_owned(),
+            });
+        }
+
+        let res = sqlx::query(
+            "UPDATE doc_members
+             SET role = ?1
+             WHERE doc_id = ?2 AND user_id = ?3
+               AND EXISTS (SELECT 1 FROM docs d WHERE d.id = doc_members.doc_id AND d.trashed_at IS NULL)",
+        )
+        .bind(role_to_db_str(role))
+        .bind(doc_id.to_string())
+        .bind(user_id.to_string())
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "update_doc_member_role",
+            source,
+        })?;
+
+        if res.rows_affected() == 0 {
+            if let Some(d) = self.get_doc_by_id(doc_id).await? {
+                if d.trashed_at.is_some() {
+                    return Err(ServerError::DocTrashed(doc_id.to_string()));
+                }
+            } else {
+                return Err(ServerError::DocNotFound(doc_id.to_string()));
+            }
+            return Err(ServerError::NotFound {
+                code: "MEMBER_NOT_FOUND",
+                message: format!("member '{user_id}' is not a member of document '{doc_id}'"),
+            });
+        }
+
+        self.fetch_single_doc_member(doc_id, user_id)
+            .await?
+            .ok_or_else(|| ServerError::NotFound {
+                code: "MEMBER_NOT_FOUND",
+                message: format!("member '{user_id}' not found"),
+            })
+    }
+
+    pub async fn remove_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<bool, ServerError> {
+        let doc = self
+            .get_doc_by_id(doc_id)
+            .await?
+            .ok_or_else(|| ServerError::DocNotFound(doc_id.to_string()))?;
+        if doc.trashed_at.is_some() {
+            return Err(ServerError::DocTrashed(doc_id.to_string()));
+        }
+        if doc.owner_id == user_id {
+            return Err(ServerError::InvalidInput {
+                code: "CANNOT_REMOVE_OWNER",
+                message: "cannot remove the document owner from document access".to_owned(),
+            });
+        }
+
+        let res = sqlx::query(
+            "DELETE FROM doc_members
+             WHERE doc_id = ?1 AND user_id = ?2
+               AND EXISTS (SELECT 1 FROM docs d WHERE d.id = doc_members.doc_id AND d.trashed_at IS NULL)",
+        )
+        .bind(doc_id.to_string())
+        .bind(user_id.to_string())
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "remove_doc_member",
+            source,
+        })?;
+        if res.rows_affected() == 0 {
+            if let Some(d) = self.get_doc_by_id(doc_id).await? {
+                if d.trashed_at.is_some() {
+                    return Err(ServerError::DocTrashed(doc_id.to_string()));
+                }
+            } else {
+                return Err(ServerError::DocNotFound(doc_id.to_string()));
+            }
+        }
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn fetch_single_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<DocMemberRecord>, ServerError> {
+        let row = sqlx::query(
+            "SELECT m.doc_id, m.user_id, m.role, m.created_at,
+                    u.email, u.display_name, u.avatar_url, u.color_index
+             FROM doc_members m
+             JOIN users u ON u.id = m.user_id
+             WHERE m.doc_id = ?1 AND m.user_id = ?2",
+        )
+        .bind(doc_id.to_string())
+        .bind(user_id.to_string())
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "fetch_single_doc_member",
+            source,
+        })?;
+        row.map(row_to_doc_member_record).transpose()
+    }
+
+    pub async fn create_share_link(
+        &self,
+        input: CreateShareLinkInput,
+    ) -> Result<ShareLinkRecord, ServerError> {
+        if input.role == Role::Owner {
+            return Err(ServerError::InvalidInput {
+                code: "INVALID_ROLE",
+                message: "share links cannot grant owner access".to_owned(),
+            });
+        }
+        let doc = self
+            .get_doc_by_id(input.doc_id)
+            .await?
+            .ok_or_else(|| ServerError::DocNotFound(input.doc_id.to_string()))?;
+        if doc.trashed_at.is_some() {
+            return Err(ServerError::DocTrashed(input.doc_id.to_string()));
+        }
+        let id = Uuid::now_v7();
+        let now = now_rfc3339_utc();
+        let expires_str = input.expires_at.map(format_rfc3339_utc);
+
+        let res = sqlx::query(
+            "INSERT INTO share_links
+                (id, doc_id, label, token_hash, role, require_login, password_hash, expires_at, max_uses, use_count, created_by, created_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11
+             WHERE EXISTS (SELECT 1 FROM docs d WHERE d.id = ?2 AND d.trashed_at IS NULL)",
+        )
+        .bind(id.to_string())
+        .bind(input.doc_id.to_string())
+        .bind(&input.label)
+        .bind(&input.token_hash)
+        .bind(role_to_db_str(input.role))
+        .bind(i64::from(input.require_login))
+        .bind(&input.password_hash)
+        .bind(&expires_str)
+        .bind(input.max_uses.map(i64::from))
+        .bind(input.created_by.to_string())
+        .bind(&now)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "create_share_link",
+            source,
+        })?;
+        if res.rows_affected() == 0 {
+            return Err(match self.get_doc_by_id(input.doc_id).await? {
+                Some(d) if d.trashed_at.is_some() => {
+                    ServerError::DocTrashed(input.doc_id.to_string())
+                }
+                None => ServerError::DocNotFound(input.doc_id.to_string()),
+                Some(_) => ServerError::DocTrashed(input.doc_id.to_string()),
+            });
+        }
+
+        Ok(ShareLinkRecord {
+            id,
+            doc_id: input.doc_id,
+            label: input.label,
+            role: input.role,
+            require_login: input.require_login,
+            has_password: input.password_hash.is_some(),
+            expires_at: expires_str,
+            max_uses: input.max_uses,
+            use_count: 0,
+            created_by: input.created_by,
+            created_at: now,
+            revoked_at: None,
+        })
+    }
+
+    pub async fn list_share_links(
+        &self,
+        doc_id: Uuid,
+    ) -> Result<Vec<ShareLinkRecord>, ServerError> {
+        let rows = sqlx::query(
+            "SELECT id, doc_id, label, role, require_login, password_hash, expires_at,
+                    max_uses, use_count, created_by, created_at, revoked_at
+             FROM share_links
+             WHERE doc_id = ?1
+             ORDER BY created_at DESC",
+        )
+        .bind(doc_id.to_string())
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "list_share_links",
+            source,
+        })?;
+
+        rows.into_iter().map(row_to_share_link_record).collect()
+    }
+
+    pub async fn lookup_share_link_by_hash(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<ShareLinkLookup>, ServerError> {
+        let row = sqlx::query(
+            "SELECT l.id, l.doc_id, d.slug AS doc_slug, d.trashed_at AS doc_trashed_at,
+                    l.label, l.role, l.require_login, l.password_hash, l.expires_at,
+                    l.max_uses, l.use_count, l.revoked_at
+             FROM share_links l
+             JOIN docs d ON d.id = l.doc_id
+             WHERE l.token_hash = ?1",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "lookup_share_link_by_hash",
+            source,
+        })?;
+
+        row.map(row_to_share_link_lookup).transpose()
+    }
+
+    pub async fn lookup_share_link_by_id(
+        &self,
+        link_id: Uuid,
+    ) -> Result<Option<ShareLinkLookup>, ServerError> {
+        let row = sqlx::query(
+            "SELECT l.id, l.doc_id, d.slug AS doc_slug, d.trashed_at AS doc_trashed_at,
+                    l.label, l.role, l.require_login, l.password_hash, l.expires_at,
+                    l.max_uses, l.use_count, l.revoked_at
+             FROM share_links l
+             JOIN docs d ON d.id = l.doc_id
+             WHERE l.id = ?1",
+        )
+        .bind(link_id.to_string())
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "lookup_share_link_by_id",
+            source,
+        })?;
+
+        row.map(row_to_share_link_lookup).transpose()
+    }
+
+    pub async fn redeem_share_link_and_mint_grant(
+        &self,
+        link_id: Uuid,
+        grant_token_hash: &[u8],
+        anon_id: &str,
+        default_ttl_days: u64,
+    ) -> Result<Option<(ShareLinkLookup, OffsetDateTime)>, ServerError> {
+        let now_dt = OffsetDateTime::now_utc();
+        let now = format_rfc3339_utc(now_dt);
+        let link_id_str = link_id.to_string();
+
+        let mut tx = self
+            .write_pool
+            .begin()
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "redeem_share_link_and_mint_grant begin",
+                source,
+            })?;
+
+        let res = sqlx::query(
+            "UPDATE share_links
+             SET use_count = use_count + 1
+             WHERE id = ?1
+               AND revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > ?2)
+               AND (max_uses IS NULL OR use_count < max_uses)
+               AND EXISTS (
+                   SELECT 1 FROM docs d WHERE d.id = share_links.doc_id AND d.trashed_at IS NULL
+               )",
+        )
+        .bind(&link_id_str)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "redeem_share_link_and_mint_grant update",
+            source,
+        })?;
+
+        if res.rows_affected() == 0 {
+            return Ok(None);
+        }
+
+        let row = sqlx::query(
+            "SELECT l.id, l.doc_id, d.slug AS doc_slug, d.trashed_at AS doc_trashed_at,
+                    l.label, l.role, l.require_login, l.password_hash, l.expires_at,
+                    l.max_uses, l.use_count, l.revoked_at
+             FROM share_links l
+             JOIN docs d ON d.id = l.doc_id
+             WHERE l.id = ?1",
+        )
+        .bind(&link_id_str)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "redeem_share_link_and_mint_grant lookup",
+            source,
+        })?;
+
+        let Some(redeemed) = row.map(row_to_share_link_lookup).transpose()? else {
+            return Ok(None);
+        };
+
+        let grant_expires_at = redeemed
+            .expires_at
+            .unwrap_or_else(|| now_dt + TimeDuration::days(default_ttl_days as i64));
+        let grant_expires_str = format_rfc3339_utc(grant_expires_at);
+
+        sqlx::query(
+            "INSERT INTO share_link_grants (token_hash, share_link_id, doc_id, anon_id, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(grant_token_hash)
+        .bind(redeemed.id.to_string())
+        .bind(redeemed.doc_id.to_string())
+        .bind(anon_id)
+        .bind(&now)
+        .bind(&grant_expires_str)
+        .execute(&mut *tx)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "redeem_share_link_and_mint_grant insert grant",
+            source,
+        })?;
+
+        tx.commit().await.map_err(|source| ServerError::DbQuery {
+            context: "redeem_share_link_and_mint_grant commit",
+            source,
+        })?;
+
+        Ok(Some((redeemed, grant_expires_at)))
+    }
+
+    pub async fn revoke_share_link(
+        &self,
+        doc_id: Uuid,
+        link_id: Uuid,
+    ) -> Result<bool, ServerError> {
+        let now = now_rfc3339_utc();
+        let res = sqlx::query(
+            "UPDATE share_links
+             SET revoked_at = COALESCE(revoked_at, ?1)
+             WHERE id = ?2 AND doc_id = ?3
+               AND EXISTS (SELECT 1 FROM docs d WHERE d.id = share_links.doc_id AND d.trashed_at IS NULL)",
+        )
+        .bind(&now)
+        .bind(link_id.to_string())
+        .bind(doc_id.to_string())
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "revoke_share_link",
+            source,
+        })?;
+        if res.rows_affected() == 0 {
+            if let Some(d) = self.get_doc_by_id(doc_id).await? {
+                if d.trashed_at.is_some() {
+                    return Err(ServerError::DocTrashed(doc_id.to_string()));
+                }
+            }
+        }
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn lookup_share_link_grant_by_hash(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<ShareLinkGrantLookup>, ServerError> {
+        let row = sqlx::query(
+            "SELECT g.share_link_id, g.doc_id, g.anon_id, g.expires_at AS grant_expires_at,
+                    d.trashed_at AS doc_trashed_at,
+                    l.label, l.role, l.require_login, l.expires_at AS link_expires_at, l.revoked_at
+             FROM share_link_grants g
+             JOIN share_links l ON l.id = g.share_link_id
+             JOIN docs d ON d.id = g.doc_id
+             WHERE g.token_hash = ?1",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "lookup_share_link_grant_by_hash",
+            source,
+        })?;
+
+        row.map(row_to_share_link_grant_lookup).transpose()
+    }
+
+    // ---- Audit Logs ----
+
+    pub async fn insert_audit_log(&self, entry: NewAuditLog) -> Result<i64, ServerError> {
+        let now = now_rfc3339_utc();
+        let meta_str = serde_json::to_string(&entry.metadata).unwrap_or_else(|_| "{}".to_owned());
+        let res = sqlx::query(
+            "INSERT INTO audit_logs
+                (occurred_at, actor_user_id, actor_link_id, actor_anon_id, ip_addr, user_agent, doc_id, action, metadata)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )
+        .bind(&now)
+        .bind(entry.actor_user_id.map(|u| u.to_string()))
+        .bind(entry.actor_link_id.map(|u| u.to_string()))
+        .bind(entry.actor_anon_id.as_deref())
+        .bind(entry.ip_addr.as_deref())
+        .bind(entry.user_agent.as_deref())
+        .bind(entry.doc_id.map(|u| u.to_string()))
+        .bind(&entry.action)
+        .bind(&meta_str)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|source| ServerError::DbQuery {
+            context: "insert_audit_log",
+            source,
+        })?;
+        Ok(res.last_insert_rowid())
+    }
+
+    pub async fn list_audit_logs(
+        &self,
+        query: &AuditLogQuery,
+    ) -> Result<AuditLogPage, ServerError> {
+        let limit = clamp_audit_limit(query.limit);
+        let offset = i64::from(query.offset);
+        let doc_id_str = query.doc_id.map(|u| u.to_string());
+        let action_filter = query
+            .action
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let mut count_qb: QueryBuilder<'_, Sqlite> =
+            QueryBuilder::new("SELECT COUNT(*) FROM audit_logs a WHERE 1=1 ");
+        if let Some(did) = doc_id_str.as_deref() {
+            count_qb.push(" AND a.doc_id = ");
+            count_qb.push_bind(did);
+        }
+        if let Some(act) = action_filter {
+            count_qb.push(" AND a.action = ");
+            count_qb.push_bind(act);
+        }
+        let total: i64 = count_qb
+            .build_query_scalar()
+            .fetch_one(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "list_audit_logs count",
+                source,
+            })?;
+
+        let mut list_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
+            "SELECT a.id, a.occurred_at, a.actor_user_id, u.email AS actor_email,
+                    u.display_name AS actor_display_name, a.actor_link_id, a.actor_anon_id,
+                    a.ip_addr, a.user_agent, a.doc_id, a.action, a.metadata
+             FROM audit_logs a
+             LEFT JOIN users u ON u.id = a.actor_user_id
+             WHERE 1=1 ",
+        );
+        if let Some(did) = doc_id_str.as_deref() {
+            list_qb.push(" AND a.doc_id = ");
+            list_qb.push_bind(did);
+        }
+        if let Some(act) = action_filter {
+            list_qb.push(" AND a.action = ");
+            list_qb.push_bind(act);
+        }
+        list_qb.push(" ORDER BY a.occurred_at DESC, a.id DESC LIMIT ");
+        list_qb.push_bind(limit);
+        list_qb.push(" OFFSET ");
+        list_qb.push_bind(offset);
+
+        let rows = list_qb
+            .build()
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(|source| ServerError::DbQuery {
+                context: "list_audit_logs select",
+                source,
+            })?;
+
+        let items = rows
+            .into_iter()
+            .map(row_to_audit_log_entry)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(AuditLogPage { items, total })
+    }
+
+    // ---- CRDT Room State ----
 
     pub async fn load_room_state(&self, doc_id: Uuid) -> Result<LoadedRoomState, ServerError> {
         let id_str = doc_id.to_string();
@@ -845,11 +2174,20 @@ fn append_sqlite_filters<'a>(
     tag: Option<&'a str>,
     fts_expr: Option<&'a str>,
     trash_q: Option<&'a str>,
+    user_id: Option<&'a str>,
 ) {
     if status == DocStatusFilter::Trash {
         qb.push(" WHERE d.trashed_at IS NOT NULL ");
     } else {
         qb.push(" WHERE d.trashed_at IS NULL ");
+    }
+
+    if let Some(uid) = user_id {
+        qb.push(" AND (d.owner_id = ");
+        qb.push_bind(uid);
+        qb.push(" OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = ");
+        qb.push_bind(uid);
+        qb.push(")) ");
     }
 
     if let Some(review_status) = status.review_status_filter() {
@@ -877,15 +2215,78 @@ fn append_sqlite_filters<'a>(
     }
 }
 
-fn row_to_doc_record(row: sqlx::sqlite::SqliteRow) -> Result<DocRecord, ServerError> {
+fn parse_uuid_str(raw: &str, context: &'static str) -> Result<Uuid, ServerError> {
+    Uuid::parse_str(raw).map_err(|err| ServerError::DbQuery {
+        context,
+        source: sqlx::Error::Decode(Box::new(err)),
+    })
+}
+
+fn row_to_user_record(row: SqliteRow) -> Result<UserRecord, ServerError> {
+    let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
+        context: "decode user id",
+        source,
+    })?;
+    let color_index: i64 = row
+        .try_get("color_index")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode user color_index",
+            source,
+        })?;
+    let is_admin: i64 =
+        row.try_get("is_instance_admin")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user is_instance_admin",
+                source,
+            })?;
+    Ok(UserRecord {
+        id: parse_uuid_str(&id_str, "decode user id uuid")?,
+        email: row
+            .try_get("email")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user email",
+                source,
+            })?,
+        display_name: row
+            .try_get("display_name")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user display_name",
+                source,
+            })?,
+        avatar_url: row
+            .try_get("avatar_url")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user avatar_url",
+                source,
+            })?,
+        color_index: color_index as i16,
+        is_instance_admin: is_admin != 0,
+        oidc_issuer: row
+            .try_get("oidc_issuer")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user oidc_issuer",
+                source,
+            })?,
+        oidc_subject: row
+            .try_get("oidc_subject")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode user oidc_subject",
+                source,
+            })?,
+    })
+}
+
+fn row_to_doc_record(row: SqliteRow) -> Result<DocRecord, ServerError> {
     let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
         context: "decode doc id",
         source,
     })?;
-    let id = Uuid::parse_str(&id_str).map_err(|err| ServerError::DbQuery {
-        context: "decode doc id uuid",
-        source: sqlx::Error::Decode(Box::new(err)),
-    })?;
+    let owner_id_str: String = row
+        .try_get("owner_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode doc owner_id",
+            source,
+        })?;
     let tags_raw: String = row.try_get("tags").map_err(|source| ServerError::DbQuery {
         context: "decode doc tags",
         source,
@@ -921,7 +2322,7 @@ fn row_to_doc_record(row: sqlx::sqlite::SqliteRow) -> Result<DocRecord, ServerEr
             })?;
 
     Ok(DocRecord {
-        id,
+        id: parse_uuid_str(&id_str, "decode doc id uuid")?,
         slug: row.try_get("slug").map_err(|source| ServerError::DbQuery {
             context: "decode slug",
             source,
@@ -948,6 +2349,7 @@ fn row_to_doc_record(row: sqlx::sqlite::SqliteRow) -> Result<DocRecord, ServerEr
         open_suggestions_count: open_suggestions_count as i32,
         open_comments_count: open_comments_count as i32,
         excerpt: make_excerpt(&content_md),
+        owner_id: parse_uuid_str(&owner_id_str, "decode owner_id uuid")?,
         owner_name: row
             .try_get("owner_name")
             .map_err(|source| ServerError::DbQuery {
@@ -955,6 +2357,13 @@ fn row_to_doc_record(row: sqlx::sqlite::SqliteRow) -> Result<DocRecord, ServerEr
                 source,
             })?,
         owner_color_index: owner_color_index as i16,
+        effective_role: row
+            .try_get::<Option<String>, _>("effective_role")
+            .ok()
+            .flatten()
+            .as_deref()
+            .map(parse_db_role)
+            .transpose()?,
         created_at: row
             .try_get("created_at")
             .map_err(|source| ServerError::DbQuery {
@@ -973,6 +2382,395 @@ fn row_to_doc_record(row: sqlx::sqlite::SqliteRow) -> Result<DocRecord, ServerEr
                 context: "decode trashed_at",
                 source,
             })?,
+    })
+}
+
+fn row_to_doc_member_record(row: SqliteRow) -> Result<DocMemberRecord, ServerError> {
+    let doc_id_str: String = row
+        .try_get("doc_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode member doc_id",
+            source,
+        })?;
+    let user_id_str: String = row
+        .try_get("user_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode member user_id",
+            source,
+        })?;
+    let role_raw: String = row.try_get("role").map_err(|source| ServerError::DbQuery {
+        context: "decode member role",
+        source,
+    })?;
+    let color_index: i64 = row
+        .try_get("color_index")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode member color_index",
+            source,
+        })?;
+    Ok(DocMemberRecord {
+        doc_id: parse_uuid_str(&doc_id_str, "decode member doc_id uuid")?,
+        user_id: parse_uuid_str(&user_id_str, "decode member user_id uuid")?,
+        email: row
+            .try_get("email")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode member email",
+                source,
+            })?,
+        display_name: row
+            .try_get("display_name")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode member display_name",
+                source,
+            })?,
+        avatar_url: row
+            .try_get("avatar_url")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode member avatar_url",
+                source,
+            })?,
+        color_index: color_index as i16,
+        role: parse_db_role(&role_raw)?,
+        is_owner: false,
+        created_at: row
+            .try_get("created_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode member created_at",
+                source,
+            })?,
+    })
+}
+
+fn row_to_share_link_record(row: SqliteRow) -> Result<ShareLinkRecord, ServerError> {
+    let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
+        context: "decode share_link id",
+        source,
+    })?;
+    let doc_id_str: String = row
+        .try_get("doc_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode share_link doc_id",
+            source,
+        })?;
+    let created_by_str: String =
+        row.try_get("created_by")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link created_by",
+                source,
+            })?;
+    let role_raw: String = row.try_get("role").map_err(|source| ServerError::DbQuery {
+        context: "decode share_link role",
+        source,
+    })?;
+    let req_login: i64 = row
+        .try_get("require_login")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode share_link require_login",
+            source,
+        })?;
+    let password_hash: Option<String> =
+        row.try_get("password_hash")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link password_hash",
+                source,
+            })?;
+    let max_uses: Option<i64> = row
+        .try_get("max_uses")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode share_link max_uses",
+            source,
+        })?;
+    let use_count: i64 = row
+        .try_get("use_count")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode share_link use_count",
+            source,
+        })?;
+    Ok(ShareLinkRecord {
+        id: parse_uuid_str(&id_str, "decode share_link id uuid")?,
+        doc_id: parse_uuid_str(&doc_id_str, "decode share_link doc_id uuid")?,
+        label: row
+            .try_get("label")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link label",
+                source,
+            })?,
+        role: parse_db_role(&role_raw)?,
+        require_login: req_login != 0,
+        has_password: password_hash.is_some(),
+        expires_at: row
+            .try_get("expires_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link expires_at",
+                source,
+            })?,
+        max_uses: max_uses.map(|v| v as i32),
+        use_count: use_count as i32,
+        created_by: parse_uuid_str(&created_by_str, "decode share_link created_by uuid")?,
+        created_at: row
+            .try_get("created_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link created_at",
+                source,
+            })?,
+        revoked_at: row
+            .try_get("revoked_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode share_link revoked_at",
+                source,
+            })?,
+    })
+}
+
+fn row_to_share_link_lookup(row: SqliteRow) -> Result<ShareLinkLookup, ServerError> {
+    let id_str: String = row.try_get("id").map_err(|source| ServerError::DbQuery {
+        context: "decode lookup id",
+        source,
+    })?;
+    let doc_id_str: String = row
+        .try_get("doc_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode lookup doc_id",
+            source,
+        })?;
+    let doc_trashed_at: Option<String> =
+        row.try_get("doc_trashed_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup doc_trashed_at",
+                source,
+            })?;
+    let role_raw: String = row.try_get("role").map_err(|source| ServerError::DbQuery {
+        context: "decode lookup role",
+        source,
+    })?;
+    let req_login: i64 = row
+        .try_get("require_login")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode lookup require_login",
+            source,
+        })?;
+    let expires_raw: Option<String> =
+        row.try_get("expires_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup expires_at",
+                source,
+            })?;
+    let revoked_raw: Option<String> =
+        row.try_get("revoked_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup revoked_at",
+                source,
+            })?;
+    let max_uses: Option<i64> = row
+        .try_get("max_uses")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode lookup max_uses",
+            source,
+        })?;
+    let use_count: i64 = row
+        .try_get("use_count")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode lookup use_count",
+            source,
+        })?;
+
+    Ok(ShareLinkLookup {
+        id: parse_uuid_str(&id_str, "decode lookup id uuid")?,
+        doc_id: parse_uuid_str(&doc_id_str, "decode lookup doc_id uuid")?,
+        doc_slug: row
+            .try_get("doc_slug")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup doc_slug",
+                source,
+            })?,
+        doc_trashed: doc_trashed_at.is_some(),
+        label: row
+            .try_get("label")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup label",
+                source,
+            })?,
+        role: parse_db_role(&role_raw)?,
+        require_login: req_login != 0,
+        password_hash: row
+            .try_get("password_hash")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode lookup password_hash",
+                source,
+            })?,
+        expires_at: expires_raw.as_deref().map(parse_rfc3339_utc).transpose()?,
+        max_uses: max_uses.map(|v| v as i32),
+        use_count: use_count as i32,
+        revoked_at: revoked_raw.as_deref().map(parse_rfc3339_utc).transpose()?,
+    })
+}
+
+fn row_to_share_link_grant_lookup(row: SqliteRow) -> Result<ShareLinkGrantLookup, ServerError> {
+    let share_link_id_str: String =
+        row.try_get("share_link_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant share_link_id",
+                source,
+            })?;
+    let doc_id_str: String = row
+        .try_get("doc_id")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode grant doc_id",
+            source,
+        })?;
+    let doc_trashed_at: Option<String> =
+        row.try_get("doc_trashed_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant doc_trashed_at",
+                source,
+            })?;
+    let role_raw: String = row.try_get("role").map_err(|source| ServerError::DbQuery {
+        context: "decode grant role",
+        source,
+    })?;
+    let req_login: i64 = row
+        .try_get("require_login")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode grant require_login",
+            source,
+        })?;
+    let grant_expires_raw: Option<String> =
+        row.try_get("grant_expires_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant expires_at",
+                source,
+            })?;
+    let link_expires_raw: Option<String> =
+        row.try_get("link_expires_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant link_expires_at",
+                source,
+            })?;
+    let revoked_raw: Option<String> =
+        row.try_get("revoked_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant revoked_at",
+                source,
+            })?;
+
+    Ok(ShareLinkGrantLookup {
+        share_link_id: parse_uuid_str(&share_link_id_str, "decode grant share_link_id uuid")?,
+        doc_id: parse_uuid_str(&doc_id_str, "decode grant doc_id uuid")?,
+        doc_trashed: doc_trashed_at.is_some(),
+        anon_id: row
+            .try_get("anon_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant anon_id",
+                source,
+            })?,
+        grant_expires_at: grant_expires_raw
+            .as_deref()
+            .map(parse_rfc3339_utc)
+            .transpose()?,
+        label: row
+            .try_get("label")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode grant label",
+                source,
+            })?,
+        role: parse_db_role(&role_raw)?,
+        require_login: req_login != 0,
+        link_expires_at: link_expires_raw
+            .as_deref()
+            .map(parse_rfc3339_utc)
+            .transpose()?,
+        revoked_at: revoked_raw.as_deref().map(parse_rfc3339_utc).transpose()?,
+    })
+}
+
+fn row_to_audit_log_entry(row: SqliteRow) -> Result<AuditLogEntry, ServerError> {
+    let actor_user_raw: Option<String> =
+        row.try_get("actor_user_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit actor_user_id",
+                source,
+            })?;
+    let actor_link_raw: Option<String> =
+        row.try_get("actor_link_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit actor_link_id",
+                source,
+            })?;
+    let doc_id_raw: Option<String> =
+        row.try_get("doc_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit doc_id",
+                source,
+            })?;
+    let meta_raw: String = row
+        .try_get("metadata")
+        .map_err(|source| ServerError::DbQuery {
+            context: "decode audit metadata",
+            source,
+        })?;
+    let metadata: JsonValue =
+        serde_json::from_str(&meta_raw).unwrap_or_else(|_| JsonValue::Object(Default::default()));
+
+    Ok(AuditLogEntry {
+        id: row.try_get("id").map_err(|source| ServerError::DbQuery {
+            context: "decode audit id",
+            source,
+        })?,
+        occurred_at: row
+            .try_get("occurred_at")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit occurred_at",
+                source,
+            })?,
+        actor_user_id: actor_user_raw
+            .as_deref()
+            .map(|s| parse_uuid_str(s, "decode audit actor_user_id uuid"))
+            .transpose()?,
+        actor_email: row
+            .try_get("actor_email")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit actor_email",
+                source,
+            })?,
+        actor_display_name: row.try_get("actor_display_name").map_err(|source| {
+            ServerError::DbQuery {
+                context: "decode audit actor_display_name",
+                source,
+            }
+        })?,
+        actor_link_id: actor_link_raw
+            .as_deref()
+            .map(|s| parse_uuid_str(s, "decode audit actor_link_id uuid"))
+            .transpose()?,
+        actor_anon_id: row
+            .try_get("actor_anon_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit actor_anon_id",
+                source,
+            })?,
+        ip_addr: row
+            .try_get("ip_addr")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit ip_addr",
+                source,
+            })?,
+        user_agent: row
+            .try_get("user_agent")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit user_agent",
+                source,
+            })?,
+        doc_id: doc_id_raw
+            .as_deref()
+            .map(|s| parse_uuid_str(s, "decode audit doc_id uuid"))
+            .transpose()?,
+        action: row
+            .try_get("action")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode audit action",
+                source,
+            })?,
+        metadata,
     })
 }
 

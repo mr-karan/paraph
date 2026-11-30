@@ -21,7 +21,8 @@ use paraph_server::{build_app, build_app_with_hub, Config, DbStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-async fn spawn_test_server_with_config(cfg: Config) -> SocketAddr {
+async fn spawn_test_server_with_config(mut cfg: Config) -> SocketAddr {
+    cfg.auth.dev_open_access = true;
     let store = DbStore::connect("sqlite::memory:")
         .await
         .expect("connect in-memory sqlite");
@@ -31,7 +32,11 @@ async fn spawn_test_server_with_config(cfg: Config) -> SocketAddr {
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
     });
     addr
 }
@@ -508,7 +513,8 @@ async fn cumulative_max_doc_bytes_closes_with_1009_without_corrupting_doc() {
 
 #[tokio::test]
 async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
-    let cfg = Config::default();
+    let mut cfg = Config::default();
+    cfg.auth.dev_open_access = true;
     let store = DbStore::connect("sqlite::memory:")
         .await
         .expect("connect in-memory sqlite");
@@ -525,7 +531,11 @@ async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
         .expect("bind ephemeral port");
     let addr = listener.local_addr().expect("local_addr");
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
     });
 
     assert_eq!(hub.active_room_count(), 0);

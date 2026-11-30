@@ -135,6 +135,7 @@ async function startParaphServer(dbUrl, label) {
       PARAPH__SERVER__LISTEN: "127.0.0.1:0",
       PARAPH__DB__URL: dbUrl,
       PARAPH__CRDT__COMPACT_INTERVAL_SECS: "5",
+      PARAPH__AUTH__DEV_OPEN_ACCESS: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

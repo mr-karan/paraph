@@ -91,6 +91,7 @@ async function startParaphServer() {
       ...process.env,
       PARAPH__SERVER__LISTEN: "127.0.0.1:0",
       PARAPH__DB__URL: `sqlite://${join(scratchDir, "paraph.db")}`,
+      PARAPH__AUTH__DEV_OPEN_ACCESS: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

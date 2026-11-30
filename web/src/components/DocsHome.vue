@@ -2,6 +2,7 @@
 import {
   Check,
   FileText,
+  LogOut,
   Moon,
   Pencil,
   Plus,
@@ -32,10 +33,13 @@ import {
   trashDoc,
   updateDocMeta,
 } from "../api/client";
+import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 
 const router = useRouter();
+const auth = useAuthStore();
 const session = useDocSessionStore();
+const signingOut = ref<boolean>(false);
 
 const PAGE_SIZE = 50;
 
@@ -65,6 +69,21 @@ const tagSaving = ref<boolean>(false);
 
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let fetchSequence = 0;
+let isMounted = true;
+
+function canEditDoc(doc: DocRecord): boolean {
+  if (auth.devOpenAccess) {
+    return true;
+  }
+  return doc.effectiveRole === "edit" || doc.effectiveRole === "owner";
+}
+
+function canManageDoc(doc: DocRecord): boolean {
+  if (auth.devOpenAccess) {
+    return true;
+  }
+  return doc.effectiveRole === "owner";
+}
 
 const STATUS_TABS: ReadonlyArray<{
   value: DocStatusFilter;
@@ -95,6 +114,26 @@ const hasActiveFilters = computed(
     selectedTag.value.length > 0 ||
     statusFilter.value !== "all",
 );
+
+const showSignedInAccount = computed(
+  () => !auth.devOpenAccess && auth.authenticated && auth.user !== null,
+);
+
+async function handleSignOut(): Promise<void> {
+  if (signingOut.value) {
+    return;
+  }
+  signingOut.value = true;
+  errorMessage.value = null;
+  try {
+    await auth.signOut();
+    await router.push({ name: "login" });
+  } catch (err) {
+    errorMessage.value = formatError(err);
+  } finally {
+    signingOut.value = false;
+  }
+}
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
@@ -137,6 +176,10 @@ async function loadDocs(): Promise<void> {
     if (seq !== fetchSequence) {
       return;
     }
+    if (err instanceof ApiClientError && err.status === 401) {
+      await router.replace({ name: "login", query: { next: "/" } });
+      return;
+    }
     errorMessage.value = formatError(err);
   } finally {
     if (seq === fetchSequence) {
@@ -170,6 +213,10 @@ async function loadMoreDocs(): Promise<void> {
     errorMessage.value = null;
   } catch (err) {
     if (seq !== fetchSequence) {
+      return;
+    }
+    if (err instanceof ApiClientError && err.status === 401) {
+      await router.replace({ name: "login", query: { next: "/" } });
       return;
     }
     errorMessage.value = formatError(err);
@@ -253,7 +300,9 @@ async function handleCreateDoc(): Promise<void> {
   errorMessage.value = null;
   try {
     const created = await createDoc({ title: "Untitled" });
-    await router.push({ name: "document", params: { slug: created.slug } });
+    if (isMounted) {
+      await router.push({ name: "document", params: { slug: created.slug } });
+    }
   } catch (err) {
     errorMessage.value = formatError(err);
   } finally {
@@ -278,12 +327,18 @@ function setRenameInputEl(el: unknown): void {
 }
 
 async function startRename(doc: DocRecord): Promise<void> {
+  if (!canEditDoc(doc)) {
+    return;
+  }
   openTagPopoverDocId.value = null;
   renamingDocId.value = doc.id;
   renameDraft.value = doc.title;
   renameCancelled = false;
   renameSaving = false;
   await nextTick();
+  if (!isMounted) {
+    return;
+  }
   renameInputRef.value?.focus();
   renameInputRef.value?.select();
 }
@@ -307,18 +362,28 @@ async function commitRename(doc: DocRecord): Promise<void> {
   errorMessage.value = null;
   try {
     const updated = await updateDocMeta(doc.id, { title: trimmed });
+    if (!isMounted) {
+      return;
+    }
     docs.value = docs.value.map((item) =>
       item.id === updated.id ? updated : item,
     );
   } catch (err) {
-    errorMessage.value = formatError(err);
+    if (isMounted) {
+      errorMessage.value = formatError(err);
+    }
   } finally {
-    renameSaving = false;
+    if (isMounted) {
+      renameSaving = false;
+    }
   }
 }
 
 function handleTagPopoverOpen(doc: DocRecord, open: boolean): void {
   if (open) {
+    if (!canEditDoc(doc)) {
+      return;
+    }
     renamingDocId.value = null;
     openTagPopoverDocId.value = doc.id;
     newTagDraft.value = "";
@@ -333,7 +398,7 @@ function normalizeTagDraft(raw: string): string {
 }
 
 async function addTagToDoc(doc: DocRecord): Promise<void> {
-  if (tagSaving.value) {
+  if (tagSaving.value || !canEditDoc(doc)) {
     return;
   }
   const cleaned = normalizeTagDraft(newTagDraft.value);
@@ -349,20 +414,27 @@ async function addTagToDoc(doc: DocRecord): Promise<void> {
   errorMessage.value = null;
   try {
     const updated = await updateDocMeta(doc.id, { tags: nextTags });
+    if (!isMounted) {
+      return;
+    }
     docs.value = docs.value.map((item) =>
       item.id === updated.id ? updated : item,
     );
     newTagDraft.value = "";
     await loadDocs();
   } catch (err) {
-    errorMessage.value = formatError(err);
+    if (isMounted) {
+      errorMessage.value = formatError(err);
+    }
   } finally {
-    tagSaving.value = false;
+    if (isMounted) {
+      tagSaving.value = false;
+    }
   }
 }
 
 async function removeTagFromDoc(doc: DocRecord, tagToRemove: string): Promise<void> {
-  if (tagSaving.value) {
+  if (tagSaving.value || !canEditDoc(doc)) {
     return;
   }
   const nextTags = doc.tags.filter((tag) => tag !== tagToRemove);
@@ -370,34 +442,57 @@ async function removeTagFromDoc(doc: DocRecord, tagToRemove: string): Promise<vo
   errorMessage.value = null;
   try {
     const updated = await updateDocMeta(doc.id, { tags: nextTags });
+    if (!isMounted) {
+      return;
+    }
     docs.value = docs.value.map((item) =>
       item.id === updated.id ? updated : item,
     );
     await loadDocs();
   } catch (err) {
-    errorMessage.value = formatError(err);
+    if (isMounted) {
+      errorMessage.value = formatError(err);
+    }
   } finally {
-    tagSaving.value = false;
+    if (isMounted) {
+      tagSaving.value = false;
+    }
   }
 }
 
 async function handleTrashDoc(doc: DocRecord): Promise<void> {
+  if (!canManageDoc(doc)) {
+    return;
+  }
   errorMessage.value = null;
   try {
     await trashDoc(doc.id);
+    if (!isMounted) {
+      return;
+    }
     await loadDocs();
   } catch (err) {
-    errorMessage.value = formatError(err);
+    if (isMounted) {
+      errorMessage.value = formatError(err);
+    }
   }
 }
 
 async function handleRestoreDoc(doc: DocRecord): Promise<void> {
+  if (!canManageDoc(doc)) {
+    return;
+  }
   errorMessage.value = null;
   try {
     await restoreDoc(doc.id);
+    if (!isMounted) {
+      return;
+    }
     await loadDocs();
   } catch (err) {
-    errorMessage.value = formatError(err);
+    if (isMounted) {
+      errorMessage.value = formatError(err);
+    }
   }
 }
 
@@ -528,6 +623,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  isMounted = false;
   window.removeEventListener("keydown", handleGlobalKeydown);
   if (searchDebounceTimer !== null) {
     clearTimeout(searchDebounceTimer);
@@ -599,6 +695,31 @@ onBeforeUnmount(() => {
           <Sun v-else :size="14" />
           <span>{{ session.theme === "light" ? "Light" : "Dark" }}</span>
         </button>
+
+        <template v-if="showSignedInAccount && auth.user">
+          <span
+            class="user-account-pill"
+            :title="auth.user.email"
+            data-testid="header-user-badge"
+          >
+            <span
+              :class="['avatar', 'user-pill-avatar', slotClass(auth.user.colorIndex)]"
+            >
+              {{ initialsFor(auth.user.displayName) }}
+            </span>
+            <span class="user-pill-name">{{ auth.user.displayName }}</span>
+          </span>
+          <button
+            type="button"
+            class="btn"
+            :disabled="signingOut"
+            data-testid="btn-sign-out"
+            @click="handleSignOut"
+          >
+            <LogOut :size="14" />
+            <span>Sign out</span>
+          </button>
+        </template>
       </div>
     </header>
 
@@ -778,6 +899,7 @@ onBeforeUnmount(() => {
             <div class="doc-col-actions" @click.stop>
               <template v-if="doc.trashedAt === null">
                 <button
+                  v-if="canEditDoc(doc)"
                   type="button"
                   class="row-action-btn"
                   title="Rename"
@@ -789,6 +911,7 @@ onBeforeUnmount(() => {
                 </button>
 
                 <PopoverRoot
+                  v-if="canEditDoc(doc)"
                   :open="openTagPopoverDocId === doc.id"
                   @update:open="(open) => handleTagPopoverOpen(doc, open)"
                 >
@@ -858,6 +981,7 @@ onBeforeUnmount(() => {
                 </PopoverRoot>
 
                 <button
+                  v-if="canManageDoc(doc)"
                   type="button"
                   class="row-action-btn row-action-danger"
                   title="Move to trash"
@@ -869,7 +993,7 @@ onBeforeUnmount(() => {
                 </button>
               </template>
 
-              <template v-else>
+              <template v-else-if="canManageDoc(doc)">
                 <button
                   type="button"
                   class="btn"

@@ -24,3 +24,6 @@ sha2.workspace = true
 sqlx.workspace = true
 uuid.workspace = true
 time.workspace = true
+openidconnect.workspace = true
+argon2.workspace = true
+rand.workspace = true

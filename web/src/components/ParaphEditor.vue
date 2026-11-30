@@ -12,9 +12,10 @@ import {
   undo,
 } from "loro-prosemirror";
 import type { EditorState } from "prosemirror-state";
-import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
+  ApiClientError,
   DocCollabClient,
   type DocEventMessage,
   getDoc,
@@ -24,6 +25,7 @@ import {
   createParaphEditorExtensions,
   type SuggestModeController,
 } from "../editor/extensions";
+import { useAuthStore } from "../stores/auth";
 import {
   clampModeForRole,
   type SyncErrorInfo,
@@ -35,6 +37,7 @@ import type {
 } from "../wasm/bridge";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
+import ShareDialog from "./ShareDialog.vue";
 
 export interface ParaphTestHook {
   readonly editor: Editor;
@@ -51,6 +54,7 @@ export interface ParaphTestHook {
   getRole: () => DocRole;
   getMode: () => EditorInteractionMode;
   getSyncError: () => SyncErrorInfo | null;
+  getAccessRevoked: () => boolean;
   setOffline: (offline: boolean) => void;
   triggerUndo: () => boolean;
   triggerRedo: () => boolean;
@@ -75,12 +79,17 @@ declare global {
 }
 
 const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
 const session = useDocSessionStore();
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
+const shareDialogOpen = ref<boolean>(false);
 let collabClient: DocCollabClient | null = null;
 let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
+let mountSequence = 0;
+let isUnmounted = false;
 
 function parseRole(raw: unknown): DocRole {
   if (
@@ -93,6 +102,16 @@ function parseRole(raw: unknown): DocRole {
     return raw;
   }
   return "edit";
+}
+
+function defaultModeForRole(role: DocRole): EditorInteractionMode {
+  if (role === "edit" || role === "owner") {
+    return "editing";
+  }
+  if (role === "suggest") {
+    return "suggesting";
+  }
+  return "viewing";
 }
 
 function parseColorIndex(raw: unknown, fallbackName: string): number {
@@ -109,6 +128,10 @@ function parseColorIndex(raw: unknown, fallbackName: string): number {
   return hash % 8;
 }
 
+function isSessionLocked(): boolean {
+  return session.docTrashed || session.accessRevoked || session.accessDenied;
+}
+
 function refreshUndoRedoFlags(ed: { state: EditorState }): void {
   session.canUndo = canUndo(ed.state);
   session.canRedo = canRedo(ed.state);
@@ -116,14 +139,14 @@ function refreshUndoRedoFlags(ed: { state: EditorState }): void {
 
 function syncEditorEditable(): void {
   const nextEditable =
-    session.isHydrated && session.mode !== "viewing" && !session.docTrashed;
+    session.isHydrated && session.mode !== "viewing" && !isSessionLocked();
   editorRef.value?.setEditable(nextEditable);
 }
 
 async function loadDocMetadata(slug: string, token: number): Promise<void> {
   try {
     const record = await getDoc(slug);
-    if (token !== metadataRequestToken) {
+    if (token !== metadataRequestToken || isUnmounted) {
       return;
     }
     session.applyDocRecord(record);
@@ -133,48 +156,137 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
       syncEditorEditable();
     }
   } catch (err) {
-    if (token !== metadataRequestToken) {
+    if (token !== metadataRequestToken || isUnmounted) {
       return;
+    }
+    if (err instanceof ApiClientError) {
+      if (err.status === 401) {
+        void router.replace({
+          name: "login",
+          query: { next: route.fullPath },
+        });
+        return;
+      }
+      if (err.status === 403) {
+        session.accessDenied = true;
+        session.connectionStatus = "offline";
+        syncEditorEditable();
+        return;
+      }
     }
     console.warn(`Unable to load document metadata for '${slug}':`, err);
   }
 }
 
-function mountDocumentSession(resetSeed?: {
+async function mountDocumentSession(resetSeed?: {
   snapshotBytes: Uint8Array;
   snapshotEpoch: number;
   restoreEpoch: number;
-}): void {
+}): Promise<void> {
   teardownSession();
+  const seq = ++mountSequence;
+  shareDialogOpen.value = false;
 
   const slug =
     typeof route.params["slug"] === "string" && route.params["slug"].length > 0
       ? route.params["slug"]
       : "spike";
-  const rawName = route.query["name"];
-  const userName =
-    typeof rawName === "string" && rawName.trim().length > 0
-      ? rawName.trim()
-      : "Alice";
-  const userRole = parseRole(route.query["role"]);
-  const userColor = parseColorIndex(route.query["color"], userName);
-  const initialMode: EditorInteractionMode =
-    userRole === "edit" || userRole === "owner"
-      ? "editing"
-      : userRole === "suggest"
-        ? "suggesting"
-        : "viewing";
 
   const token = ++metadataRequestToken;
   session.resetDocMetadata(slug);
   document.title = `${slug} · Paraph`;
+  session.isHydrated = false;
+  session.simulateOffline = false;
+  session.syncError = null;
+
+  try {
+    await auth.loadMe();
+  } catch {
+    // Continue with current auth state if auth/me is transiently unreachable.
+  }
+  if (seq !== mountSequence || isUnmounted) {
+    return;
+  }
+
+  let userName: string;
+  let userRole: DocRole;
+  let userColor: number;
+  let initialMode: EditorInteractionMode;
+  const devOpenAccess = auth.devOpenAccess;
+
+  if (devOpenAccess) {
+    const rawName = route.query["name"];
+    userName =
+      typeof rawName === "string" && rawName.trim().length > 0
+        ? rawName.trim()
+        : "Alice";
+    userRole = parseRole(route.query["role"]);
+    userColor = parseColorIndex(route.query["color"], userName);
+    initialMode = defaultModeForRole(userRole);
+  } else {
+    try {
+      const record = await getDoc(slug);
+      if (seq !== mountSequence || isUnmounted) {
+        return;
+      }
+      session.applyDocRecord(record);
+      document.title = `${record.title} · Paraph`;
+      userRole = record.effectiveRole ?? "view";
+      initialMode = defaultModeForRole(userRole);
+      userName = auth.user?.displayName ?? "Guest";
+      userColor = auth.user?.colorIndex ?? 0;
+
+      if (record.trashedAt !== null) {
+        session.displayName = userName;
+        session.role = userRole;
+        session.colorIndex = userColor;
+        session.mode = "viewing";
+        session.connectionStatus = "offline";
+        syncEditorEditable();
+        return;
+      }
+    } catch (err) {
+      if (seq !== mountSequence || isUnmounted) {
+        return;
+      }
+      if (err instanceof ApiClientError) {
+        if (err.status === 401) {
+          void router.replace({
+            name: "login",
+            query: { next: route.fullPath },
+          });
+          return;
+        }
+        if (err.status === 403) {
+          session.accessDenied = true;
+          session.role = "view";
+          session.mode = "viewing";
+          session.connectionStatus = "offline";
+          syncEditorEditable();
+          return;
+        }
+        if (err.status === 410) {
+          session.docTrashed = true;
+          session.role = "view";
+          session.mode = "viewing";
+          session.connectionStatus = "offline";
+          syncEditorEditable();
+          return;
+        }
+      }
+      session.accessDenied = true;
+      session.role = "view";
+      session.mode = "viewing";
+      session.connectionStatus = "offline";
+      syncEditorEditable();
+      return;
+    }
+  }
+
   session.displayName = userName;
   session.role = userRole;
   session.colorIndex = userColor;
   session.mode = initialMode;
-  session.isHydrated = false;
-  session.simulateOffline = false;
-  session.syncError = null;
 
   const client = new DocCollabClient({
     docId: slug,
@@ -182,6 +294,7 @@ function mountDocumentSession(resetSeed?: {
     role: userRole,
     colorIndex: userColor,
     mode: initialMode,
+    devOpenAccess,
     initialSnapshot: resetSeed?.snapshotBytes,
     initialSnapshotEpoch: resetSeed?.snapshotEpoch,
     initialRestoreEpoch: resetSeed?.restoreEpoch,
@@ -189,6 +302,7 @@ function mountDocumentSession(resetSeed?: {
       onStatusChange: (status) => {
         session.connectionStatus = status;
         if (
+          devOpenAccess &&
           status === "reconnecting" &&
           !session.isHydrated &&
           session.docUuid.length === 0
@@ -200,14 +314,20 @@ function mountDocumentSession(resetSeed?: {
         session.isHydrated = hydrated;
         syncEditorEditable();
       },
-      onAuthStatus: (auth) => {
-        session.ephemeralKey = auth.ephemeralKey;
-        session.actorKey = auth.actorKey;
-        session.role = auth.role;
-        session.snapshotEpoch = auth.snapshotEpoch;
-        session.restoreEpoch = auth.restoreEpoch;
+      onAuthStatus: (authMsg) => {
+        session.ephemeralKey = authMsg.ephemeralKey;
+        session.actorKey = authMsg.actorKey;
+        session.role = authMsg.role;
+        session.snapshotEpoch = authMsg.snapshotEpoch;
+        session.restoreEpoch = authMsg.restoreEpoch;
+        if (authMsg.displayName) {
+          session.displayName = authMsg.displayName;
+        }
+        if (typeof authMsg.colorIndex === "number") {
+          session.colorIndex = authMsg.colorIndex;
+        }
 
-        const clampedMode = clampModeForRole(session.mode, auth.role);
+        const clampedMode = clampModeForRole(session.mode, authMsg.role);
         if (clampedMode !== session.mode) {
           session.mode = clampedMode;
           collabClient?.setMode(clampedMode);
@@ -218,15 +338,25 @@ function mountDocumentSession(resetSeed?: {
           void loadDocMetadata(slug, token);
         }
 
-        if (auth.errorCode) {
+        if (authMsg.errorCode && authMsg.errorCode !== "ERR_ACCESS_REVOKED") {
           session.syncError = {
-            code: auth.errorCode,
-            reason: auth.reason ?? "",
+            code: authMsg.errorCode,
+            reason: authMsg.reason ?? "",
           };
           console.error(
-            `Sync auth status error (${auth.errorCode}): ${auth.reason ?? ""}`,
+            `Sync auth status error (${authMsg.errorCode}): ${authMsg.reason ?? ""}`,
           );
         }
+      },
+      onAccessRevoked: (reason) => {
+        session.accessRevoked = true;
+        session.accessRevokedReason = reason ?? "";
+        session.syncError = {
+          code: "ERR_ACCESS_REVOKED",
+          reason: reason ?? "Access revoked",
+        };
+        shareDialogOpen.value = false;
+        syncEditorEditable();
       },
       onPeersChange: (peers) => {
         session.peers = peers;
@@ -238,7 +368,7 @@ function mountDocumentSession(resetSeed?: {
         session.docSummary = summary;
       },
       onFullReset: (snapshotBytes, snapshotEpoch, restoreEpoch) => {
-        mountDocumentSession({ snapshotBytes, snapshotEpoch, restoreEpoch });
+        void mountDocumentSession({ snapshotBytes, snapshotEpoch, restoreEpoch });
       },
       onDocEvent: (event: DocEventMessage) => {
         if (event.type === "doc.updated") {
@@ -252,6 +382,7 @@ function mountDocumentSession(resetSeed?: {
             event.data.id === session.docUuid
           ) {
             session.docTrashed = true;
+            shareDialogOpen.value = false;
             collabClient?.markDocTrashed();
             syncEditorEditable();
           }
@@ -265,7 +396,7 @@ function mountDocumentSession(resetSeed?: {
   const suggestController: SuggestModeController = {
     getMode: () => session.mode,
     applyTextEdit: (containerId, startUtf16, endUtf16, insertText) => {
-      if (session.docTrashed) {
+      if (isSessionLocked()) {
         return null;
       }
       const res = client.applyWasmSuggestTextEdit(
@@ -290,7 +421,7 @@ function mountDocumentSession(resetSeed?: {
       op,
       markAttrs,
     ) => {
-      if (session.docTrashed) {
+      if (isSessionLocked()) {
         return null;
       }
       const res = client.applyWasmSuggestFormatEdit(
@@ -312,7 +443,7 @@ function mountDocumentSession(resetSeed?: {
   // Always start non-editable until initial server SyncStep2/FullReset hydration completes.
   const editor = new Editor({
     editable:
-      session.isHydrated && initialMode !== "viewing" && !session.docTrashed,
+      session.isHydrated && initialMode !== "viewing" && !isSessionLocked(),
     extensions: createParaphEditorExtensions(
       client.doc,
       client.ephemeralStore,
@@ -342,16 +473,17 @@ function mountDocumentSession(resetSeed?: {
     getRole: () => session.role,
     getMode: () => session.mode,
     getSyncError: () => session.syncError,
+    getAccessRevoked: () => session.accessRevoked,
     setOffline: (offline: boolean) => {
       session.simulateOffline = offline;
       client.setSimulateOffline(offline);
     },
     triggerUndo: () =>
-      session.docTrashed
+      isSessionLocked()
         ? false
         : undo(editor.view.state, editor.view.dispatch, editor.view),
     triggerRedo: () =>
-      session.docTrashed
+      isSessionLocked()
         ? false
         : redo(editor.view.state, editor.view.dispatch, editor.view),
     suggestTextEdit: (from: number, to: number, insertText: string) => {
@@ -406,7 +538,7 @@ function mountDocumentSession(resetSeed?: {
       );
     },
     withdrawOwnSuggestion: (sugId: string) =>
-      session.docTrashed ? false : client.withdrawOwnSuggestion(sugId),
+      isSessionLocked() ? false : client.withdrawOwnSuggestion(sugId),
   };
 }
 
@@ -427,7 +559,7 @@ function handleSuggestFormat(
 ): void {
   const ed = editorRef.value;
   if (
-    session.docTrashed ||
+    isSessionLocked() ||
     !ed ||
     !activeSuggestController ||
     session.mode !== "suggesting"
@@ -439,7 +571,7 @@ function handleSuggestFormat(
 }
 
 function handleToggleOffline(): void {
-  if (!collabClient) {
+  if (!collabClient || isSessionLocked()) {
     return;
   }
   const next = !session.simulateOffline;
@@ -447,8 +579,19 @@ function handleToggleOffline(): void {
   collabClient.setSimulateOffline(next);
 }
 
+function handleOpenShare(): void {
+  if (
+    !session.canManageSharing ||
+    session.docUuid.length === 0 ||
+    isSessionLocked()
+  ) {
+    return;
+  }
+  shareDialogOpen.value = true;
+}
+
 function handleSelectMode(nextMode: EditorInteractionMode): void {
-  if (session.docTrashed) {
+  if (isSessionLocked()) {
     return;
   }
   if (nextMode === "editing" && !session.canEditRole) {
@@ -463,26 +606,58 @@ function handleSelectMode(nextMode: EditorInteractionMode): void {
   syncEditorEditable();
 }
 
+function handleEditorKeydown(event: KeyboardEvent): void {
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "s"
+  ) {
+    if (
+      session.canManageSharing &&
+      session.docUuid.length > 0 &&
+      !isSessionLocked()
+    ) {
+      event.preventDefault();
+      shareDialogOpen.value = true;
+    }
+  }
+}
+
 onMounted(() => {
+  isUnmounted = false;
   session.setTheme(session.theme);
-  mountDocumentSession();
+  window.addEventListener("keydown", handleEditorKeydown);
+  void mountDocumentSession();
 });
 
 watch(
-  () => [route.params["slug"], route.query["name"], route.query["role"], route.query["color"]],
+  () => [
+    route.params["slug"],
+    route.query["name"],
+    route.query["role"],
+    route.query["color"],
+  ],
   () => {
-    mountDocumentSession();
+    void mountDocumentSession();
   },
 );
 
 onBeforeUnmount(() => {
+  isUnmounted = true;
+  mountSequence += 1;
+  window.removeEventListener("keydown", handleEditorKeydown);
   teardownSession();
 });
 </script>
 
 <template>
   <div class="paraph-shell">
-    <EditorHeader @toggle-offline="handleToggleOffline" />
+    <EditorHeader
+      @toggle-offline="handleToggleOffline"
+      @open-share="handleOpenShare"
+    />
+
     <div
       v-if="session.docTrashed"
       class="doc-trashed-banner"
@@ -494,6 +669,37 @@ onBeforeUnmount(() => {
         Back to Documents
       </RouterLink>
     </div>
+
+    <div
+      v-if="session.accessRevoked"
+      class="doc-trashed-banner"
+      role="alert"
+      data-testid="access-revoked-banner"
+    >
+      <span>
+        Access revoked{{
+          session.accessRevokedReason
+            ? `: ${session.accessRevokedReason}`
+            : ""
+        }}
+      </span>
+      <RouterLink to="/" class="btn" data-testid="btn-revoked-back-home">
+        Back to Documents
+      </RouterLink>
+    </div>
+
+    <div
+      v-if="session.accessDenied"
+      class="doc-trashed-banner"
+      role="alert"
+      data-testid="access-denied-banner"
+    >
+      <span>Access denied</span>
+      <RouterLink to="/" class="btn" data-testid="btn-denied-back-home">
+        Back to Documents
+      </RouterLink>
+    </div>
+
     <EditorToolbar
       :editor="editorRef"
       @select-mode="handleSelectMode"
@@ -547,5 +753,12 @@ onBeforeUnmount(() => {
         </aside>
       </div>
     </main>
+
+    <ShareDialog
+      v-model:open="shareDialogOpen"
+      :doc-id="session.docUuid"
+      :doc-title="session.docTitle || session.docId"
+      :can-manage="session.canManageSharing"
+    />
   </div>
 </template>

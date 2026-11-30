@@ -36,12 +36,108 @@ const SYNC_FULL_RESET = 0x03;
 const IDB_NAME = "paraph_offline_v1";
 const IDB_STORE = "doc_snapshots";
 const IDB_DEBOUNCE_MS = 500;
+const WS_CLOSE_ACCESS_REVOKED = 4401;
 const WS_CLOSE_DOC_TRASHED = 4410;
 
 export interface HealthInfo {
   status: string;
   version: string;
   db: "sqlite" | "postgres";
+}
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  colorIndex: number;
+  isInstanceAdmin: boolean;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: UserRecord | null;
+  oidcEnabled: boolean;
+  localAuthEnabled: boolean;
+  devOpenAccess: boolean;
+}
+
+export interface UnlockShareLinkResponse {
+  redirectTo: string;
+  docId: string;
+  slug: string;
+  role: DocRole;
+}
+
+export type ShareLinkRole = Exclude<DocRole, "owner">;
+
+export interface DocMemberRecord {
+  docId: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  colorIndex: number;
+  role: DocRole;
+  isOwner: boolean;
+  createdAt: string;
+}
+
+export interface AddDocMemberInput {
+  userId?: string;
+  email?: string;
+  role: DocRole;
+}
+
+export interface ShareLinkRecord {
+  id: string;
+  docId: string;
+  label: string;
+  role: ShareLinkRole;
+  requireLogin: boolean;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  maxUses: number | null;
+  useCount: number;
+  createdBy: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface CreateShareLinkInput {
+  label?: string;
+  role: ShareLinkRole;
+  requireLogin?: boolean;
+  password?: string;
+  expiresAt?: string;
+  expiresInSecs?: number;
+  maxUses?: number;
+}
+
+export interface CreatedShareLinkResponse {
+  link: ShareLinkRecord;
+  rawToken: string;
+  url: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  occurredAt: string;
+  actorUserId: string | null;
+  actorEmail: string | null;
+  actorDisplayName: string | null;
+  actorLinkId: string | null;
+  actorAnonId: string | null;
+  ipAddr: string | null;
+  userAgent: string | null;
+  docId: string | null;
+  action: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AuditLogPage {
+  items: AuditLogEntry[];
+  total: number;
 }
 
 export type DocStatusFilter =
@@ -63,8 +159,10 @@ export interface DocRecord {
   openSuggestionsCount: number;
   openCommentsCount: number;
   excerpt: string;
+  ownerId?: string;
   ownerName: string;
   ownerColorIndex: number;
+  effectiveRole?: DocRole;
   createdAt: string;
   updatedAt: string;
   trashedAt: string | null;
@@ -147,6 +245,41 @@ function expectNullableString(
   return val;
 }
 
+function expectBoolean(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): boolean {
+  const val = rec[field];
+  if (typeof val !== "boolean") {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected boolean for '${field}'`,
+    );
+  }
+  return val;
+}
+
+function expectNullableNumber(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): number | null {
+  const val = rec[field];
+  if (val === null) {
+    return null;
+  }
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: expected finite number or null for '${field}'`,
+    );
+  }
+  return val;
+}
+
 function expectStringArray(
   rec: Record<string, unknown>,
   field: string,
@@ -223,7 +356,20 @@ export function parseDocRecord(raw: unknown): DocRecord {
       "Invalid document response: expected object",
     );
   }
-  return {
+  const ownerIdRaw = raw["ownerId"];
+  const effectiveRoleRaw = raw["effectiveRole"];
+  let effectiveRole: DocRole | undefined;
+  if (effectiveRoleRaw !== undefined && effectiveRoleRaw !== null) {
+    if (!isDocRole(effectiveRoleRaw)) {
+      throw new ApiClientError(
+        502,
+        "INVALID_RESPONSE",
+        `Invalid document: unsupported effectiveRole '${String(effectiveRoleRaw)}'`,
+      );
+    }
+    effectiveRole = effectiveRoleRaw;
+  }
+  const record: DocRecord = {
     id: expectString(raw, "id", "document"),
     slug: expectString(raw, "slug", "document"),
     title: expectString(raw, "title", "document"),
@@ -238,6 +384,301 @@ export function parseDocRecord(raw: unknown): DocRecord {
     createdAt: expectString(raw, "createdAt", "document"),
     updatedAt: expectString(raw, "updatedAt", "document"),
     trashedAt: expectNullableString(raw, "trashedAt", "document"),
+  };
+  if (typeof ownerIdRaw === "string") {
+    record.ownerId = ownerIdRaw;
+  }
+  if (effectiveRole !== undefined) {
+    record.effectiveRole = effectiveRole;
+  }
+  return record;
+}
+
+function isShareLinkRole(val: unknown): val is ShareLinkRole {
+  return (
+    val === "view" ||
+    val === "comment" ||
+    val === "suggest" ||
+    val === "edit"
+  );
+}
+
+function parseDocRoleField(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): DocRole {
+  const val = rec[field];
+  if (!isDocRole(val)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: unsupported role '${String(val)}'`,
+    );
+  }
+  return val;
+}
+
+function parseShareLinkRoleField(
+  rec: Record<string, unknown>,
+  field: string,
+  context: string,
+): ShareLinkRole {
+  const val = rec[field];
+  if (!isShareLinkRole(val)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      `Invalid ${context}: unsupported share link role '${String(val)}'`,
+    );
+  }
+  return val;
+}
+
+export function parseUserRecord(raw: unknown): UserRecord {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid user response: expected object",
+    );
+  }
+  return {
+    id: expectString(raw, "id", "user"),
+    email: expectString(raw, "email", "user"),
+    displayName: expectString(raw, "displayName", "user"),
+    avatarUrl: expectNullableString(raw, "avatarUrl", "user"),
+    colorIndex: expectNumber(raw, "colorIndex", "user"),
+    isInstanceAdmin: expectBoolean(raw, "isInstanceAdmin", "user"),
+  };
+}
+
+export function parseAuthMeResponse(raw: unknown): AuthMeResponse {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid auth/me response: expected object",
+    );
+  }
+  const userRaw = raw["user"];
+  return {
+    authenticated: expectBoolean(raw, "authenticated", "auth/me"),
+    user: userRaw === null ? null : parseUserRecord(userRaw),
+    oidcEnabled: expectBoolean(raw, "oidcEnabled", "auth/me"),
+    localAuthEnabled: expectBoolean(raw, "localAuthEnabled", "auth/me"),
+    devOpenAccess: expectBoolean(raw, "devOpenAccess", "auth/me"),
+  };
+}
+
+function parseLocalLoginResponse(raw: unknown): UserRecord {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid local login response: expected object",
+    );
+  }
+  return parseUserRecord(raw["user"]);
+}
+
+function parseLogoutResponse(raw: unknown): { loggedOut: boolean } {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid logout response: expected object",
+    );
+  }
+  return {
+    loggedOut: expectBoolean(raw, "loggedOut", "logout"),
+  };
+}
+
+function parseUnlockShareLinkResponse(raw: unknown): UnlockShareLinkResponse {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid unlock response: expected object",
+    );
+  }
+  return {
+    redirectTo: expectString(raw, "redirectTo", "share link unlock"),
+    docId: expectString(raw, "docId", "share link unlock"),
+    slug: expectString(raw, "slug", "share link unlock"),
+    role: parseDocRoleField(raw, "role", "share link unlock"),
+  };
+}
+
+function parseUserList(raw: unknown): UserRecord[] {
+  if (!isRecord(raw) || !Array.isArray(raw["items"])) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid user list response: expected items array",
+    );
+  }
+  return raw["items"].map((item) => parseUserRecord(item));
+}
+
+export function parseDocMemberRecord(raw: unknown): DocMemberRecord {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid member response: expected object",
+    );
+  }
+  return {
+    docId: expectString(raw, "docId", "member"),
+    userId: expectString(raw, "userId", "member"),
+    email: expectString(raw, "email", "member"),
+    displayName: expectString(raw, "displayName", "member"),
+    avatarUrl: expectNullableString(raw, "avatarUrl", "member"),
+    colorIndex: expectNumber(raw, "colorIndex", "member"),
+    role: parseDocRoleField(raw, "role", "member"),
+    isOwner: expectBoolean(raw, "isOwner", "member"),
+    createdAt: expectString(raw, "createdAt", "member"),
+  };
+}
+
+function parseDocMemberList(raw: unknown): DocMemberRecord[] {
+  if (!isRecord(raw) || !Array.isArray(raw["items"])) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid member list response: expected items array",
+    );
+  }
+  return raw["items"].map((item) => parseDocMemberRecord(item));
+}
+
+function parseRemoveDocMemberResponse(raw: unknown): {
+  removed: boolean;
+  userId: string;
+} {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid remove member response: expected object",
+    );
+  }
+  return {
+    removed: expectBoolean(raw, "removed", "remove member"),
+    userId: expectString(raw, "userId", "remove member"),
+  };
+}
+
+export function parseShareLinkRecord(raw: unknown): ShareLinkRecord {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid share link response: expected object",
+    );
+  }
+  return {
+    id: expectString(raw, "id", "share link"),
+    docId: expectString(raw, "docId", "share link"),
+    label: expectString(raw, "label", "share link"),
+    role: parseShareLinkRoleField(raw, "role", "share link"),
+    requireLogin: expectBoolean(raw, "requireLogin", "share link"),
+    hasPassword: expectBoolean(raw, "hasPassword", "share link"),
+    expiresAt: expectNullableString(raw, "expiresAt", "share link"),
+    maxUses: expectNullableNumber(raw, "maxUses", "share link"),
+    useCount: expectNumber(raw, "useCount", "share link"),
+    createdBy: expectString(raw, "createdBy", "share link"),
+    createdAt: expectString(raw, "createdAt", "share link"),
+    revokedAt: expectNullableString(raw, "revokedAt", "share link"),
+  };
+}
+
+function parseShareLinkList(raw: unknown): ShareLinkRecord[] {
+  if (!isRecord(raw) || !Array.isArray(raw["items"])) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid share link list response: expected items array",
+    );
+  }
+  return raw["items"].map((item) => parseShareLinkRecord(item));
+}
+
+function parseCreatedShareLinkResponse(raw: unknown): CreatedShareLinkResponse {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid created share link response: expected object",
+    );
+  }
+  return {
+    link: parseShareLinkRecord(raw["link"]),
+    rawToken: expectString(raw, "rawToken", "created share link"),
+    url: expectString(raw, "url", "created share link"),
+  };
+}
+
+function parseRevokeShareLinkResponse(raw: unknown): {
+  revoked: boolean;
+  linkId: string;
+} {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid revoke share link response: expected object",
+    );
+  }
+  return {
+    revoked: expectBoolean(raw, "revoked", "revoke share link"),
+    linkId: expectString(raw, "linkId", "revoke share link"),
+  };
+}
+
+export function parseAuditLogEntry(raw: unknown): AuditLogEntry {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid audit log entry: expected object",
+    );
+  }
+  const metaRaw = raw["metadata"];
+  const metadata = isRecord(metaRaw) ? metaRaw : {};
+  return {
+    id: expectNumber(raw, "id", "audit log"),
+    occurredAt: expectString(raw, "occurredAt", "audit log"),
+    actorUserId: expectNullableString(raw, "actorUserId", "audit log"),
+    actorEmail: expectNullableString(raw, "actorEmail", "audit log"),
+    actorDisplayName: expectNullableString(
+      raw,
+      "actorDisplayName",
+      "audit log",
+    ),
+    actorLinkId: expectNullableString(raw, "actorLinkId", "audit log"),
+    actorAnonId: expectNullableString(raw, "actorAnonId", "audit log"),
+    ipAddr: expectNullableString(raw, "ipAddr", "audit log"),
+    userAgent: expectNullableString(raw, "userAgent", "audit log"),
+    docId: expectNullableString(raw, "docId", "audit log"),
+    action: expectString(raw, "action", "audit log"),
+    metadata,
+  };
+}
+
+export function parseAuditLogPage(raw: unknown): AuditLogPage {
+  if (!isRecord(raw) || !Array.isArray(raw["items"])) {
+    throw new ApiClientError(
+      502,
+      "INVALID_RESPONSE",
+      "Invalid audit log page: expected items array",
+    );
+  }
+  return {
+    items: raw["items"].map((item) => parseAuditLogEntry(item)),
+    total: expectNumber(raw, "total", "audit log page"),
   };
 }
 
@@ -302,7 +743,11 @@ async function requestEnvelope<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, { ...init, headers });
+    response = await fetch(url, {
+      credentials: "same-origin",
+      ...init,
+      headers,
+    });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new ApiClientError(0, "NETWORK_ERROR", `Network error: ${detail}`);
@@ -429,6 +874,211 @@ export async function restoreDoc(id: string): Promise<DocRecord> {
   );
 }
 
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
+  return requestEnvelope(
+    "/api/v1/auth/me",
+    { method: "GET" },
+    parseAuthMeResponse,
+  );
+}
+
+export async function loginLocal(
+  email: string,
+  password: string,
+): Promise<UserRecord> {
+  return requestEnvelope(
+    "/api/v1/auth/local/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    parseLocalLoginResponse,
+  );
+}
+
+export async function logout(): Promise<{ loggedOut: boolean }> {
+  return requestEnvelope(
+    "/api/v1/auth/logout",
+    { method: "POST" },
+    parseLogoutResponse,
+  );
+}
+
+export async function unlockShareLink(
+  password: string,
+): Promise<UnlockShareLinkResponse> {
+  return requestEnvelope(
+    "/api/v1/share-links/unlock",
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    },
+    parseUnlockShareLinkResponse,
+  );
+}
+
+export async function searchUsers(
+  q: string,
+  limit?: number,
+): Promise<UserRecord[]> {
+  const search = new URLSearchParams();
+  if (q.trim().length > 0) {
+    search.set("q", q.trim());
+  }
+  if (limit !== undefined) {
+    search.set("limit", String(limit));
+  }
+  const qs = search.toString();
+  const url = qs.length > 0 ? `/api/v1/users?${qs}` : "/api/v1/users";
+  return requestEnvelope(url, { method: "GET" }, parseUserList);
+}
+
+export async function listDocMembers(
+  docId: string,
+): Promise<DocMemberRecord[]> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/members`,
+    { method: "GET" },
+    parseDocMemberList,
+  );
+}
+
+export async function addDocMember(
+  docId: string,
+  input: AddDocMemberInput,
+): Promise<DocMemberRecord> {
+  const payload: Record<string, unknown> = {
+    role: input.role,
+  };
+  if (input.userId !== undefined) {
+    payload["userId"] = input.userId;
+  }
+  if (input.email !== undefined) {
+    payload["email"] = input.email;
+  }
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    parseDocMemberRecord,
+  );
+}
+
+export async function updateDocMemberRole(
+  docId: string,
+  userId: string,
+  role: DocRole,
+): Promise<DocMemberRecord> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+    parseDocMemberRecord,
+  );
+}
+
+export async function removeDocMember(
+  docId: string,
+  userId: string,
+): Promise<{ removed: boolean; userId: string }> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+    parseRemoveDocMemberResponse,
+  );
+}
+
+export async function listShareLinks(
+  docId: string,
+): Promise<ShareLinkRecord[]> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/share-links`,
+    { method: "GET" },
+    parseShareLinkList,
+  );
+}
+
+export async function createShareLink(
+  docId: string,
+  input: CreateShareLinkInput,
+): Promise<CreatedShareLinkResponse> {
+  const payload: Record<string, unknown> = {
+    role: input.role,
+  };
+  if (input.label !== undefined) {
+    payload["label"] = input.label;
+  }
+  if (input.requireLogin !== undefined) {
+    payload["requireLogin"] = input.requireLogin;
+  }
+  if (input.password !== undefined && input.password.length > 0) {
+    payload["password"] = input.password;
+  }
+  if (input.expiresAt !== undefined) {
+    payload["expiresAt"] = input.expiresAt;
+  }
+  if (input.expiresInSecs !== undefined) {
+    payload["expiresInSecs"] = input.expiresInSecs;
+  }
+  if (input.maxUses !== undefined) {
+    payload["maxUses"] = input.maxUses;
+  }
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/share-links`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    parseCreatedShareLinkResponse,
+  );
+}
+
+export async function revokeShareLink(
+  docId: string,
+  linkId: string,
+): Promise<{ revoked: boolean; linkId: string }> {
+  return requestEnvelope(
+    `/api/v1/docs/${encodeURIComponent(docId)}/share-links/${encodeURIComponent(linkId)}`,
+    { method: "DELETE" },
+    parseRevokeShareLinkResponse,
+  );
+}
+
+export async function listDocAuditLogs(
+  docId: string,
+  params?: {
+    action?: string;
+    limit?: number;
+    offset?: number;
+  },
+): Promise<AuditLogPage> {
+  const search = new URLSearchParams();
+  if (params?.action !== undefined && params.action.trim().length > 0) {
+    search.set("action", params.action.trim());
+  }
+  if (params?.limit !== undefined) {
+    search.set("limit", String(params.limit));
+  }
+  if (params?.offset !== undefined && params.offset > 0) {
+    search.set("offset", String(params.offset));
+  }
+  const qs = search.toString();
+  const base = `/api/v1/docs/${encodeURIComponent(docId)}/audit-logs`;
+  const url = qs.length > 0 ? `${base}?${qs}` : base;
+  return requestEnvelope(url, { method: "GET" }, parseAuditLogPage);
+}
+
+export function docAuditExportUrl(
+  docId: string,
+  format: "jsonl" | "csv",
+): string {
+  return `/api/v1/docs/${encodeURIComponent(docId)}/audit-logs?format=${encodeURIComponent(format)}`;
+}
+
 export interface AuthStatusMessage {
   ephemeralKey: string;
   actorKey: string;
@@ -460,6 +1110,7 @@ export interface CollabClientCallbacks {
     restoreEpoch: number,
   ) => void;
   onDocEvent?: (event: DocEventMessage) => void;
+  onAccessRevoked?: (reason?: string) => void;
 }
 
 export interface ConnectSessionOptions {
@@ -468,6 +1119,7 @@ export interface ConnectSessionOptions {
   role: DocRole;
   colorIndex: number;
   mode: EditorInteractionMode;
+  devOpenAccess?: boolean;
   initialSnapshot?: Uint8Array;
   initialSnapshotEpoch?: number;
   initialRestoreEpoch?: number;
@@ -596,20 +1248,16 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error("Unable to open offline cache"));
   });
 }
 
@@ -630,6 +1278,37 @@ function writeSnapshotToIdb(
   });
 }
 
+const activeCollabClients = new Set<DocCollabClient>();
+let offlineWritesSuppressed = false;
+let offlineWriteEpoch = 0;
+
+export function resumeOfflineSnapshotWrites(): void {
+  offlineWritesSuppressed = false;
+}
+
+export async function clearOfflineSnapshotsOnSignOut(): Promise<void> {
+  offlineWritesSuppressed = true;
+  offlineWriteEpoch += 1;
+  for (const client of activeCollabClients) {
+    client.onSignOut();
+  }
+  const db = await openOfflineDb();
+  if (!db) {
+    return;
+  }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Unable to clear offline snapshots"));
+      tx.onabort = () => reject(tx.error ?? new Error("Offline snapshot clear was aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export class DocCollabClient {
   readonly doc: LoroDocType;
   readonly ephemeralStore: CursorEphemeralStore;
@@ -642,6 +1321,7 @@ export class DocCollabClient {
   private ws: WebSocket | null = null;
   private destroyed = false;
   private docTrashed = false;
+  private accessRevoked = false;
   private hydrated = false;
   private simulateOffline = false;
   private isImportingRemote = false;
@@ -659,6 +1339,7 @@ export class DocCollabClient {
   private idbPromise: Promise<IDBDatabase | null> | null = null;
   private idbPersistTimer: ReturnType<typeof setTimeout> | null = null;
   private idbDirty = false;
+  private offlinePersistenceSuppressed = false;
   private readonly handlePageHide = (): void => {
     this.flushOfflineState();
   };
@@ -668,6 +1349,7 @@ export class DocCollabClient {
   private unsubEphemeral: (() => void) | null = null;
 
   constructor(options: ConnectSessionOptions) {
+    activeCollabClients.add(this);
     this.options = options;
     this.effectiveRole = options.role;
     this.displayName = options.name;
@@ -708,7 +1390,7 @@ export class DocCollabClient {
     );
 
     this.unsubLocalDoc = this.doc.subscribeLocalUpdates((bytes: Uint8Array) => {
-      if (this.isImportingRemote || this.destroyed) {
+      if (this.isImportingRemote || this.destroyed || this.accessRevoked) {
         return;
       }
       if (!canRoleMutate(this.effectiveRole)) {
@@ -971,17 +1653,25 @@ export class DocCollabClient {
 
   private buildWsUrl(): string {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const params = new URLSearchParams({
-      name: this.options.name,
-      role: this.options.role,
-      color: String(this.options.colorIndex),
-    });
     const encodedDoc = encodeURIComponent(this.options.docId);
-    return `${proto}//${window.location.host}/api/v1/docs/${encodedDoc}/ws?${params.toString()}`;
+    if (this.options.devOpenAccess) {
+      const params = new URLSearchParams({
+        name: this.options.name,
+        role: this.options.role,
+        color: String(this.options.colorIndex),
+      });
+      return `${proto}//${window.location.host}/api/v1/docs/${encodedDoc}/ws?${params.toString()}`;
+    }
+    return `${proto}//${window.location.host}/api/v1/docs/${encodedDoc}/ws`;
   }
 
   private connectWebSocket(): void {
-    if (this.destroyed || this.simulateOffline || this.docTrashed) {
+    if (
+      this.destroyed ||
+      this.simulateOffline ||
+      this.docTrashed ||
+      this.accessRevoked
+    ) {
       return;
     }
     this.clearReconnectTimer();
@@ -1028,6 +1718,18 @@ export class DocCollabClient {
       }
       this.ws = null;
       if (this.destroyed) {
+        return;
+      }
+      if (ev.code === WS_CLOSE_ACCESS_REVOKED || this.accessRevoked) {
+        const wasRevoked = this.accessRevoked;
+        this.accessRevoked = true;
+        this.clearReconnectTimer();
+        if (!wasRevoked) {
+          this.options.callbacks.onAccessRevoked?.(
+            ev.reason.length > 0 ? ev.reason : undefined,
+          );
+        }
+        this.options.callbacks.onStatusChange("offline");
         return;
       }
       if (ev.code === WS_CLOSE_DOC_TRASHED || this.docTrashed) {
@@ -1196,6 +1898,17 @@ export class DocCollabClient {
         return;
       }
 
+      if (parsed.errorCode === "ERR_ACCESS_REVOKED") {
+        const wasRevoked = this.accessRevoked;
+        this.accessRevoked = true;
+        this.clearReconnectTimer();
+        if (!wasRevoked) {
+          this.options.callbacks.onAccessRevoked?.(parsed.reason ?? undefined);
+        }
+        this.options.callbacks.onStatusChange("offline");
+        return;
+      }
+
       if (!this.hydrated) {
         this.snapshotEpoch = parsed.snapshotEpoch;
         this.restoreEpoch = parsed.restoreEpoch;
@@ -1345,13 +2058,13 @@ export class DocCollabClient {
 
   private getOfflineDb(): Promise<IDBDatabase | null> {
     if (!this.idbPromise) {
-      this.idbPromise = openOfflineDb();
+      this.idbPromise = openOfflineDb().catch(() => null);
     }
     return this.idbPromise;
   }
 
   private schedulePersistOfflineState(): void {
-    if (this.destroyed) {
+    if (this.destroyed || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
       return;
     }
     this.idbDirty = true;
@@ -1369,7 +2082,7 @@ export class DocCollabClient {
       clearTimeout(this.idbPersistTimer);
       this.idbPersistTimer = null;
     }
-    if (!this.idbDirty) {
+    if (!this.idbDirty || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
       if (closeDbAfter) {
         const pendingDb = this.idbPromise;
         this.idbPromise = null;
@@ -1400,11 +2113,17 @@ export class DocCollabClient {
       return;
     }
     const dbPromise = this.getOfflineDb();
+    const writeEpoch = offlineWriteEpoch;
     if (closeDbAfter) {
       this.idbPromise = null;
     }
     void dbPromise.then((db) => {
-      if (!db || (!closeDbAfter && this.destroyed)) {
+      if (
+        !db ||
+        this.offlinePersistenceSuppressed ||
+        writeEpoch !== offlineWriteEpoch ||
+        (!closeDbAfter && this.destroyed)
+      ) {
         if (closeDbAfter) {
           db?.close();
         }
@@ -1449,6 +2168,7 @@ export class DocCollabClient {
       this.destroyed ||
       this.simulateOffline ||
       this.docTrashed ||
+      this.accessRevoked ||
       this.reconnectTimer !== null
     ) {
       return;
@@ -1469,7 +2189,32 @@ export class DocCollabClient {
     }
   }
 
+  onSignOut(): void {
+    this.accessRevoked = true;
+    this.clearReconnectTimer();
+    const socket = this.ws;
+    this.ws = null;
+    socket?.close(1000, "signed out");
+    this.options.callbacks.onAccessRevoked?.("Signed out");
+    this.options.callbacks.onStatusChange("offline");
+
+    this.offlinePersistenceSuppressed = true;
+    this.idbDirty = false;
+    if (this.idbPersistTimer !== null) {
+      clearTimeout(this.idbPersistTimer);
+      this.idbPersistTimer = null;
+    }
+    const pendingDb = this.idbPromise;
+    this.idbPromise = null;
+    if (pendingDb) {
+      void pendingDb.then((db) => {
+        db?.close();
+      });
+    }
+  }
+
   destroy(): void {
+    activeCollabClients.delete(this);
     this.flushOfflineState(true);
     this.destroyed = true;
     this.clearReconnectTimer();

@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { Moon, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { LogOut, Moon, Share2, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import { ApiClientError, updateDocMeta } from "../api/client";
+import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 
 const emit = defineEmits<{
   toggleOffline: [];
+  openShare: [];
 }>();
 
+const router = useRouter();
+const auth = useAuthStore();
 const session = useDocSessionStore();
+
+const signingOut = ref<boolean>(false);
 
 const isEditingTitle = ref<boolean>(false);
 const titleDraft = ref<string>("");
@@ -40,8 +46,43 @@ const canRenameTitle = computed(
   () =>
     session.canEditRole &&
     session.docUuid.length > 0 &&
-    !session.docTrashed,
+    !session.docTrashed &&
+    !session.accessRevoked &&
+    !session.accessDenied,
 );
+
+const canOpenShare = computed(
+  () =>
+    session.canManageSharing &&
+    session.docUuid.length > 0 &&
+    !session.docTrashed &&
+    !session.accessRevoked &&
+    !session.accessDenied,
+);
+
+const showSignedInAccount = computed(
+  () => !auth.devOpenAccess && auth.authenticated && auth.user !== null,
+);
+
+async function handleSignOut(): Promise<void> {
+  if (signingOut.value) {
+    return;
+  }
+  signingOut.value = true;
+  try {
+    await auth.signOut();
+    await router.push({ name: "login" });
+  } catch (err) {
+    titleError.value =
+      err instanceof ApiClientError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : "Sign out failed";
+  } finally {
+    signingOut.value = false;
+  }
+}
 
 function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -62,6 +103,9 @@ function slotClass(colorIndex: number): string {
 }
 
 const statusBadgeClass = computed(() => {
+  if (session.accessRevoked || session.accessDenied) {
+    return "badge badge-danger";
+  }
   switch (session.connectionStatus) {
     case "connected":
       return "badge badge-ok";
@@ -73,6 +117,12 @@ const statusBadgeClass = computed(() => {
 });
 
 const statusLabel = computed(() => {
+  if (session.accessRevoked) {
+    return "Access revoked";
+  }
+  if (session.accessDenied) {
+    return "Access denied";
+  }
   switch (session.connectionStatus) {
     case "connected":
       return "Live";
@@ -244,9 +294,21 @@ async function commitTitleEdit(): Promise<void> {
       </div>
 
       <button
+        v-if="canOpenShare"
+        type="button"
+        class="btn btn-primary"
+        data-testid="btn-open-share"
+        @click="emit('openShare')"
+      >
+        <Share2 :size="14" />
+        <span>Share</span>
+      </button>
+
+      <button
         type="button"
         :class="['btn', session.simulateOffline ? 'btn-active-warn' : '']"
         data-testid="toggle-offline"
+        :disabled="session.accessRevoked || session.accessDenied || session.docTrashed"
         @click="emit('toggleOffline')"
       >
         <WifiOff v-if="session.simulateOffline" :size="14" />
@@ -265,6 +327,31 @@ async function commitTitleEdit(): Promise<void> {
         <Sun v-else :size="14" />
         <span>{{ session.theme === "light" ? "Light" : "Dark" }}</span>
       </button>
+
+      <template v-if="showSignedInAccount && auth.user">
+        <span
+          class="user-account-pill"
+          :title="auth.user.email"
+          data-testid="header-user-badge"
+        >
+          <span
+            :class="['avatar', 'user-pill-avatar', slotClass(auth.user.colorIndex)]"
+          >
+            {{ initialsFor(auth.user.displayName) }}
+          </span>
+          <span class="user-pill-name">{{ auth.user.displayName }}</span>
+        </span>
+        <button
+          type="button"
+          class="btn"
+          :disabled="signingOut"
+          data-testid="btn-sign-out"
+          @click="handleSignOut"
+        >
+          <LogOut :size="14" />
+          <span>Sign out</span>
+        </button>
+      </template>
     </div>
   </header>
 </template>

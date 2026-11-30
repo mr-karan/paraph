@@ -12,6 +12,7 @@ use paraph_core::{
     VerifiedActor,
 };
 use serde_json::Value as JsonValue;
+use time::OffsetDateTime;
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
@@ -24,7 +25,7 @@ use crate::rooms::protocol::{
     encode_full_reset, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
     InboundWireFrame,
 };
-use crate::store::{CompactionInput, DbStore, PendingWalUpdate};
+use crate::store::{role_to_db_str, CompactionInput, DbStore, NewAuditLog, PendingWalUpdate};
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_ROOM_GEN: AtomicU64 = AtomicU64::new(1);
@@ -38,10 +39,27 @@ const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct PeerIdentity {
+    pub user_id: Option<Uuid>,
+    pub link_id: Option<Uuid>,
+    pub grant_token_hash: Option<Vec<u8>>,
+    pub session_token_hash: Option<Vec<u8>>,
+    pub anon_id: Option<String>,
+    pub link_expires_at: Option<OffsetDateTime>,
+    pub session_expires_at: Option<OffsetDateTime>,
     pub actor_key: String,
     pub display_name: String,
+    pub avatar_url: Option<String>,
     pub color_index: u8,
     pub role: Role,
+    pub ip_addr: Option<String>,
+    pub user_agent: Option<String>,
+    pub dev_open_access: bool,
+}
+
+impl PeerIdentity {
+    fn access_expires_at(&self) -> Option<OffsetDateTime> {
+        crate::store::min_opt_time(self.session_expires_at, self.link_expires_at)
+    }
 }
 
 pub struct RegisteredPeer {
@@ -53,7 +71,7 @@ pub struct RegisteredPeer {
 
 enum RoomCommand {
     Join {
-        identity: PeerIdentity,
+        identity: Box<PeerIdentity>,
         reply: oneshot::Sender<Result<RegisteredPeer, ServerError>>,
     },
     Inbound {
@@ -68,6 +86,10 @@ enum RoomCommand {
     },
     BroadcastDocEvent {
         event_json: JsonValue,
+    },
+    RefreshAcl,
+    RevokeSession {
+        token_hash: Vec<u8>,
     },
     NotifyTrashed,
     Shutdown {
@@ -89,7 +111,7 @@ impl DocRoomHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(RoomCommand::Join {
-                identity,
+                identity: Box::new(identity),
                 reply: reply_tx,
             })
             .await
@@ -197,6 +219,34 @@ impl RoomHub {
             let _ = room
                 .tx
                 .send(RoomCommand::BroadcastDocEvent { event_json })
+                .await;
+        }
+    }
+
+    /// Triggers live ACL re-evaluation for every connected peer in `doc_id`.
+    pub async fn notify_acl_change(&self, doc_id: Uuid) {
+        let handle = {
+            let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
+            guard.get(&doc_id).cloned()
+        };
+        if let Some(room) = handle {
+            let _ = room.tx.send(RoomCommand::RefreshAcl).await;
+        }
+    }
+
+    /// Notifies all active rooms that a session cookie was revoked (logout) so matching WebSocket
+    /// connections immediately close or downgrade.
+    pub async fn notify_session_revoked(&self, token_hash: &[u8]) {
+        let handles: Vec<DocRoomHandle> = {
+            let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
+            guard.values().cloned().collect()
+        };
+        for room in handles {
+            let _ = room
+                .tx
+                .send(RoomCommand::RevokeSession {
+                    token_hash: token_hash.to_vec(),
+                })
                 .await;
         }
     }
@@ -422,6 +472,7 @@ fn spawn_doc_room_actor(
             } else {
                 None
             };
+        let mut access_expiry_deadline: Option<Pin<Box<tokio::time::Sleep>>> = None;
 
         loop {
             let idle_fut = async {
@@ -438,6 +489,12 @@ fn spawn_doc_room_actor(
             };
             let compact_fut = async {
                 match &mut compact_deadline {
+                    Some(sleep) => sleep.as_mut().await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            let access_expiry_fut = async {
+                match &mut access_expiry_deadline {
                     Some(sleep) => sleep.as_mut().await,
                     None => std::future::pending::<()>().await,
                 }
@@ -459,6 +516,14 @@ fn spawn_doc_room_actor(
                         .await
                     {
                         break;
+                    }
+                    access_expiry_deadline = actor.next_access_expiry_sleep();
+                }
+                () = access_expiry_fut => {
+                    actor.sweep_expired_peers().await;
+                    access_expiry_deadline = actor.next_access_expiry_sleep();
+                    if actor.peers.is_empty() && idle_deadline.is_none() {
+                        idle_deadline = Some(Box::pin(tokio::time::sleep(idle_timeout)));
                     }
                 }
                 () = wal_fut => {
@@ -527,6 +592,7 @@ fn spawn_doc_room_actor(
                         {
                             break;
                         }
+                        access_expiry_deadline = actor.next_access_expiry_sleep();
                     }
                 }
             }
@@ -551,16 +617,21 @@ impl DocRoomActor {
     ) -> bool {
         let mut joined_peer = false;
         match cmd {
-            RoomCommand::Join { identity, reply } => {
-                if self.trashed {
-                    let _ = reply.send(Err(ServerError::DocTrashed(self.doc_id.to_string())));
-                } else {
-                    *idle_deadline = None;
+            RoomCommand::Join { identity, reply } => match self.authorize_join(*identity).await {
+                Ok(identity) => {
                     let reg = self.on_join(identity);
-                    let _ = reply.send(Ok(reg));
-                    joined_peer = true;
+                    let conn_id = reg.conn_id;
+                    if reply.send(Ok(reg)).is_ok() {
+                        *idle_deadline = None;
+                        joined_peer = true;
+                    } else {
+                        self.on_leave(conn_id);
+                    }
                 }
-            }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                }
+            },
             RoomCommand::Inbound { conn_id, data } => {
                 self.on_inbound(conn_id, &data, wal_flush_deadline, compact_deadline)
                     .await;
@@ -569,12 +640,20 @@ impl DocRoomActor {
                 self.on_leave(conn_id);
             }
             RoomCommand::FlushEphemeralTombstone { ephemeral_key } => {
+                self.sweep_expired_peers().await;
                 self.delete_and_broadcast_ephemeral(&ephemeral_key);
             }
             RoomCommand::BroadcastDocEvent { event_json } => {
+                self.sweep_expired_peers().await;
                 if let Ok(frame) = encode_doc_event(&event_json) {
                     self.broadcast_all(&frame);
                 }
+            }
+            RoomCommand::RefreshAcl => {
+                self.handle_refresh_acl().await;
+            }
+            RoomCommand::RevokeSession { token_hash } => {
+                self.handle_revoke_session(&token_hash);
             }
             RoomCommand::NotifyTrashed => {
                 self.trashed = true;
@@ -611,6 +690,50 @@ impl DocRoomActor {
             *idle_deadline = Some(Box::pin(tokio::time::sleep(idle_timeout)));
         }
         false
+    }
+
+    async fn authorize_join(
+        &self,
+        mut identity: PeerIdentity,
+    ) -> Result<PeerIdentity, ServerError> {
+        if self.trashed {
+            return Err(ServerError::DocTrashed(self.doc_id.to_string()));
+        }
+        if identity.dev_open_access {
+            return Ok(identity);
+        }
+
+        let eval =
+            self.evaluate_peer_role(&identity)
+                .await?
+                .ok_or_else(|| ServerError::Unauthorized {
+                    code: "UNAUTHORIZED",
+                    message: "document access has been revoked or expired".to_owned(),
+                })?;
+        identity.role = eval.role;
+        identity.link_expires_at = eval.link_expires_at;
+        identity.session_expires_at = eval.session_expires_at;
+        Ok(identity)
+    }
+
+    async fn evaluate_peer_role(
+        &self,
+        identity: &PeerIdentity,
+    ) -> Result<Option<crate::store::PeerRoleEvaluation>, ServerError> {
+        let evaluation = self
+            .store
+            .evaluate_peer_role(
+                self.doc_id,
+                identity.user_id,
+                identity.session_token_hash.as_deref(),
+                identity.grant_token_hash.as_deref(),
+            )
+            .await?;
+        let now = OffsetDateTime::now_utc();
+        Ok(evaluation.filter(|eval| {
+            eval.session_expires_at.is_none_or(|exp| now < exp)
+                && eval.link_expires_at.is_none_or(|exp| now < exp)
+        }))
     }
 
     fn on_join(&mut self, identity: PeerIdentity) -> RegisteredPeer {
@@ -686,8 +809,26 @@ impl DocRoomActor {
             "live DocRoom LoroDoc must never enter detached mode"
         );
 
-        if !self.peers.contains_key(&conn_id) {
-            return;
+        let expired_identity = match self.peers.get(&conn_id) {
+            None => return,
+            Some(peer) => {
+                if peer
+                    .identity
+                    .access_expires_at()
+                    .is_some_and(|exp| OffsetDateTime::now_utc() >= exp)
+                {
+                    Some(peer.identity.clone())
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(identity) = expired_identity {
+            self.handle_expired_peer(conn_id, &identity).await;
+            if !self.peers.contains_key(&conn_id) {
+                return;
+            }
         }
 
         let frame = match decode_inbound_frame(data) {
@@ -737,12 +878,190 @@ impl DocRoomActor {
                 .await;
             }
             InboundWireFrame::Ephemeral { payload } => {
-                self.handle_ephemeral(conn_id, payload);
+                self.handle_ephemeral(conn_id, payload).await;
             }
         }
     }
 
-    fn send_auth_error(&mut self, conn_id: u64, error_code: &str, reason: &str) {
+    fn next_access_expiry_sleep(&self) -> Option<Pin<Box<tokio::time::Sleep>>> {
+        let earliest = self
+            .peers
+            .values()
+            .filter_map(|peer| peer.identity.access_expires_at())
+            .min()?;
+        let delta = earliest - OffsetDateTime::now_utc();
+        let wait = if delta <= time::Duration::ZERO {
+            Duration::ZERO
+        } else {
+            Duration::from_nanos(delta.whole_nanoseconds().min(u64::MAX as i128) as u64)
+        };
+        Some(Box::pin(tokio::time::sleep(wait)))
+    }
+
+    async fn sweep_expired_peers(&mut self) {
+        let now = OffsetDateTime::now_utc();
+        let expired: Vec<(u64, PeerIdentity)> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| {
+                peer.identity
+                    .access_expires_at()
+                    .is_some_and(|exp| now >= exp)
+            })
+            .map(|(&cid, peer)| (cid, peer.identity.clone()))
+            .collect();
+        for (conn_id, identity) in expired {
+            self.handle_expired_peer(conn_id, &identity).await;
+        }
+    }
+
+    async fn handle_expired_peer(&mut self, conn_id: u64, identity: &PeerIdentity) {
+        let session_expired = identity
+            .session_expires_at
+            .is_some_and(|exp| OffsetDateTime::now_utc() >= exp);
+        match self.evaluate_peer_role(identity).await {
+            Ok(Some(eval)) => self.apply_peer_role_update(conn_id, eval),
+            Ok(None) => {
+                let (reason, message) = if session_expired {
+                    ("session_expired", "session has expired")
+                } else {
+                    ("share_link_expired", "share link has expired")
+                };
+                self.record_sync_auth_violation(identity, reason, Some(4401))
+                    .await;
+                self.send_auth_error(conn_id, "ERR_ACCESS_REVOKED", message);
+                self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
+            }
+            Err(err) => {
+                error!(
+                    doc_id = %self.doc_id,
+                    conn_id,
+                    error = %err,
+                    "failed to re-evaluate expired access"
+                );
+                self.send_auth_error(
+                    conn_id,
+                    "ERR_ACCESS_REVOKED",
+                    "unable to verify document access",
+                );
+                self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
+            }
+        }
+    }
+
+    async fn handle_refresh_acl(&mut self) {
+        let snapshot: Vec<_> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| !peer.identity.dev_open_access)
+            .map(|(&conn_id, peer)| (conn_id, peer.identity.clone()))
+            .collect();
+
+        for (conn_id, identity) in snapshot {
+            match self.evaluate_peer_role(&identity).await {
+                Ok(None) => {
+                    self.send_auth_error(
+                        conn_id,
+                        "ERR_ACCESS_REVOKED",
+                        "document access has been revoked or expired",
+                    );
+                    self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
+                }
+                Ok(Some(eval)) => {
+                    self.apply_peer_role_update(conn_id, eval);
+                }
+                Err(err) => {
+                    error!(
+                        doc_id = %self.doc_id,
+                        conn_id,
+                        error = %err,
+                        "failed to re-evaluate peer ACL during RefreshAcl; closing fail-closed"
+                    );
+                    self.send_auth_error(
+                        conn_id,
+                        "ERR_ACCESS_REVOKED",
+                        "unable to verify document access",
+                    );
+                    self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
+                }
+            }
+        }
+    }
+
+    fn handle_revoke_session(&mut self, token_hash: &[u8]) {
+        let matching: Vec<_> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.identity.session_token_hash.as_deref() == Some(token_hash))
+            .map(|(&conn_id, _)| conn_id)
+            .collect();
+
+        for conn_id in matching {
+            self.send_auth_error(conn_id, "ERR_ACCESS_REVOKED", "session has been signed out");
+            self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
+        }
+    }
+
+    fn apply_peer_role_update(&mut self, conn_id: u64, eval: crate::store::PeerRoleEvaluation) {
+        let updated = {
+            let Some(peer) = self.peers.get_mut(&conn_id) else {
+                return;
+            };
+            peer.identity.link_expires_at = eval.link_expires_at;
+            peer.identity.session_expires_at = eval.session_expires_at;
+            if peer.identity.role == eval.role {
+                None
+            } else {
+                peer.identity.role = eval.role;
+                Some((peer.ephemeral_key.clone(), peer.identity.clone()))
+            }
+        };
+
+        if let Some((eph_key, identity)) = updated {
+            self.send_auth_status(conn_id, None, None);
+            if let Some(existing) = self.ephemeral.get(&eph_key) {
+                let sanitized = sanitize_presence_entry(&existing, &identity);
+                self.ephemeral.set(&eph_key, sanitized);
+                let encoded = self.ephemeral.encode(&eph_key);
+                if !encoded.is_empty() {
+                    let frame = encode_ephemeral(&encoded);
+                    self.broadcast_except(conn_id, &frame);
+                }
+            }
+        }
+    }
+
+    async fn record_sync_auth_violation(
+        &self,
+        identity: &PeerIdentity,
+        reason: &str,
+        close_code: Option<u16>,
+    ) {
+        let entry = NewAuditLog {
+            actor_user_id: identity.user_id,
+            actor_link_id: identity.link_id,
+            actor_anon_id: identity.anon_id.clone(),
+            ip_addr: identity.ip_addr.clone(),
+            user_agent: identity.user_agent.clone(),
+            doc_id: Some(self.doc_id),
+            action: "sync.auth_violation".to_owned(),
+            metadata: serde_json::json!({
+                "reason": reason,
+                "role": role_to_db_str(identity.role),
+                "actorKey": identity.actor_key,
+                "closeCode": close_code,
+            }),
+        };
+        if let Err(err) = self.store.insert_audit_log(entry).await {
+            error!(
+                doc_id = %self.doc_id,
+                error = %err,
+                "failed to persist sync.auth_violation audit log"
+            );
+        }
+    }
+
+    fn send_auth_status(&mut self, conn_id: u64, error_code: Option<&str>, reason: Option<&str>) {
         let Some(peer) = self.peers.get(&conn_id) else {
             return;
         };
@@ -757,12 +1076,16 @@ impl DocRoomActor {
             can_comment: peer.identity.role.can_comment(),
             snapshot_epoch: self.snapshot_epoch,
             restore_epoch: self.restore_epoch,
-            error_code: Some(error_code.to_owned()),
-            reason: Some(reason.to_owned()),
+            error_code: error_code.map(ToOwned::to_owned),
+            reason: reason.map(ToOwned::to_owned),
         };
         if let Ok(frame) = encode_auth_status(&payload) {
             self.send_to_peer(conn_id, frame);
         }
+    }
+
+    fn send_auth_error(&mut self, conn_id: u64, error_code: &str, reason: &str) {
+        self.send_auth_status(conn_id, Some(error_code), Some(reason));
     }
 
     fn handle_sync_step1(
@@ -848,6 +1171,8 @@ impl DocRoomActor {
                 role = ?peer_identity.role,
                 "rejecting CRDT mutation from read-only role"
             );
+            self.record_sync_auth_violation(&peer_identity, "read_only_mutation_attempt", None)
+                .await;
             self.send_auth_error(
                 conn_id,
                 "ERR_READ_ONLY",
@@ -873,8 +1198,8 @@ impl DocRoomActor {
         let actor_key_for_wal = peer_identity.actor_key.clone();
         let next_approx = if peer_identity.role == Role::Suggest {
             let verified_actor = VerifiedActor {
-                actor_key: peer_identity.actor_key,
-                display_name: peer_identity.display_name,
+                actor_key: peer_identity.actor_key.clone(),
+                display_name: peer_identity.display_name.clone(),
                 role: Role::Suggest,
             };
             match validate_suggest_update_with_size_hint(
@@ -908,15 +1233,18 @@ impl DocRoomActor {
                     return;
                 }
                 Err(violation) => {
+                    let reason = violation.to_string();
                     warn!(
                         action = "sync.auth_violation",
                         doc_id = %self.doc_id,
                         conn_id,
                         actor_key = %verified_actor.actor_key,
                         role = "suggest",
-                        violation = %violation,
+                        violation = %reason,
                         "rejecting unauthorized or forged Suggest update"
                     );
+                    self.record_sync_auth_violation(&peer_identity, &reason, Some(4403))
+                        .await;
                     self.disconnect_peer_with_close(conn_id, 4403, "suggest violation");
                     return;
                 }
@@ -928,6 +1256,7 @@ impl DocRoomActor {
                 forked
             });
             if let Err(err) = shadow.import(loro_bytes) {
+                let reason = format!("invalid CRDT payload: {err}");
                 warn!(
                     doc_id = %self.doc_id,
                     conn_id,
@@ -935,10 +1264,13 @@ impl DocRoomActor {
                     "rejecting malformed Loro update payload"
                 );
                 self.validation_shadow = None;
+                self.record_sync_auth_violation(&peer_identity, &reason, Some(4403))
+                    .await;
                 self.disconnect_peer_with_close(conn_id, 4403, "invalid CRDT payload");
                 return;
             }
             if let Err(schema_err) = validate_doc_schema(shadow) {
+                let reason = format!("schema violation: {schema_err}");
                 warn!(
                     doc_id = %self.doc_id,
                     conn_id,
@@ -946,6 +1278,8 @@ impl DocRoomActor {
                     "rejecting Loro update violating GFM schema"
                 );
                 self.validation_shadow = None;
+                self.record_sync_auth_violation(&peer_identity, &reason, Some(4403))
+                    .await;
                 self.disconnect_peer_with_close(conn_id, 4403, "schema violation");
                 return;
             }
@@ -1006,14 +1340,17 @@ impl DocRoomActor {
         self.approx_snapshot_bytes = next_approx;
         debug_assert!(!self.doc.is_detached());
 
+        // Recheck expired access before fanning out the CRDT update.
+        self.sweep_expired_peers().await;
+
         // Hot path: fan out to peers immediately (<1ms) before queuing write-behind WAL persistence.
         let broadcast = encode_sync_update(self.snapshot_epoch, loro_bytes);
         self.broadcast_except(conn_id, &broadcast);
 
         self.pending_wal_bytes = self.pending_wal_bytes.saturating_add(loro_bytes.len());
         self.pending_wal.push(PendingWalUpdate {
-            actor_user_id: None,
-            actor_link_id: None,
+            actor_user_id: peer_identity.user_id,
+            actor_link_id: peer_identity.link_id,
             actor_key: actor_key_for_wal,
             update_blob: loro_bytes.to_vec(),
         });
@@ -1187,13 +1524,14 @@ impl DocRoomActor {
         }
     }
 
-    fn handle_ephemeral(&mut self, conn_id: u64, payload: &[u8]) {
+    async fn handle_ephemeral(&mut self, conn_id: u64, payload: &[u8]) {
         if payload.is_empty() {
             return;
         }
 
-        let Some(peer) = self.peers.get_mut(&conn_id) else {
-            return;
+        let (ephemeral_key, identity) = match self.peers.get(&conn_id) {
+            Some(peer) => (peer.ephemeral_key.clone(), peer.identity.clone()),
+            None => return,
         };
 
         let scratch = EphemeralStore::new(EPHEMERAL_TIMEOUT_MS);
@@ -1201,16 +1539,19 @@ impl DocRoomActor {
             return;
         }
 
-        let Some(raw_entry) = scratch.get(&peer.ephemeral_key) else {
+        let Some(raw_entry) = scratch.get(&ephemeral_key) else {
             return;
         };
 
-        let sanitized = sanitize_presence_entry(&raw_entry, &peer.identity);
-        self.ephemeral.set(&peer.ephemeral_key, sanitized);
-        peer.last_ephemeral_ms = current_unix_ms();
+        let sanitized = sanitize_presence_entry(&raw_entry, &identity);
+        self.ephemeral.set(&ephemeral_key, sanitized);
+        if let Some(peer) = self.peers.get_mut(&conn_id) {
+            peer.last_ephemeral_ms = current_unix_ms();
+        }
 
-        let encoded = self.ephemeral.encode(&peer.ephemeral_key);
+        let encoded = self.ephemeral.encode(&ephemeral_key);
         if !encoded.is_empty() {
+            self.sweep_expired_peers().await;
             let frame = encode_ephemeral(&encoded);
             self.broadcast_except(conn_id, &frame);
         }
@@ -1261,9 +1602,17 @@ impl DocRoomActor {
     }
 
     fn broadcast_except(&mut self, sender_conn_id: u64, frame: &[u8]) {
+        let now = OffsetDateTime::now_utc();
         let mut stalled_ids = Vec::new();
         for (&id, peer) in &self.peers {
             if id == sender_conn_id {
+                continue;
+            }
+            if peer
+                .identity
+                .access_expires_at()
+                .is_some_and(|exp| now >= exp)
+            {
                 continue;
             }
             if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.to_vec()) {
@@ -1276,8 +1625,16 @@ impl DocRoomActor {
     }
 
     fn broadcast_all(&mut self, frame: &[u8]) {
+        let now = OffsetDateTime::now_utc();
         let mut stalled_ids = Vec::new();
         for (&id, peer) in &self.peers {
+            if peer
+                .identity
+                .access_expires_at()
+                .is_some_and(|exp| now >= exp)
+            {
+                continue;
+            }
             if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.to_vec()) {
                 stalled_ids.push(id);
             }
@@ -1316,7 +1673,13 @@ fn sanitize_presence_entry(raw: &LoroValue, identity: &PeerIdentity) -> LoroValu
         "colorIndex".to_owned(),
         LoroValue::I64(i64::from(identity.color_index)),
     );
-    user_map.insert("avatarUrl".to_owned(), LoroValue::Null);
+    user_map.insert(
+        "avatarUrl".to_owned(),
+        match &identity.avatar_url {
+            Some(url) => LoroValue::String(url.clone().into()),
+            None => LoroValue::Null,
+        },
+    );
 
     let requested_mode = raw_map
         .and_then(|m| m.get("mode"))

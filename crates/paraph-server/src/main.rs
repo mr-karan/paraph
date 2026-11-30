@@ -1,10 +1,13 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use paraph_server::auth::cookies::CookiePolicy;
+use paraph_server::auth::{bootstrap_local_admin, warn_if_insecure_cookie_policy};
 use paraph_server::{build_app, Config, DbStore, ServerError};
 use tokio::net::TcpListener;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -55,7 +58,20 @@ fn init_json_stdout_tracing() {
 
 async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerError> {
     let config = Config::load(config_path)?;
+    config.validate_for_serve()?;
+
+    let cookie_policy = CookiePolicy::from_public_url(&config.app.public_url);
+    warn_if_insecure_cookie_policy(&config, cookie_policy);
+    if config.auth.dev_open_access {
+        warn!(
+            listen = %config.server.listen,
+            "dev_open_access = true is active (loopback only); unauthenticated requests inherit Owner access"
+        );
+    }
+
     let store = DbStore::connect(&config.db.url).await?;
+    bootstrap_local_admin(&config, &store).await?;
+
     let db_backend = store.backend_name();
     let listen_target = config.server.listen.clone();
 
@@ -71,14 +87,20 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
         listen_addr = %local_addr,
         public_url = %config.app.public_url,
         db_backend,
+        oidc_enabled = config.oidc.is_some(),
+        local_auth_enabled = config.auth.local_admin_enabled(),
+        dev_open_access = config.auth.dev_open_access,
         "paraph server listening"
     );
 
     let (app, room_hub) = build_app(config, store);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(ServerError::Serve)?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(ServerError::Serve)?;
 
     room_hub.shutdown_all().await;
     info!("paraph server shut down cleanly");

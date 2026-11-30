@@ -35,6 +35,26 @@ pub enum ServerError {
     DocNotFound(String),
     DocTrashed(String),
     SlugConflict(String),
+    Unauthorized {
+        code: &'static str,
+        message: String,
+    },
+    Forbidden {
+        code: &'static str,
+        message: String,
+    },
+    NotFound {
+        code: &'static str,
+        message: String,
+    },
+    Gone {
+        code: &'static str,
+        message: String,
+    },
+    RateLimited {
+        message: String,
+    },
+    AuthUpstream(String),
     InvalidInput {
         code: &'static str,
         message: String,
@@ -80,7 +100,13 @@ impl fmt::Display for ServerError {
             Self::SlugConflict(slug) => {
                 write!(f, "document slug '{slug}' is already in use")
             }
-            Self::InvalidInput { message, .. } => write!(f, "{message}"),
+            Self::Unauthorized { message, .. }
+            | Self::Forbidden { message, .. }
+            | Self::NotFound { message, .. }
+            | Self::Gone { message, .. }
+            | Self::RateLimited { message }
+            | Self::InvalidInput { message, .. } => write!(f, "{message}"),
+            Self::AuthUpstream(msg) => write!(f, "OIDC provider error: {msg}"),
             Self::Core(err) => write!(f, "CRDT core error: {err}"),
         }
     }
@@ -102,6 +128,12 @@ impl std::error::Error for ServerError {
             | Self::DocNotFound(_)
             | Self::DocTrashed(_)
             | Self::SlugConflict(_)
+            | Self::Unauthorized { .. }
+            | Self::Forbidden { .. }
+            | Self::NotFound { .. }
+            | Self::Gone { .. }
+            | Self::RateLimited { .. }
+            | Self::AuthUpstream(_)
             | Self::InvalidInput { .. } => None,
         }
     }

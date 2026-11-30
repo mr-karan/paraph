@@ -96,6 +96,9 @@ export const useDocSessionStore = defineStore("docSession", () => {
   const docTags = ref<string[]>([]);
   const reviewStatus = ref<string>("draft");
   const docTrashed = ref<boolean>(false);
+  const accessRevoked = ref<boolean>(false);
+  const accessRevokedReason = ref<string>("");
+  const accessDenied = ref<boolean>(false);
   const ephemeralKey = ref<string>("");
   const actorKey = ref<string>("");
   const displayName = ref<string>("Collaborator");
@@ -130,6 +133,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
       role.value === "owner",
   );
 
+  const canManageSharing = computed(() => role.value === "owner");
+
   function setTheme(next: "light" | "dark"): void {
     theme.value = next;
     applyThemeToDocument(next);
@@ -146,6 +151,9 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docTags.value = [];
     reviewStatus.value = "draft";
     docTrashed.value = false;
+    accessRevoked.value = false;
+    accessRevokedReason.value = "";
+    accessDenied.value = false;
   }
 
   function applyDocRecord(record: DocRecord): void {
@@ -157,6 +165,35 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docTrashed.value = record.trashedAt !== null;
   }
 
+  function resetAll(): void {
+    docId.value = "";
+    docUuid.value = "";
+    docTitle.value = "";
+    docTags.value = [];
+    reviewStatus.value = "draft";
+    docTrashed.value = false;
+    accessRevoked.value = false;
+    accessRevokedReason.value = "";
+    accessDenied.value = false;
+    ephemeralKey.value = "";
+    actorKey.value = "";
+    displayName.value = "Collaborator";
+    colorIndex.value = 0;
+    role.value = "view";
+    mode.value = "viewing";
+    connectionStatus.value = "connecting";
+    isHydrated.value = false;
+    simulateOffline.value = false;
+    snapshotEpoch.value = 0;
+    restoreEpoch.value = 0;
+    syncError.value = null;
+    peers.value = [];
+    canUndo.value = false;
+    canRedo.value = false;
+    schemaValid.value = true;
+    docSummary.value = { ...EMPTY_SUMMARY };
+  }
+
   return {
     theme,
     docId,
@@ -165,6 +202,9 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docTags,
     reviewStatus,
     docTrashed,
+    accessRevoked,
+    accessRevokedReason,
+    accessDenied,
     ephemeralKey,
     actorKey,
     displayName,
@@ -186,9 +226,11 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docSummary,
     canEditRole,
     canSuggestRole,
+    canManageSharing,
     setTheme,
     toggleTheme,
     resetDocMetadata,
     applyDocRecord,
+    resetAll,
   };
 });

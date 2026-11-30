@@ -3,7 +3,8 @@
 # for example: PARAPH__SERVER__LISTEN="127.0.0.1:8080"
 
 [app]
-# External base URL used for links and cookies
+# External base URL used for OIDC callback URLs, share links, and cookie security policy.
+# Use https:// in production (enables __Host- + Secure cookies).
 public_url = "http://127.0.0.1:8080"
 
 [server]
@@ -15,6 +16,9 @@ max_ws_message_bytes = 1048576
 max_doc_bytes = 16777216
 # Seconds before an empty document room unloads from memory (default: 300 = 5 minutes)
 idle_unload_secs = 300
+# Trusted reverse-proxy IPs or CIDRs allowed to supply X-Forwarded-For / X-Real-Ip (default: empty).
+# Env override: PARAPH__SERVER__TRUSTED_PROXIES="127.0.0.1/32,10.0.0.0/8"
+trusted_proxies = []
 
 [db]
 # Database connection URL: sqlite://path/to/paraph.db or postgres://user:pass@host/paraph
@@ -31,3 +35,26 @@ wal_flush_bytes = 65536
 compact_op_threshold = 200
 # Maximum seconds a dirty room waits before rolling snapshot compaction (default: 300 = 5 minutes, min: 5)
 compact_interval_secs = 300
+
+# [oidc]
+# OpenID Connect provider configuration (Authorization Code Flow with mandatory PKCE S256).
+# Env overrides: PARAPH__OIDC__ISSUER_URL, PARAPH__OIDC__CLIENT_ID,
+# PARAPH__OIDC__CLIENT_SECRET, PARAPH__OIDC__ALLOWED_GROUPS (comma-separated),
+# PARAPH__OIDC__SCOPES (comma-separated).
+# issuer_url = "https://auth.example.com/application/o/paraph/"
+# client_id = "paraph"
+# client_secret = "replace-with-secret"
+# allowed_groups = ["paraph-users"]
+# scopes = ["openid", "email", "profile"]
+
+[auth]
+# Disable break-glass local admin login completely (POST /api/v1/auth/local/login returns 403).
+disable_local = false
+# Optional break-glass local instance admin bootstrap credentials.
+# Env overrides: PARAPH__AUTH__LOCAL_ADMIN_EMAIL, PARAPH__AUTH__LOCAL_ADMIN_PASSWORD.
+# local_admin_email = "admin@example.com"
+# local_admin_password = "replace-with-strong-password"
+# Sliding session cookie TTL in days (default: 14, range: 1..=365)
+session_ttl_days = 14
+# Loopback-only local development escape hatch. Refused if server.listen is non-loopback.
+dev_open_access = false

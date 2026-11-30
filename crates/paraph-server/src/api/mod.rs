@@ -1,28 +1,46 @@
+mod acl;
+mod auth;
+
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, StatusCode, Uri};
+use axum::extract::{ConnectInfo, Extension, Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use paraph_core::Role;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value as JsonValue};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::config::Config;
+use crate::auth::cookies::CookiePolicy;
+use crate::auth::oidc::OidcRuntime;
+use crate::auth::rate_limit::RateLimiter;
+use crate::auth::{
+    extract_request_context, resolve_doc_access, EffectiveDocAccess, RequestContext,
+};
+use crate::config::{Config, IpCidr};
 use crate::error::ServerError;
 use crate::rooms::{PeerIdentity, RoomHub};
-use crate::store::{CreateDocInput, DbStore, DocListQuery, DocStatusFilter, DEFAULT_LIST_LIMIT};
+use crate::store::{
+    role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocRecord, DocStatusFilter, NewAuditLog,
+    UserRecord, DEFAULT_LIST_LIMIT, DEFAULT_OWNER_ID,
+};
 
 const WS_PING_INTERVAL: Duration = Duration::from_secs(20);
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const AUTH_RATE_LIMIT_MAX_ATTEMPTS: usize = 10;
+const AUTH_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_RATE_LIMIT_MAX_KEYS: usize = 4096;
+const OIDC_LOGIN_RATE_LIMIT_MAX_ATTEMPTS: usize = 30;
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
@@ -31,9 +49,17 @@ struct WebAssets;
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub trusted_proxies: Arc<Vec<IpCidr>>,
     pub store: DbStore,
     pub room_hub: RoomHub,
     pub csp_header: HeaderValue,
+    pub cookie_policy: CookiePolicy,
+    pub oidc: Option<OidcRuntime>,
+    pub local_login_ip_limiter: Arc<RateLimiter>,
+    pub local_login_email_limiter: Arc<RateLimiter>,
+    pub link_unlock_ip_limiter: Arc<RateLimiter>,
+    pub link_unlock_link_limiter: Arc<RateLimiter>,
+    pub oidc_login_ip_limiter: Arc<RateLimiter>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,15 +144,77 @@ pub fn build_app(config: Config, store: DbStore) -> (Router, RoomHub) {
 
 pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> Router {
     let csp_header = build_csp_header(&config.app.public_url);
+    let cookie_policy = CookiePolicy::from_public_url(&config.app.public_url);
+    let trusted_proxies = Arc::new(
+        config
+            .server
+            .parse_trusted_proxies()
+            .expect("trusted_proxies must be validated before building app"),
+    );
+    let oidc = config.oidc.as_ref().map(|oidc_cfg| {
+        OidcRuntime::new(oidc_cfg.clone(), &config.app.public_url)
+            .expect("OIDC HTTP client initialization must succeed")
+    });
     let state = AppState {
         config: Arc::new(config),
+        trusted_proxies,
         store,
         room_hub,
         csp_header,
+        cookie_policy,
+        oidc,
+        local_login_ip_limiter: Arc::new(RateLimiter::new(
+            AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+            AUTH_RATE_LIMIT_WINDOW,
+            AUTH_RATE_LIMIT_MAX_KEYS,
+        )),
+        local_login_email_limiter: Arc::new(RateLimiter::new(
+            AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+            AUTH_RATE_LIMIT_WINDOW,
+            AUTH_RATE_LIMIT_MAX_KEYS,
+        )),
+        link_unlock_ip_limiter: Arc::new(RateLimiter::new(
+            AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+            AUTH_RATE_LIMIT_WINDOW,
+            AUTH_RATE_LIMIT_MAX_KEYS,
+        )),
+        link_unlock_link_limiter: Arc::new(RateLimiter::new(
+            AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+            AUTH_RATE_LIMIT_WINDOW,
+            AUTH_RATE_LIMIT_MAX_KEYS,
+        )),
+        oidc_login_ip_limiter: Arc::new(RateLimiter::new(
+            OIDC_LOGIN_RATE_LIMIT_MAX_ATTEMPTS,
+            AUTH_RATE_LIMIT_WINDOW,
+            AUTH_RATE_LIMIT_MAX_KEYS,
+        )),
     };
 
     Router::new()
         .route("/api/v1/health", get(health_handler))
+        // Auth routes
+        .route("/api/v1/auth/me", get(auth::auth_me_handler))
+        .route("/api/v1/auth/oidc/login", get(auth::oidc_login_handler))
+        .route(
+            "/api/v1/auth/oidc/callback",
+            get(auth::oidc_callback_handler),
+        )
+        .route("/api/v1/auth/local/login", post(auth::local_login_handler))
+        .route("/api/v1/auth/logout", post(auth::logout_handler))
+        // Share-link redemption routes
+        .route("/s/resume", get(auth::resume_share_link_handler))
+        .route("/s/{token}", get(auth::redeem_share_link_handler))
+        .route(
+            "/api/v1/share-links/unlock",
+            post(auth::unlock_share_link_handler),
+        )
+        // Users & Admin Audit
+        .route("/api/v1/users", get(acl::search_users_handler))
+        .route(
+            "/api/v1/admin/audit-logs",
+            get(acl::admin_audit_logs_handler),
+        )
+        // Documents, Members, Share Links & Per-Doc Audit
         .route(
             "/api/v1/docs",
             get(list_docs_handler).post(create_doc_handler),
@@ -138,8 +226,32 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
                 .delete(trash_doc_handler),
         )
         .route("/api/v1/docs/{id}/restore", post(restore_doc_handler))
+        .route(
+            "/api/v1/docs/{id}/members",
+            get(acl::list_doc_members_handler).post(acl::upsert_doc_member_handler),
+        )
+        .route(
+            "/api/v1/docs/{id}/members/{user_id}",
+            patch(acl::update_doc_member_handler).delete(acl::remove_doc_member_handler),
+        )
+        .route(
+            "/api/v1/docs/{id}/share-links",
+            get(acl::list_share_links_handler).post(acl::create_share_link_handler),
+        )
+        .route(
+            "/api/v1/docs/{id}/share-links/{link_id}",
+            delete(acl::revoke_share_link_handler),
+        )
+        .route(
+            "/api/v1/docs/{id}/audit-logs",
+            get(acl::doc_audit_logs_handler),
+        )
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
         .fallback(spa_static_handler)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_context_middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_headers_middleware,
@@ -147,7 +259,11 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         .with_state(state)
 }
 
-fn error_response(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+pub(crate) fn error_response(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Response {
     (
         status,
         Json(ApiErrorEnvelope {
@@ -160,10 +276,26 @@ fn error_response(status: StatusCode, code: &'static str, message: impl Into<Str
         .into_response()
 }
 
-fn server_error_to_response(err: ServerError) -> Response {
+pub(crate) fn server_error_to_response(err: ServerError) -> Response {
     match err {
         ServerError::InvalidInput { code, message } => {
             error_response(StatusCode::BAD_REQUEST, code, message)
+        }
+        ServerError::Unauthorized { code, message } => {
+            error_response(StatusCode::UNAUTHORIZED, code, message)
+        }
+        ServerError::Forbidden { code, message } => {
+            error_response(StatusCode::FORBIDDEN, code, message)
+        }
+        ServerError::NotFound { code, message } => {
+            error_response(StatusCode::NOT_FOUND, code, message)
+        }
+        ServerError::Gone { code, message } => error_response(StatusCode::GONE, code, message),
+        ServerError::RateLimited { message } => {
+            error_response(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", message)
+        }
+        ServerError::AuthUpstream(message) => {
+            error_response(StatusCode::BAD_GATEWAY, "AUTH_UPSTREAM_ERROR", message)
         }
         ServerError::DocNotFound(id) => error_response(
             StatusCode::NOT_FOUND,
@@ -189,6 +321,187 @@ fn server_error_to_response(err: ServerError) -> Response {
             )
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record_audit(
+    store: &DbStore,
+    actor_user_id: Option<Uuid>,
+    actor_link_id: Option<Uuid>,
+    actor_anon_id: Option<String>,
+    ip_addr: Option<String>,
+    user_agent: Option<String>,
+    doc_id: Option<Uuid>,
+    action: &str,
+    metadata: JsonValue,
+) {
+    let entry = NewAuditLog {
+        actor_user_id,
+        actor_link_id,
+        actor_anon_id,
+        ip_addr,
+        user_agent,
+        doc_id,
+        action: action.to_owned(),
+        metadata,
+    };
+    if let Err(err) = store.insert_audit_log(entry).await {
+        tracing::error!(action, error = %err, "failed to record audit log entry");
+    }
+}
+
+pub(crate) async fn require_authenticated_user(
+    ctx: &RequestContext,
+    config: &Config,
+    store: &DbStore,
+) -> Result<UserRecord, ServerError> {
+    if let Some(user) = &ctx.session_user {
+        return Ok(user.clone());
+    }
+    if config.auth.dev_open_access {
+        return store
+            .get_user_by_id(DEFAULT_OWNER_ID)
+            .await?
+            .ok_or_else(|| ServerError::Unauthorized {
+                code: "UNAUTHORIZED",
+                message: "workspace owner account is missing".to_owned(),
+            });
+    }
+    Err(ServerError::Unauthorized {
+        code: "UNAUTHORIZED",
+        message: "authentication is required".to_owned(),
+    })
+}
+
+pub(crate) async fn require_doc_role(
+    headers: &HeaderMap,
+    ctx: &RequestContext,
+    doc: &DocRecord,
+    min_role: Role,
+    cookie_policy: CookiePolicy,
+    config: &Config,
+    store: &DbStore,
+) -> Result<EffectiveDocAccess, ServerError> {
+    let access = resolve_doc_access(headers, ctx, doc, cookie_policy, config, store).await?;
+    let Some(access) = access else {
+        if ctx.session_user.is_none() {
+            return Err(ServerError::Unauthorized {
+                code: "UNAUTHORIZED",
+                message: "authentication or a valid share link is required".to_owned(),
+            });
+        }
+        return Err(ServerError::Forbidden {
+            code: "FORBIDDEN",
+            message: "you do not have access to this document".to_owned(),
+        });
+    };
+
+    if access.role < min_role {
+        return Err(ServerError::Forbidden {
+            code: "FORBIDDEN",
+            message: format!(
+                "this action requires at least '{}' access",
+                role_to_db_str(min_role)
+            ),
+        });
+    }
+    Ok(access)
+}
+
+pub(crate) async fn load_doc_and_authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    ctx: &RequestContext,
+    doc_id: Uuid,
+    min_role: Role,
+) -> Result<(DocRecord, EffectiveDocAccess), ServerError> {
+    let doc = match state.store.get_doc_by_id(doc_id).await? {
+        Some(doc) => doc,
+        None => {
+            if ctx.session_user.is_none() && !state.config.auth.dev_open_access {
+                return Err(ServerError::Unauthorized {
+                    code: "UNAUTHORIZED",
+                    message: "authentication or a valid share link is required".to_owned(),
+                });
+            }
+            return Err(ServerError::DocNotFound(doc_id.to_string()));
+        }
+    };
+
+    let access = require_doc_role(
+        headers,
+        ctx,
+        &doc,
+        min_role,
+        state.cookie_policy,
+        &state.config,
+        &state.store,
+    )
+    .await?;
+
+    Ok((doc, access))
+}
+
+async fn request_context_middleware(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    let needs_context =
+        (path.starts_with("/api/") && path != "/api/v1/health") || path.starts_with("/s/");
+    if !needs_context {
+        return next.run(req).await;
+    }
+
+    let peer_addr = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0);
+
+    let ctx = match extract_request_context(
+        req.headers(),
+        peer_addr,
+        &state.trusted_proxies,
+        state.cookie_policy,
+        &state.store,
+        state.config.auth.session_ttl_days,
+    )
+    .await
+    {
+        Ok(ctx) => ctx,
+        Err(err) => return server_error_to_response(err),
+    };
+
+    let slide_raw_token = if ctx.session_slid {
+        ctx.raw_session_token.clone()
+    } else {
+        None
+    };
+
+    req.extensions_mut().insert(ctx);
+    let mut res = next.run(req).await;
+
+    if let Some(raw_token) = slide_raw_token {
+        let cookie_name = state.cookie_policy.session_cookie_name();
+        let prefix = format!("{cookie_name}=");
+        let already_set = res.headers().get_all(header::SET_COOKIE).iter().any(|val| {
+            val.to_str()
+                .is_ok_and(|s| s.trim_start().starts_with(&prefix))
+        });
+        if !already_set {
+            res.headers_mut().append(
+                header::SET_COOKIE,
+                state.cookie_policy.build_set_cookie(
+                    cookie_name,
+                    &raw_token,
+                    state.config.auth.session_ttl_days * 86_400,
+                ),
+            );
+        }
+    }
+
+    res
 }
 
 async fn security_headers_middleware(
@@ -234,6 +547,7 @@ async fn health_handler(State(state): State<AppState>) -> Response {
 
 async fn list_docs_handler(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     params_res: Result<Query<ListDocsParams>, QueryRejection>,
 ) -> Response {
     let Query(params) = match params_res {
@@ -245,6 +559,18 @@ async fn list_docs_handler(
                 rejection.body_text(),
             );
         }
+    };
+
+    let scoped_user_id = if let Some(user) = &ctx.session_user {
+        Some(user.id)
+    } else if state.config.auth.dev_open_access {
+        None
+    } else {
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "authentication is required to list documents",
+        );
     };
 
     let status = match params.status.as_deref() {
@@ -261,6 +587,7 @@ async fn list_docs_handler(
         tag: params.tag,
         limit: params.limit.unwrap_or(DEFAULT_LIST_LIMIT),
         offset: params.offset.unwrap_or(0),
+        user_id: scoped_user_id,
     };
 
     match state.store.list_docs(&query).await {
@@ -269,7 +596,16 @@ async fn list_docs_handler(
     }
 }
 
-async fn create_doc_handler(State(state): State<AppState>, body: Bytes) -> Response {
+async fn create_doc_handler(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    body: Bytes,
+) -> Response {
+    let user = match require_authenticated_user(&ctx, &state.config, &state.store).await {
+        Ok(u) => u,
+        Err(err) => return server_error_to_response(err),
+    };
+
     let req: CreateDocRequest = if body.is_empty() {
         CreateDocRequest::default()
     } else {
@@ -289,18 +625,38 @@ async fn create_doc_handler(State(state): State<AppState>, body: Bytes) -> Respo
         title: req.title,
         tags: req.tags,
         slug: req.slug,
-        owner_id: None,
+        owner_id: Some(user.id),
     };
 
     match state.store.create_doc(input).await {
-        Ok(doc) => (StatusCode::CREATED, Json(ApiEnvelope { data: doc })).into_response(),
+        Ok(mut doc) => {
+            doc.effective_role = Some(Role::Owner);
+            record_audit(
+                &state.store,
+                Some(user.id),
+                None,
+                None,
+                ctx.ip_addr,
+                ctx.user_agent,
+                Some(doc.id),
+                "doc.create",
+                json!({
+                    "title": doc.title,
+                    "slug": doc.slug,
+                }),
+            )
+            .await;
+            (StatusCode::CREATED, Json(ApiEnvelope { data: doc })).into_response()
+        }
         Err(err) => server_error_to_response(err),
     }
 }
 
 async fn get_doc_handler(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     Path(id_or_slug): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     let found = if let Ok(uuid) = Uuid::parse_str(&id_or_slug) {
         state.store.get_doc_by_id(uuid).await
@@ -308,16 +664,45 @@ async fn get_doc_handler(
         state.store.get_doc_by_slug(&id_or_slug).await
     };
 
-    match found {
-        Ok(Some(doc)) => (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response(),
-        Ok(None) => server_error_to_response(ServerError::DocNotFound(id_or_slug)),
-        Err(err) => server_error_to_response(err),
-    }
+    let mut doc = match found {
+        Ok(Some(doc)) => doc,
+        Ok(None) => {
+            if ctx.session_user.is_none() && !state.config.auth.dev_open_access {
+                return error_response(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "authentication or a valid share link is required",
+                );
+            }
+            return server_error_to_response(ServerError::DocNotFound(id_or_slug));
+        }
+        Err(err) => return server_error_to_response(err),
+    };
+
+    let access = match require_doc_role(
+        &headers,
+        &ctx,
+        &doc,
+        Role::View,
+        state.cookie_policy,
+        &state.config,
+        &state.store,
+    )
+    .await
+    {
+        Ok(access) => access,
+        Err(err) => return server_error_to_response(err),
+    };
+
+    doc.effective_role = Some(access.role);
+    (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
 }
 
 async fn update_doc_handler(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     Path(id_raw): Path<String>,
+    headers: HeaderMap,
     payload_res: Result<Json<UpdateDocMetaRequest>, JsonRejection>,
 ) -> Response {
     let Json(body) = match payload_res {
@@ -335,13 +720,20 @@ async fn update_doc_handler(
         );
     };
 
+    let (_existing, access) =
+        match load_doc_and_authorize(&state, &headers, &ctx, id, Role::Edit).await {
+            Ok(ok) => ok,
+            Err(err) => return server_error_to_response(err),
+        };
+
     match state.store.update_doc_meta(id, body.title, body.tags).await {
-        Ok(doc) => {
+        Ok(mut doc) => {
+            doc.effective_role = Some(access.role);
             state
                 .room_hub
                 .broadcast_doc_event(
                     doc.id,
-                    serde_json::json!({
+                    json!({
                         "type": "doc.updated",
                         "data": doc
                     }),
@@ -353,27 +745,11 @@ async fn update_doc_handler(
     }
 }
 
-async fn trash_doc_handler(State(state): State<AppState>, Path(id_raw): Path<String>) -> Response {
-    let Ok(id) = Uuid::parse_str(&id_raw) else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "INVALID_DOC_ID",
-            format!("expected UUID document id, got '{id_raw}'"),
-        );
-    };
-
-    match state.store.trash_doc(id).await {
-        Ok(doc) => {
-            state.room_hub.notify_doc_trashed(doc.id).await;
-            (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
-        }
-        Err(err) => server_error_to_response(err),
-    }
-}
-
-async fn restore_doc_handler(
+async fn trash_doc_handler(
     State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     Path(id_raw): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     let Ok(id) = Uuid::parse_str(&id_raw) else {
         return error_response(
@@ -383,18 +759,79 @@ async fn restore_doc_handler(
         );
     };
 
+    let (_existing, access) =
+        match load_doc_and_authorize(&state, &headers, &ctx, id, Role::Owner).await {
+            Ok(ok) => ok,
+            Err(err) => return server_error_to_response(err),
+        };
+
+    match state.store.trash_doc(id).await {
+        Ok(mut doc) => {
+            doc.effective_role = Some(access.role);
+            state.room_hub.notify_doc_trashed(doc.id).await;
+            record_audit(
+                &state.store,
+                access.user.as_ref().map(|u| u.id),
+                None,
+                None,
+                ctx.ip_addr,
+                ctx.user_agent,
+                Some(doc.id),
+                "doc.trash",
+                json!({ "slug": doc.slug }),
+            )
+            .await;
+            (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
+        }
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn restore_doc_handler(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id_raw): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(id) = Uuid::parse_str(&id_raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "INVALID_DOC_ID",
+            format!("expected UUID document id, got '{id_raw}'"),
+        );
+    };
+
+    let (_existing, access) =
+        match load_doc_and_authorize(&state, &headers, &ctx, id, Role::Owner).await {
+            Ok(ok) => ok,
+            Err(err) => return server_error_to_response(err),
+        };
+
     match state.store.restore_doc(id).await {
-        Ok(doc) => {
+        Ok(mut doc) => {
+            doc.effective_role = Some(access.role);
             state
                 .room_hub
                 .broadcast_doc_event(
                     doc.id,
-                    serde_json::json!({
+                    json!({
                         "type": "doc.updated",
                         "data": doc
                     }),
                 )
                 .await;
+            record_audit(
+                &state.store,
+                access.user.as_ref().map(|u| u.id),
+                None,
+                None,
+                ctx.ip_addr,
+                ctx.user_agent,
+                Some(doc.id),
+                "doc.restore",
+                json!({ "slug": doc.slug }),
+            )
+            .await;
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
         Err(err) => server_error_to_response(err),
@@ -404,9 +841,19 @@ async fn restore_doc_handler(
 async fn doc_ws_handler(
     Path(id_or_slug): Path<String>,
     query_res: Result<Query<WsConnectQuery>, QueryRejection>,
+    Extension(ctx): Extension<RequestContext>,
+    headers: HeaderMap,
     State(state): State<AppState>,
     ws: WebSocketUpgrade,
 ) -> Response {
+    if !validate_ws_origin(&headers, &state.config) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "ORIGIN_NOT_ALLOWED",
+            "WebSocket Origin header is not allowed",
+        );
+    }
+
     let Query(query) = match query_res {
         Ok(parsed) => parsed,
         Err(rejection) => {
@@ -427,54 +874,126 @@ async fn doc_ws_handler(
 
     let doc = if let Ok(uuid) = Uuid::parse_str(&id_or_slug) {
         match state.store.get_doc_by_id(uuid).await {
-            Ok(Some(found)) if found.trashed_at.is_some() => {
-                return server_error_to_response(ServerError::DocTrashed(id_or_slug));
-            }
             Ok(Some(found)) => found,
-            Ok(None) => return server_error_to_response(ServerError::DocNotFound(id_or_slug)),
+            Ok(None) => {
+                if ctx.session_user.is_none() && !state.config.auth.dev_open_access {
+                    return error_response(
+                        StatusCode::UNAUTHORIZED,
+                        "UNAUTHORIZED",
+                        "authentication or a valid share link is required",
+                    );
+                }
+                return server_error_to_response(ServerError::DocNotFound(id_or_slug));
+            }
             Err(err) => return server_error_to_response(err),
         }
-    } else {
+    } else if state.config.auth.dev_open_access {
         match state.store.get_or_create_doc_by_slug(&id_or_slug).await {
             Ok(found) => found,
             Err(err) => return server_error_to_response(err),
         }
+    } else {
+        match state.store.get_doc_by_slug(&id_or_slug).await {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                if ctx.session_user.is_none() {
+                    return error_response(
+                        StatusCode::UNAUTHORIZED,
+                        "UNAUTHORIZED",
+                        "authentication or a valid share link is required",
+                    );
+                }
+                return server_error_to_response(ServerError::DocNotFound(id_or_slug));
+            }
+            Err(err) => return server_error_to_response(err),
+        }
     };
 
-    let display_name = query
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Anonymous")
-        .chars()
-        .take(48)
-        .collect::<String>();
-
-    let role = match query
-        .role
-        .as_deref()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
+    // Authorize BEFORE checking trashed_at so unauthenticated callers cannot probe trashed docs via 410.
+    let access = match require_doc_role(
+        &headers,
+        &ctx,
+        &doc,
+        Role::View,
+        state.cookie_policy,
+        &state.config,
+        &state.store,
+    )
+    .await
     {
-        Some("view") => Role::View,
-        Some("comment") => Role::Comment,
-        Some("suggest") => Role::Suggest,
-        Some("owner") => Role::Owner,
-        _ => Role::Edit,
+        Ok(access) => access,
+        Err(err) => return server_error_to_response(err),
     };
 
-    let color_index = query
-        .color
-        .map(|c| c % 8)
-        .unwrap_or_else(|| deterministic_color_slot(&display_name));
+    if doc.trashed_at.is_some() {
+        return server_error_to_response(ServerError::DocTrashed(id_or_slug));
+    }
 
-    let actor_key = format!("session:{}", short_actor_digest(&display_name));
-    let identity = PeerIdentity {
-        actor_key,
-        display_name,
-        color_index,
-        role,
+    let identity = if access.dev_open_access {
+        let display_name = query
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Anonymous")
+            .chars()
+            .take(48)
+            .collect::<String>();
+
+        let role = match query
+            .role
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("view") => Role::View,
+            Some("comment") => Role::Comment,
+            Some("suggest") => Role::Suggest,
+            Some("owner") => Role::Owner,
+            _ => Role::Edit,
+        };
+
+        let color_index = query
+            .color
+            .map(|c| c % 8)
+            .unwrap_or_else(|| deterministic_color_slot(&display_name));
+
+        let actor_key = format!("session:{}", short_actor_digest(&display_name));
+        PeerIdentity {
+            user_id: None,
+            link_id: None,
+            grant_token_hash: None,
+            session_token_hash: None,
+            session_expires_at: None,
+            anon_id: None,
+            link_expires_at: None,
+            actor_key,
+            display_name,
+            avatar_url: None,
+            color_index,
+            role,
+            ip_addr: ctx.ip_addr,
+            user_agent: ctx.user_agent,
+            dev_open_access: true,
+        }
+    } else {
+        PeerIdentity {
+            user_id: access.user.as_ref().map(|u| u.id),
+            link_id: access.link_id,
+            grant_token_hash: access.grant_token_hash,
+            session_token_hash: ctx.session_token_hash,
+            session_expires_at: ctx.session_expires_at,
+            anon_id: access.anon_id,
+            link_expires_at: access.link_expires_at,
+            actor_key: access.actor_key,
+            display_name: access.display_name,
+            avatar_url: access.avatar_url,
+            color_index: access.color_index,
+            role: access.role,
+            ip_addr: ctx.ip_addr,
+            user_agent: ctx.user_agent,
+            dev_open_access: false,
+        }
     };
 
     let max_msg = state.config.server.max_ws_message_bytes;
@@ -500,6 +1019,15 @@ async fn run_peer_ws_loop(
                 .send(Message::Close(Some(CloseFrame {
                     code: 4410,
                     reason: "document trashed".into(),
+                })))
+                .await;
+            return;
+        }
+        Err(ServerError::Unauthorized { .. }) => {
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4401,
+                    reason: "access revoked".into(),
                 })))
                 .await;
             return;
@@ -678,4 +1206,190 @@ fn short_actor_digest(name: &str) -> String {
         let _ = write!(&mut hex, "{byte:02x}");
     }
     format!("{name}:{hex}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedOrigin {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+fn parse_origin_components(raw: &str, allow_path: bool) -> Option<ParsedOrigin> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = if let Some(r) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+    {
+        ("https", r)
+    } else if let Some(r) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("HTTP://"))
+    {
+        ("http", r)
+    } else {
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("https://") {
+            ("https", &trimmed["https://".len()..])
+        } else {
+            let _ = lower.strip_prefix("http://")?;
+            ("http", &trimmed["http://".len()..])
+        }
+    };
+
+    let authority = if allow_path {
+        rest.split(['/', '?', '#']).next()?
+    } else {
+        if rest.contains(['/', '?', '#']) {
+            return None;
+        }
+        rest
+    };
+
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let (host, port) = parse_host_and_port(authority, default_port)?;
+    Some(ParsedOrigin {
+        scheme: scheme.to_owned(),
+        host,
+        port,
+    })
+}
+
+fn parse_host_and_port(authority: &str, default_port: u16) -> Option<(String, u16)> {
+    let trimmed = authority.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (ipv6_str, tail) = rest.split_once(']')?;
+        let ip: IpAddr = ipv6_str.parse().ok()?;
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            let port_str = tail.strip_prefix(':')?;
+            port_str.parse::<u16>().ok()?
+        };
+        return Some((format!("[{ip}]"), port));
+    }
+
+    let (host_raw, port) = match trimmed.rsplit_once(':') {
+        Some((h, port_str)) if !h.contains(':') => (h, port_str.parse::<u16>().ok()?),
+        Some(_) => return None,
+        None => (trimmed, default_port),
+    };
+    if host_raw.is_empty() || host_raw.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some((host_raw.to_ascii_lowercase(), port))
+}
+
+fn is_loopback_origin_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let unwrapped = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    unwrapped.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Validates the WebSocket `Origin` header (when present) to prevent Cross-Site WebSocket
+/// Hijacking (CSWSH).
+fn validate_ws_origin(headers: &HeaderMap, config: &Config) -> bool {
+    let Some(origin_hdr) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Ok(origin_str) = origin_hdr.to_str() else {
+        return false;
+    };
+    let Some(origin) = parse_origin_components(origin_str, false) else {
+        return false;
+    };
+    let Some(expected) = parse_origin_components(&config.app.public_url, true) else {
+        return false;
+    };
+
+    if origin == expected {
+        return true;
+    }
+
+    if config.auth.dev_open_access && is_loopback_origin_host(&origin.host) {
+        if let Some(host_str) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+            let default_port = if expected.scheme == "https" { 443 } else { 80 };
+            if let Some((req_host, req_port)) = parse_host_and_port(host_str, default_port) {
+                if is_loopback_origin_host(&req_host)
+                    && origin.scheme == expected.scheme
+                    && origin.host == req_host
+                    && origin.port == req_port
+                {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ws_origin_validation_blocks_cswsh_and_allows_exact_origin() {
+        let mut cfg = Config::default();
+        cfg.app.public_url = "https://docs.example.com".to_owned();
+        cfg.auth.dev_open_access = false;
+
+        // No Origin header (non-browser client) -> allowed.
+        assert!(validate_ws_origin(&HeaderMap::new(), &cfg));
+
+        // Exact origin (default 443 implicit or explicit, case-insensitive) -> allowed.
+        for good in ["https://docs.example.com", "HTTPS://DOCS.EXAMPLE.COM:443"] {
+            let mut h = HeaderMap::new();
+            h.insert(header::ORIGIN, HeaderValue::from_str(good).unwrap());
+            assert!(validate_ws_origin(&h, &cfg), "expected '{good}' allowed");
+        }
+
+        // Cross-site, wrong scheme, wrong port, null, path injection -> rejected.
+        for bad in [
+            "null",
+            "http://docs.example.com",
+            "https://docs.example.com:8443",
+            "https://docs.example.com.evil.com",
+            "https://evil.example.com",
+            "https://docs.example.com/path",
+            "https://user@docs.example.com",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(header::ORIGIN, HeaderValue::from_str(bad).unwrap());
+            assert!(!validate_ws_origin(&h, &cfg), "expected '{bad}' rejected");
+        }
+
+        // dev_open_access allows ephemeral loopback port matching Host header, but rejects cross-origin.
+        let mut dev_cfg = Config::default();
+        dev_cfg.app.public_url = "http://127.0.0.1:8080".to_owned();
+        dev_cfg.auth.dev_open_access = true;
+
+        let mut h_match = HeaderMap::new();
+        h_match.insert(header::HOST, HeaderValue::from_static("127.0.0.1:41234"));
+        h_match.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:41234"),
+        );
+        assert!(validate_ws_origin(&h_match, &dev_cfg));
+
+        let mut h_evil = HeaderMap::new();
+        h_evil.insert(header::HOST, HeaderValue::from_static("127.0.0.1:41234"));
+        h_evil.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://evil.example.com"),
+        );
+        assert!(!validate_ws_origin(&h_evil, &dev_cfg));
+    }
 }

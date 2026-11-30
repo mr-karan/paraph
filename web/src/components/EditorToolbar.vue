@@ -48,8 +48,12 @@ watch(
   { immediate: true },
 );
 
+const isDocLocked = computed(
+  () => session.docTrashed || session.accessRevoked || session.accessDenied,
+);
+
 const isMutationDisabled = computed(
-  () => !session.isHydrated || session.mode === "viewing" || session.docTrashed,
+  () => !session.isHydrated || session.mode === "viewing" || isDocLocked.value,
 );
 
 const isBlockMutationDisabled = computed(
@@ -282,7 +286,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'editing' ? 'active' : '']"
-          :disabled="!session.canEditRole || session.docTrashed"
+          :disabled="!session.canEditRole || isDocLocked"
           data-testid="mode-editing"
           @click="emit('selectMode', 'editing')"
         >
@@ -291,7 +295,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'suggesting' ? 'active' : '']"
-          :disabled="!session.canSuggestRole || session.docTrashed"
+          :disabled="!session.canSuggestRole || isDocLocked"
           data-testid="mode-suggesting"
           @click="emit('selectMode', 'suggesting')"
         >
@@ -300,7 +304,7 @@ function insertDefaultTable(): void {
         <button
           type="button"
           :class="['seg-btn', session.mode === 'viewing' ? 'active' : '']"
-          :disabled="session.docTrashed"
+          :disabled="isDocLocked"
           data-testid="mode-viewing"
           @click="emit('selectMode', 'viewing')"
         >

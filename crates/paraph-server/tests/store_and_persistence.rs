@@ -424,10 +424,11 @@ fn append_text_in_first_paragraph(doc: &LoroDoc, snippet: &str) -> Vec<u8> {
 }
 
 fn spawn_server(store: DbStore, crdt: CrdtConfig) -> (SocketAddr, RoomHub) {
-    let cfg = Config {
+    let mut cfg = Config {
         crdt,
         ..Config::default()
     };
+    cfg.auth.dev_open_access = true;
     let hub = RoomHub::with_idle_timeout(
         store.clone(),
         cfg.server.max_doc_bytes,
@@ -441,7 +442,11 @@ fn spawn_server(store: DbStore, crdt: CrdtConfig) -> (SocketAddr, RoomHub) {
     let addr = std_listener.local_addr().unwrap();
     let listener = TcpListener::from_std(std_listener).unwrap();
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
     });
     (addr, hub)
 }
@@ -1142,10 +1147,21 @@ async fn test_crdt_wal_and_rest_envelope_error_paths() {
     assert_eq!(del_status, 200);
     let race_join = handle_before_trash
         .join(paraph_server::rooms::PeerIdentity {
+            user_id: None,
+            link_id: None,
+            grant_token_hash: None,
+            session_token_hash: None,
+            session_expires_at: None,
+            anon_id: None,
+            link_expires_at: None,
             actor_key: "session:race".to_owned(),
             display_name: "RacePeer".to_owned(),
+            avatar_url: None,
             color_index: 0,
             role: paraph_core::Role::Edit,
+            ip_addr: None,
+            user_agent: None,
+            dev_open_access: true,
         })
         .await;
     assert!(

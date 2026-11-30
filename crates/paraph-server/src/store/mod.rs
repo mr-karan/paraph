@@ -4,8 +4,10 @@ pub mod sqlite;
 use std::collections::HashSet;
 
 use loro::{ExportMode, LoroDoc};
-use paraph_core::{init_empty_doc, project_markdown, MarkdownExportMode};
+use paraph_core::{init_empty_doc, project_markdown, MarkdownExportMode, Role};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as JsonValue;
+use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
@@ -13,7 +15,7 @@ use crate::error::ServerError;
 use crate::store::postgres::PgStore;
 use crate::store::sqlite::SqliteStore;
 
-/// Deterministic workspace owner seeded idempotently until OIDC auth lands in Milestone 3.
+/// Deterministic workspace owner seeded idempotently for dev_open_access mode.
 pub const DEFAULT_OWNER_ID: Uuid = Uuid::from_u128(0x0193_0000_0000_7000_8000_0000_0000_0001);
 pub const DEFAULT_OWNER_EMAIL: &str = "local@paraph.local";
 pub const DEFAULT_OWNER_NAME: &str = "Workspace Owner";
@@ -25,6 +27,9 @@ pub const MAX_TAG_CHARS: usize = 32;
 pub const MAX_SLUG_CHARS: usize = 128;
 pub const DEFAULT_LIST_LIMIT: u32 = 50;
 pub const MAX_LIST_LIMIT: u32 = 100;
+pub const DEFAULT_AUDIT_LIMIT: u32 = 100;
+pub const MAX_AUDIT_LIMIT: u32 = 1000;
+pub const MAX_USER_SEARCH_LIMIT: u32 = 20;
 pub const MAX_SEARCH_QUERY_CHARS: usize = 256;
 pub const MAX_SEARCH_TOKENS: usize = 16;
 const EXCERPT_MAX_CHARS: usize = 200;
@@ -96,6 +101,34 @@ impl DocStatusFilter {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct UserRecord {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub color_index: i16,
+    pub is_instance_admin: bool,
+    #[serde(skip_serializing, default)]
+    pub oidc_issuer: Option<String>,
+    #[serde(skip_serializing, default)]
+    pub oidc_subject: Option<String>,
+}
+
+impl UserRecord {
+    pub fn is_oidc_user(&self) -> bool {
+        self.oidc_issuer.is_some() && self.oidc_subject.is_some()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionUserRecord {
+    pub user: UserRecord,
+    pub slid: bool,
+    pub session_expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct DocRecord {
     pub id: Uuid,
     pub slug: String,
@@ -106,8 +139,11 @@ pub struct DocRecord {
     pub open_suggestions_count: i32,
     pub open_comments_count: i32,
     pub excerpt: String,
+    pub owner_id: Uuid,
     pub owner_name: String,
     pub owner_color_index: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_role: Option<Role>,
     pub created_at: String,
     pub updated_at: String,
     pub trashed_at: Option<String>,
@@ -128,6 +164,8 @@ pub struct DocListQuery {
     pub tag: Option<String>,
     pub limit: u32,
     pub offset: u32,
+    /// When `Some`, restricts results to documents owned by or explicitly shared with `user_id`.
+    pub user_id: Option<Uuid>,
 }
 
 impl Default for DocListQuery {
@@ -138,6 +176,7 @@ impl Default for DocListQuery {
             tag: None,
             limit: DEFAULT_LIST_LIMIT,
             offset: 0,
+            user_id: None,
         }
     }
 }
@@ -148,6 +187,154 @@ pub struct DocListPage {
     pub items: Vec<DocRecord>,
     pub total: i64,
     pub available_tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocMemberRecord {
+    pub doc_id: Uuid,
+    pub user_id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub color_index: i16,
+    pub role: Role,
+    pub is_owner: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareLinkRecord {
+    pub id: Uuid,
+    pub doc_id: Uuid,
+    pub label: String,
+    pub role: Role,
+    pub require_login: bool,
+    pub has_password: bool,
+    pub expires_at: Option<String>,
+    pub max_uses: Option<i32>,
+    pub use_count: i32,
+    pub created_by: Uuid,
+    pub created_at: String,
+    pub revoked_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShareLinkLookup {
+    pub id: Uuid,
+    pub doc_id: Uuid,
+    pub doc_slug: String,
+    pub doc_trashed: bool,
+    pub label: String,
+    pub role: Role,
+    pub require_login: bool,
+    pub password_hash: Option<String>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub max_uses: Option<i32>,
+    pub use_count: i32,
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShareLinkGrantLookup {
+    pub share_link_id: Uuid,
+    pub doc_id: Uuid,
+    pub doc_trashed: bool,
+    pub anon_id: String,
+    pub grant_expires_at: Option<OffsetDateTime>,
+    pub label: String,
+    pub role: Role,
+    pub require_login: bool,
+    pub link_expires_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+pub fn min_opt_time(
+    a: Option<OffsetDateTime>,
+    b: Option<OffsetDateTime>,
+) -> Option<OffsetDateTime> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (None, None) => None,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateShareLinkInput {
+    pub doc_id: Uuid,
+    pub label: String,
+    pub token_hash: Vec<u8>,
+    pub role: Role,
+    pub require_login: bool,
+    pub password_hash: Option<String>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub max_uses: Option<i32>,
+    pub created_by: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerRoleEvaluation {
+    pub role: Role,
+    pub session_expires_at: Option<OffsetDateTime>,
+    pub link_expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewAuditLog {
+    pub actor_user_id: Option<Uuid>,
+    pub actor_link_id: Option<Uuid>,
+    pub actor_anon_id: Option<String>,
+    pub ip_addr: Option<String>,
+    pub user_agent: Option<String>,
+    pub doc_id: Option<Uuid>,
+    pub action: String,
+    pub metadata: JsonValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLogEntry {
+    pub id: i64,
+    pub occurred_at: String,
+    pub actor_user_id: Option<Uuid>,
+    pub actor_email: Option<String>,
+    pub actor_display_name: Option<String>,
+    pub actor_link_id: Option<Uuid>,
+    pub actor_anon_id: Option<String>,
+    pub ip_addr: Option<String>,
+    pub user_agent: Option<String>,
+    pub doc_id: Option<Uuid>,
+    pub action: String,
+    pub metadata: JsonValue,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuditLogQuery {
+    pub doc_id: Option<Uuid>,
+    pub action: Option<String>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+impl Default for AuditLogQuery {
+    fn default() -> Self {
+        Self {
+            doc_id: None,
+            action: None,
+            limit: DEFAULT_AUDIT_LIMIT,
+            offset: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLogPage {
+    pub items: Vec<AuditLogEntry>,
+    pub total: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +411,146 @@ impl DbStore {
         }
     }
 
+    // ---- Users & Sessions ----
+
+    pub async fn upsert_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        email: &str,
+        display_name: &str,
+        avatar_url: Option<&str>,
+        color_index: i16,
+    ) -> Result<UserRecord, ServerError> {
+        match self {
+            Self::Postgres(store) => {
+                store
+                    .upsert_oidc_user(
+                        issuer,
+                        subject,
+                        email,
+                        display_name,
+                        avatar_url,
+                        color_index,
+                    )
+                    .await
+            }
+            Self::Sqlite(store) => {
+                store
+                    .upsert_oidc_user(
+                        issuer,
+                        subject,
+                        email,
+                        display_name,
+                        avatar_url,
+                        color_index,
+                    )
+                    .await
+            }
+        }
+    }
+
+    pub async fn upsert_local_admin(
+        &self,
+        email: &str,
+        display_name: &str,
+        password_hash: &str,
+        color_index: i16,
+    ) -> Result<UserRecord, ServerError> {
+        match self {
+            Self::Postgres(store) => {
+                store
+                    .upsert_local_admin(email, display_name, password_hash, color_index)
+                    .await
+            }
+            Self::Sqlite(store) => {
+                store
+                    .upsert_local_admin(email, display_name, password_hash, color_index)
+                    .await
+            }
+        }
+    }
+
+    pub async fn get_user_by_id(&self, user_id: Uuid) -> Result<Option<UserRecord>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.get_user_by_id(user_id).await,
+            Self::Sqlite(store) => store.get_user_by_id(user_id).await,
+        }
+    }
+
+    pub async fn get_user_with_password_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Option<(UserRecord, Option<String>)>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.get_user_with_password_by_email(email).await,
+            Self::Sqlite(store) => store.get_user_with_password_by_email(email).await,
+        }
+    }
+
+    pub async fn search_users(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<UserRecord>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.search_users(query, limit).await,
+            Self::Sqlite(store) => store.search_users(query, limit).await,
+        }
+    }
+
+    pub async fn create_session(
+        &self,
+        token_hash: &[u8],
+        user_id: Uuid,
+        ip_addr: Option<&str>,
+        user_agent: Option<&str>,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), ServerError> {
+        match self {
+            Self::Postgres(store) => {
+                store
+                    .create_session(token_hash, user_id, ip_addr, user_agent, expires_at)
+                    .await
+            }
+            Self::Sqlite(store) => {
+                store
+                    .create_session(token_hash, user_id, ip_addr, user_agent, expires_at)
+                    .await
+            }
+        }
+    }
+
+    pub async fn get_session_user(
+        &self,
+        token_hash: &[u8],
+        sliding_ttl_days: u64,
+    ) -> Result<Option<SessionUserRecord>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.get_session_user(token_hash, sliding_ttl_days).await,
+            Self::Sqlite(store) => store.get_session_user(token_hash, sliding_ttl_days).await,
+        }
+    }
+
+    pub async fn lookup_active_session(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<(UserRecord, OffsetDateTime)>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.lookup_active_session(token_hash).await,
+            Self::Sqlite(store) => store.lookup_active_session(token_hash).await,
+        }
+    }
+
+    pub async fn revoke_session(&self, token_hash: &[u8]) -> Result<bool, ServerError> {
+        match self {
+            Self::Postgres(store) => store.revoke_session(token_hash).await,
+            Self::Sqlite(store) => store.revoke_session(token_hash).await,
+        }
+    }
+
+    // ---- Documents ----
+
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
         match self {
             Self::Postgres(store) => store.create_doc(input).await,
@@ -296,6 +623,273 @@ impl DbStore {
         }
     }
 
+    // ---- Doc Members & Share Links ----
+
+    pub async fn get_doc_member_role(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<Role>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.get_doc_member_role(doc_id, user_id).await,
+            Self::Sqlite(store) => store.get_doc_member_role(doc_id, user_id).await,
+        }
+    }
+
+    pub async fn list_doc_members(
+        &self,
+        doc_id: Uuid,
+    ) -> Result<Vec<DocMemberRecord>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.list_doc_members(doc_id).await,
+            Self::Sqlite(store) => store.list_doc_members(doc_id).await,
+        }
+    }
+
+    pub async fn upsert_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+        role: Role,
+        added_by: Uuid,
+    ) -> Result<DocMemberRecord, ServerError> {
+        match self {
+            Self::Postgres(store) => {
+                store
+                    .upsert_doc_member(doc_id, user_id, role, added_by)
+                    .await
+            }
+            Self::Sqlite(store) => {
+                store
+                    .upsert_doc_member(doc_id, user_id, role, added_by)
+                    .await
+            }
+        }
+    }
+
+    pub async fn update_doc_member_role(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+        role: Role,
+    ) -> Result<DocMemberRecord, ServerError> {
+        match self {
+            Self::Postgres(store) => store.update_doc_member_role(doc_id, user_id, role).await,
+            Self::Sqlite(store) => store.update_doc_member_role(doc_id, user_id, role).await,
+        }
+    }
+
+    pub async fn remove_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<bool, ServerError> {
+        match self {
+            Self::Postgres(store) => store.remove_doc_member(doc_id, user_id).await,
+            Self::Sqlite(store) => store.remove_doc_member(doc_id, user_id).await,
+        }
+    }
+
+    pub async fn create_share_link(
+        &self,
+        input: CreateShareLinkInput,
+    ) -> Result<ShareLinkRecord, ServerError> {
+        match self {
+            Self::Postgres(store) => store.create_share_link(input).await,
+            Self::Sqlite(store) => store.create_share_link(input).await,
+        }
+    }
+
+    pub async fn list_share_links(
+        &self,
+        doc_id: Uuid,
+    ) -> Result<Vec<ShareLinkRecord>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.list_share_links(doc_id).await,
+            Self::Sqlite(store) => store.list_share_links(doc_id).await,
+        }
+    }
+
+    pub async fn lookup_share_link_by_hash(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<ShareLinkLookup>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.lookup_share_link_by_hash(token_hash).await,
+            Self::Sqlite(store) => store.lookup_share_link_by_hash(token_hash).await,
+        }
+    }
+
+    pub async fn lookup_share_link_by_id(
+        &self,
+        link_id: Uuid,
+    ) -> Result<Option<ShareLinkLookup>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.lookup_share_link_by_id(link_id).await,
+            Self::Sqlite(store) => store.lookup_share_link_by_id(link_id).await,
+        }
+    }
+
+    pub async fn redeem_share_link_and_mint_grant(
+        &self,
+        link_id: Uuid,
+        grant_token_hash: &[u8],
+        anon_id: &str,
+        default_ttl_days: u64,
+    ) -> Result<Option<(ShareLinkLookup, OffsetDateTime)>, ServerError> {
+        match self {
+            Self::Postgres(store) => {
+                store
+                    .redeem_share_link_and_mint_grant(
+                        link_id,
+                        grant_token_hash,
+                        anon_id,
+                        default_ttl_days,
+                    )
+                    .await
+            }
+            Self::Sqlite(store) => {
+                store
+                    .redeem_share_link_and_mint_grant(
+                        link_id,
+                        grant_token_hash,
+                        anon_id,
+                        default_ttl_days,
+                    )
+                    .await
+            }
+        }
+    }
+
+    pub async fn revoke_share_link(
+        &self,
+        doc_id: Uuid,
+        link_id: Uuid,
+    ) -> Result<bool, ServerError> {
+        match self {
+            Self::Postgres(store) => store.revoke_share_link(doc_id, link_id).await,
+            Self::Sqlite(store) => store.revoke_share_link(doc_id, link_id).await,
+        }
+    }
+
+    pub async fn lookup_share_link_grant_by_hash(
+        &self,
+        token_hash: &[u8],
+    ) -> Result<Option<ShareLinkGrantLookup>, ServerError> {
+        match self {
+            Self::Postgres(store) => store.lookup_share_link_grant_by_hash(token_hash).await,
+            Self::Sqlite(store) => store.lookup_share_link_grant_by_hash(token_hash).await,
+        }
+    }
+
+    /// Evaluates a live WebSocket peer's current effective role (`MAX(member_role, valid_grant_role)`)
+    /// from the database, verifying any live session token and OIDC `require_login` constraint.
+    /// Returns `Ok(None)` if the doc is missing/trashed, an attached session was revoked/expired,
+    /// or all access was revoked/expired.
+    pub async fn evaluate_peer_role(
+        &self,
+        doc_id: Uuid,
+        user_id: Option<Uuid>,
+        session_token_hash: Option<&[u8]>,
+        grant_token_hash: Option<&[u8]>,
+    ) -> Result<Option<PeerRoleEvaluation>, ServerError> {
+        let Some(doc) = self.get_doc_by_id(doc_id).await? else {
+            return Ok(None);
+        };
+        if doc.trashed_at.is_some() {
+            return Ok(None);
+        }
+
+        let (live_user, session_expires_at) = if let Some(shash) = session_token_hash {
+            let Some((user, expires_at)) = self.lookup_active_session(shash).await? else {
+                return Ok(None);
+            };
+            if user_id != Some(user.id) {
+                return Ok(None);
+            }
+            (Some(user), Some(expires_at))
+        } else if user_id.is_some() {
+            return Ok(None);
+        } else {
+            (None, None)
+        };
+
+        let member_role = if let Some(ref user) = live_user {
+            if doc.owner_id == user.id {
+                Some(Role::Owner)
+            } else {
+                self.get_doc_member_role(doc_id, user.id).await?
+            }
+        } else {
+            None
+        };
+
+        let now = OffsetDateTime::now_utc();
+        let has_oidc_session = live_user.as_ref().is_some_and(UserRecord::is_oidc_user);
+        let link_info = if let Some(grant_hash) = grant_token_hash {
+            match self.lookup_share_link_grant_by_hash(grant_hash).await? {
+                Some(grant)
+                    if grant.doc_id == doc_id
+                        && !grant.doc_trashed
+                        && grant.revoked_at.is_none()
+                        && grant.link_expires_at.is_none_or(|exp| now < exp)
+                        && grant.grant_expires_at.is_none_or(|exp| now < exp)
+                        && (!grant.require_login || has_oidc_session) =>
+                {
+                    let eff_exp = min_opt_time(grant.link_expires_at, grant.grant_expires_at);
+                    Some((grant.role, eff_exp))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        match (member_role, link_info) {
+            (Some(m), Some((l_role, l_exp))) => {
+                let effective = m.max(l_role);
+                let relies_on_link = l_role > m;
+                Ok(Some(PeerRoleEvaluation {
+                    role: effective,
+                    session_expires_at,
+                    link_expires_at: if relies_on_link { l_exp } else { None },
+                }))
+            }
+            (Some(m), None) => Ok(Some(PeerRoleEvaluation {
+                role: m,
+                session_expires_at,
+                link_expires_at: None,
+            })),
+            (None, Some((l_role, l_exp))) => Ok(Some(PeerRoleEvaluation {
+                role: l_role,
+                session_expires_at,
+                link_expires_at: l_exp,
+            })),
+            (None, None) => Ok(None),
+        }
+    }
+
+    // ---- Audit Logs ----
+
+    pub async fn insert_audit_log(&self, entry: NewAuditLog) -> Result<i64, ServerError> {
+        match self {
+            Self::Postgres(store) => store.insert_audit_log(entry).await,
+            Self::Sqlite(store) => store.insert_audit_log(entry).await,
+        }
+    }
+
+    pub async fn list_audit_logs(
+        &self,
+        query: &AuditLogQuery,
+    ) -> Result<AuditLogPage, ServerError> {
+        match self {
+            Self::Postgres(store) => store.list_audit_logs(query).await,
+            Self::Sqlite(store) => store.list_audit_logs(query).await,
+        }
+    }
+
+    // ---- CRDT Room State ----
+
     pub async fn load_room_state(&self, doc_id: Uuid) -> Result<LoadedRoomState, ServerError> {
         match self {
             Self::Postgres(store) => store.load_room_state(doc_id).await,
@@ -357,6 +951,56 @@ impl DbStore {
             Self::Sqlite(store) => store.get_doc_content_md(doc_id).await,
         }
     }
+}
+
+pub fn role_to_db_str(role: Role) -> &'static str {
+    match role {
+        Role::View => "view",
+        Role::Comment => "comment",
+        Role::Suggest => "suggest",
+        Role::Edit => "edit",
+        Role::Owner => "owner",
+    }
+}
+
+pub fn parse_db_role(raw: &str) -> Result<Role, ServerError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "view" => Ok(Role::View),
+        "comment" => Ok(Role::Comment),
+        "suggest" => Ok(Role::Suggest),
+        "edit" => Ok(Role::Edit),
+        "owner" => Ok(Role::Owner),
+        other => Err(ServerError::InvalidInput {
+            code: "INVALID_ROLE",
+            message: format!(
+                "unsupported role '{other}'; expected view, comment, suggest, edit, or owner"
+            ),
+        }),
+    }
+}
+
+pub fn parse_share_link_role(raw: &str) -> Result<Role, ServerError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "view" => Ok(Role::View),
+        "comment" => Ok(Role::Comment),
+        "suggest" => Ok(Role::Suggest),
+        "edit" => Ok(Role::Edit),
+        other => Err(ServerError::InvalidInput {
+            code: "INVALID_ROLE",
+            message: format!(
+                "unsupported share link role '{other}'; expected view, comment, suggest, or edit"
+            ),
+        }),
+    }
+}
+
+pub fn parse_rfc3339_utc(raw: &str) -> Result<OffsetDateTime, ServerError> {
+    OffsetDateTime::parse(raw.trim(), &Rfc3339)
+        .map(|dt| dt.to_offset(UtcOffset::UTC))
+        .map_err(|err| ServerError::InvalidInput {
+            code: "INVALID_TIMESTAMP",
+            message: format!("invalid RFC 3339 timestamp '{raw}': {err}"),
+        })
 }
 
 pub(crate) struct InitialDocSnapshot {
@@ -547,8 +1191,6 @@ pub(crate) fn clamp_search_query(raw: &str) -> String {
     raw.chars().take(MAX_SEARCH_QUERY_CHARS).collect()
 }
 
-/// Converts arbitrary user search input into a bounded, safe SQLite FTS5 MATCH expression by
-/// splitting on non-alphanumeric separators and quoting every token with prefix matching.
 pub(crate) fn build_sqlite_fts_query(raw: &str) -> Option<String> {
     let tokens = tokenize_search_query(raw);
     if tokens.is_empty() {
@@ -563,8 +1205,6 @@ pub(crate) fn build_sqlite_fts_query(raw: &str) -> Option<String> {
     Some(expr)
 }
 
-/// Converts arbitrary user search input into a bounded, safe PostgreSQL `to_tsquery` prefix
-/// expression (`'tok1':* & 'tok2':*`) so live partial-word typing matches SQLite FTS5 parity.
 pub(crate) fn build_postgres_fts_query(raw: &str) -> Option<String> {
     let tokens = tokenize_search_query(raw);
     if tokens.is_empty() {
@@ -581,6 +1221,14 @@ pub(crate) fn build_postgres_fts_query(raw: &str) -> Option<String> {
 
 pub(crate) fn clamp_list_limit(limit: u32) -> i64 {
     i64::from(limit.clamp(1, MAX_LIST_LIMIT))
+}
+
+pub(crate) fn clamp_audit_limit(limit: u32) -> i64 {
+    i64::from(limit.clamp(1, MAX_AUDIT_LIMIT))
+}
+
+pub(crate) fn clamp_user_search_limit(limit: u32) -> i64 {
+    i64::from(limit.clamp(1, MAX_USER_SEARCH_LIMIT))
 }
 
 #[cfg(test)]
@@ -603,7 +1251,6 @@ mod tests {
         assert_eq!(build_postgres_fts_query("--- *** () ' & | !"), None);
         assert_eq!(build_postgres_fts_query("   "), None);
 
-        // Enforce 16-token cap.
         let many_tokens = (0..30)
             .map(|i| format!("tok{i}"))
             .collect::<Vec<_>>()
@@ -613,11 +1260,10 @@ mod tests {
         let sq_expr = build_sqlite_fts_query(&many_tokens).unwrap();
         assert_eq!(sq_expr.split_whitespace().count(), MAX_SEARCH_TOKENS);
 
-        // Enforce 256-char cap.
         let long_query = format!("{} tailtoken", "a".repeat(300));
         let pg_long = build_postgres_fts_query(&long_query).unwrap();
         assert!(!pg_long.contains("tailtoken"));
-        assert_eq!(pg_long.len(), MAX_SEARCH_QUERY_CHARS + 4); // '' + :*
+        assert_eq!(pg_long.len(), MAX_SEARCH_QUERY_CHARS + 4);
     }
 
     #[test]
