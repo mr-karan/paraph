@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { hapticLight } from "../mobile/native";
-import { Check, CodeXml, Eye, Heading, History, MessageSquare, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
+import { Check, CodeXml, Eye, Heading, History, MessageSquare, PanelLeft, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -57,6 +57,7 @@ import CommentRail from "./CommentRail.vue";
 import { defineLazyTool } from "../utils/chunk-load";
 import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
+import DocumentOutlineRail, { type OutlineHeading } from "./DocumentOutlineRail.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import OfflineRescueBanner from "./OfflineRescueBanner.vue";
@@ -159,6 +160,52 @@ const VersionHistoryDrawer = defineLazyTool(() => import("./VersionHistoryDrawer
 const source = ref<InstanceType<typeof RawMarkdownEditor>>();
 const sourceDoc = shallowRef<LoroDoc>();
 const outlineDoc = shallowRef<ProseMirrorNode>();
+const outlineStorageKey = "paraph.outlineOpen";
+const outlineViewport = shallowRef<HTMLElement | null>(null);
+const outlineOpen = ref(false);
+try {
+  outlineOpen.value = localStorage.getItem(outlineStorageKey) === "true";
+} catch {
+  // The outline still works when storage is unavailable.
+}
+const outlineVisible = computed(() => outlineOpen.value && !markdown.value && session.isHydrated && !isSessionLocked());
+
+function toggleOutline() {
+  const next = !outlineVisible.value;
+  if (next && !showRichForNavigation()) return;
+  outlineOpen.value = next;
+  try {
+    localStorage.setItem(outlineStorageKey, String(outlineOpen.value));
+  } catch {
+    // Keep the preference for the current session.
+  }
+}
+
+const outlineSnapshot = shallowRef<ProseMirrorNode>();
+watch(outlineDoc, (doc, _, onCleanup) => {
+  if (!doc) {
+    outlineSnapshot.value = undefined;
+    return;
+  }
+  const timer = setTimeout(() => { outlineSnapshot.value = doc; }, 80);
+  onCleanup(() => clearTimeout(timer));
+});
+const outlineHeadings = computed(() => {
+  const headings: OutlineHeading[] = [];
+  outlineSnapshot.value?.descendants((node, pos) => {
+    const level: unknown = node.attrs.level;
+    if (node.type.name !== "heading" || (level !== 1 && level !== 2 && level !== 3 && level !== 4)) return;
+    const title = node.textContent.trim();
+    if (title) headings.push({ index: headings.length, pos, level, title });
+  });
+  return headings;
+});
+const outlineWords = computed(() => {
+  const doc = outlineSnapshot.value;
+  if (!doc) return 0;
+  const text = doc.textBetween(0, doc.content.size, " ", " ").trim();
+  return text ? text.split(/\s+/u).length : 0;
+});
 const sourceActor = computed(() => ({
   actor_key: session.actorKey, display_name: session.displayName, role: session.role,
 }));
@@ -933,30 +980,34 @@ function showRichForNavigation(deepLinkKey?: string) {
   return selectSurface(false);
 }
 
-async function jumpToHeading(pos: number) {
+async function jumpToHeading(pos: number, focusEditor = true) {
   if (!showRichForNavigation()) return;
   await nextTick();
   const editor = editorRef.value;
-  if (!editor || editor.state.doc.nodeAt(pos)?.type.name !== "heading") return;
-  editor.commands.setTextSelection(pos + 1);
-  editor.view.focus();
-  const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-  const heading = editor.view.nodeDOM(pos);
-  if (heading instanceof HTMLElement) heading.scrollIntoView({ behavior, block: "center" });
+  const viewport = outlineViewport.value;
+  const heading = editor?.view.nodeDOM(pos);
+  if (!editor || !viewport || !(heading instanceof HTMLElement) ||
+      editor.state.doc.nodeAt(pos)?.type.name !== "heading") return;
+  if (focusEditor) {
+    editor.commands.setTextSelection(pos + 1);
+    editor.view.focus();
+  }
+  viewport.scrollTo({
+    top: viewport.scrollTop + heading.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 16,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+  });
 }
 
 const unregisterPalette = palette.registerActions(() => {
   const actions: PaletteAction[] = [];
   if (!session.isHydrated || isSessionLocked()) return actions;
-  outlineDoc.value?.descendants((node, pos) => {
-    const level: unknown = node.attrs.level;
-    if (node.type.name === "heading" && (level === 1 || level === 2 || level === 3) && node.textContent.trim()) {
-      actions.push({
-        id: `heading-${pos}`, label: node.textContent, group: "Jump to Heading", detail: `H${level}`,
-        icon: Heading, run: () => jumpToHeading(pos),
-      });
-    }
-  });
+  actions.push({ id: "outline", label: "Toggle document outline", icon: PanelLeft, run: toggleOutline });
+  for (const { pos, title, level } of outlineHeadings.value) {
+    actions.push({
+      id: `heading-${pos}`, label: title, group: "Jump to Heading", detail: `H${level}`,
+      icon: Heading, run: () => jumpToHeading(pos),
+    });
+  }
   if (session.canEditRole && session.mode !== "editing") {
     actions.push({ id: "editing", label: "Switch to Editing", icon: Pencil, run: () => handleSelectMode("editing") });
   }
@@ -1063,9 +1114,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="paraph-shell">
+  <div class="paraph-shell editor-shell">
     <EditorHeader
       :mobile="mobile"
+      :outline-open="outlineVisible"
+      :can-toggle-outline="session.isHydrated && !isSessionLocked()"
+      @toggle-outline="toggleOutline"
       @toggle-offline="handleToggleOffline"
       @open-share="handleOpenShare"
       @imported="notifyImported"
@@ -1162,11 +1216,15 @@ onBeforeUnmount(() => {
         :undo-manager="editorRef && loroUndoPluginKey.getState(editorRef.state)?.undoManager"
         @error="showOperationError('Could not save Markdown', $event)"
       />
-      <div v-show="!markdown" class="workspace-split">
+      <DocumentOutlineRail v-if="outlineVisible" :editor="editorRef" :viewport="outlineViewport"
+        :headings="outlineHeadings" :words="outlineWords"
+        @jump="jumpToHeading($event, false)" @close="toggleOutline" />
+      <div v-show="!markdown" ref="outlineViewport" class="workspace-split">
         <div class="document-sheet">
           <section class="reading-col">
             <div class="reading-measure">
               <DocumentTitle in-page />
+              <h1 class="print-document-title">{{ session.docTitle || session.docId }}</h1>
               <div v-if="session.docUuid" class="doc-meta-row">
                 <span v-for="tag in session.docTags" :key="tag" class="doc-meta-tag">#{{ tag }}</span>
                 <span v-if="session.docOwnerName"><strong>Owner:</strong> {{ session.docOwnerName }}</span>

@@ -8,6 +8,7 @@ mod export;
 mod notifications;
 mod smtp;
 mod teams;
+mod templates;
 mod tokens;
 mod versions;
 mod webhooks;
@@ -124,6 +125,8 @@ pub enum DocScope {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CreateDocRequest {
+    #[serde(rename = "templateId")]
+    pub template_id: Option<String>,
     pub markdown: Option<String>,
     #[serde(rename = "teamId")]
     pub team_id: Option<Uuid>,
@@ -337,6 +340,7 @@ fn rest_routes(state: &AppState) -> Router<AppState> {
             get(acl::doc_audit_logs_handler),
         )
         .merge(tokens::routes())
+        .merge(templates::routes())
         .merge(teams::routes(state.clone()))
         .merge(comments::routes())
         .merge(notifications::routes(state.clone()))
@@ -837,6 +841,23 @@ async fn create_doc_handler(
         }
         req.team_id = req.team_id.or(token.team_id);
     }
+    if let Some(id) = &req.template_id {
+        if req.markdown.as_ref().is_some_and(|text| !text.is_empty()) {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "choose markdown or templateId",
+            );
+        }
+        let template = match templates::lookup(&state, &ctx, &user, id).await {
+            Ok(template) => template,
+            Err(err) => return server_error_to_response(err),
+        };
+        if req.title.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            req.title = (id != "builtin:blank").then_some(template.name);
+        }
+        req.markdown = Some(template.body_md);
+    }
     let input = CreateDocInput {
         title: req.title,
         team_id: req.team_id,
@@ -870,6 +891,14 @@ async fn create_doc_handler(
                     .as_ref()
                     .map_or(Role::Owner, |t| t.role_ceiling),
             );
+            let mut metadata = json!({
+                "title": doc.title,
+                "slug": doc.slug,
+                "teamId": doc.team_id,
+            });
+            if let Some(id) = req.template_id {
+                metadata["templateId"] = json!(id);
+            }
             record_audit(
                 &state.store,
                 Some(user.id),
@@ -879,11 +908,7 @@ async fn create_doc_handler(
                 ctx.user_agent,
                 Some(doc.id),
                 "doc.create",
-                json!({
-                    "title": doc.title,
-                    "slug": doc.slug,
-                    "teamId": doc.team_id,
-                }),
+                metadata,
             )
             .await;
             (StatusCode::CREATED, Json(ApiEnvelope { data: doc })).into_response()

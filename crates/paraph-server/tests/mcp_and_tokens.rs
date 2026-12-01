@@ -249,12 +249,17 @@ async fn exercise(url: &str) {
         assert_eq!(reply.status, 202);
         assert!(reply.as_ref().is_empty());
     }
+    let catalog = admin.rpc("tools/list", json!({})).await;
+    let tools = catalog["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 29);
+    let templates = tools
+        .iter()
+        .find(|tool| tool["name"] == "templates_list")
+        .unwrap();
+    assert_eq!(templates["annotations"]["readOnlyHint"], true);
     assert_eq!(
-        admin.rpc("tools/list", json!({})).await["tools"]
-            .as_array()
-            .unwrap()
-            .len(),
-        28
+        templates["inputSchema"]["properties"]["teamId"]["format"],
+        "uuid"
     );
     let doc = admin
         .success(

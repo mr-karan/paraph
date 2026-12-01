@@ -57,7 +57,7 @@ impl IntoResponse for HistoryApiError {
         match self {
             Self::Server(error) => server_error_to_response(error),
             Self::InvalidJson(status) => {
-                error_response(status, "INVALID_JSON", "invalid history request body")
+                error_response(status, "INVALID_JSON", "invalid JSON request body")
             }
         }
     }

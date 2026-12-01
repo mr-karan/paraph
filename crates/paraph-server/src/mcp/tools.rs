@@ -91,6 +91,7 @@ impl Session<'_> {
                 self.room(name, doc.ok_or("missing docId")?, args).await?
             }
             "docs_list" => self.rest("GET", "/api/v1/docs".into(), args).await?,
+            "templates_list" => self.rest("GET", "/api/v1/templates".into(), args).await?,
             "teams_list" => self.rest("GET", "/api/v1/teams".into(), args).await?,
             "users_search" => {
                 let user =

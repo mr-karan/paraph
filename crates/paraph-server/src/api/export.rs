@@ -404,6 +404,50 @@ impl From<ZipError> for DownloadError {
     }
 }
 
+pub(super) async fn export_document(
+    state: &AppState,
+    ctx: &RequestContext,
+    doc_id: Uuid,
+    access: &EffectiveDocAccess,
+) -> Result<LoroDoc, ServerError> {
+    Ok(match room_snapshot(state, ctx, doc_id, access).await? {
+        Some((_, snapshot)) => tokio::task::spawn_blocking(move || from_snapshot(&snapshot))
+            .await
+            .map_err(join_error)??,
+        None => {
+            // The peer can also disconnect after a concurrent ACL change.
+            if !access.dev_open_access {
+                let current = state
+                    .store
+                    .evaluate_peer_role(
+                        doc_id,
+                        access.user.as_ref().map(|user| user.id),
+                        ctx.session_token_hash.as_deref(),
+                        access.grant_token_hash.as_deref(),
+                    )
+                    .await?;
+                if current.is_none() {
+                    return Err(ServerError::Unauthorized {
+                        code: "UNAUTHORIZED",
+                        message: "document access has been revoked or expired".into(),
+                    });
+                }
+            } else {
+                let current = state
+                    .store
+                    .get_doc_by_id(doc_id)
+                    .await?
+                    .ok_or_else(|| ServerError::DocNotFound(doc_id.to_string()))?;
+                if current.trashed_at.is_some() {
+                    return Err(ServerError::DocTrashed(doc_id.to_string()));
+                }
+            }
+            tracing::warn!(doc_id = %doc_id, "exporting persisted document after the room became unavailable");
+            persisted_doc(&state.store, doc_id).await?
+        }
+    })
+}
+
 async fn build_download(
     state: &AppState,
     ctx: &RequestContext,
@@ -423,44 +467,7 @@ async fn build_download(
     } else {
         None
     };
-    let document = match room_snapshot(state, ctx, doc.id, &access).await? {
-        Some((_, snapshot)) => tokio::task::spawn_blocking(move || from_snapshot(&snapshot))
-            .await
-            .map_err(join_error)??,
-        None => {
-            // The peer can also disconnect after a concurrent ACL change.
-            if !access.dev_open_access {
-                let current = state
-                    .store
-                    .evaluate_peer_role(
-                        doc.id,
-                        access.user.as_ref().map(|user| user.id),
-                        ctx.session_token_hash.as_deref(),
-                        access.grant_token_hash.as_deref(),
-                    )
-                    .await?;
-                if current.is_none() {
-                    return Err(ServerError::Unauthorized {
-                        code: "UNAUTHORIZED",
-                        message: "document access has been revoked or expired".into(),
-                    }
-                    .into());
-                }
-            } else {
-                let current = state
-                    .store
-                    .get_doc_by_id(doc.id)
-                    .await?
-                    .ok_or_else(|| ServerError::DocNotFound(doc.id.to_string()))?;
-                if current.trashed_at.is_some() {
-                    return Err(ServerError::DocTrashed(doc.id.to_string()).into());
-                }
-            }
-            tracing::warn!(doc_id = %doc.id, "exporting persisted document after the room became unavailable");
-            persisted_doc(&state.store, doc.id).await?
-        }
-    };
-
+    let document = export_document(state, ctx, doc.id, &access).await?;
     let threads = if matches!(format, Format::Critic | Format::Zip) {
         state
             .store

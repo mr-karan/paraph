@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ArrowDownUp } from "lucide-vue-next";
-import { computed, ref, watch } from "vue";
+import { ArrowDownUp, LayoutTemplate } from "lucide-vue-next";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import type { DocRole } from "loro-prosemirror";
 import {
   DialogClose,
@@ -18,6 +18,7 @@ import {
 } from "reka-ui";
 import {
   downloadDocExport,
+  saveDocAsTemplate,
   exportDocUrl,
   type DocExportFormat,
   importMarkdownRevision,
@@ -26,6 +27,11 @@ import {
 } from "../api/client";
 
 import { isNativeMobile } from "../mobile/native";
+import { useAuthStore } from "../stores/auth";
+import { usePaletteStore } from "../stores/palette";
+import { useDocSessionStore } from "../stores/session";
+import { useSuggestionsStore } from "../stores/suggestions";
+import { useTeamsStore } from "../stores/teams";
 
 const props = defineProps<{ docId: string; role: DocRole }>();
 const emit = defineEmits<{ imported: [stats: MarkdownDiffStats] }>();
@@ -38,6 +44,73 @@ const file = ref<File>();
 const mode = ref<MarkdownImportMode>("edit");
 const error = ref("");
 const running = ref(false);
+
+const auth = useAuthStore();
+const palette = usePaletteStore();
+const session = useDocSessionStore();
+const suggestions = useSuggestionsStore();
+const teams = useTeamsStore();
+const canSaveTemplate = computed(() => (auth.authenticated || auth.devOpenAccess) &&
+  session.isHydrated && session.connectionStatus === "connected");
+const saveOpen = ref(false);
+const templateName = ref("");
+const templateDescription = ref("");
+const templateCategory = ref("");
+const unselectedVisibility = "__choose__";
+const templateTeamId = ref(unselectedVisibility);
+const visibilityHint = computed(() => {
+  if (templateTeamId.value === unselectedVisibility) return "Choose who can use this template.";
+  if (!templateTeamId.value) return "Visible to every signed-in member of this workspace.";
+  const name = teams.mine.find((team) => team.id === templateTeamId.value)?.name ??
+    session.docTeamName ?? "the current team";
+  return `Visible only to members of ${name} and workspace admins.`;
+});
+const saveError = ref("");
+const teamsError = ref("");
+const saving = ref(false);
+const canSubmitTemplate = computed(() => canSaveTemplate.value && !saving.value &&
+  templateName.value.trim().length > 0 && templateTeamId.value !== unselectedVisibility);
+let saveReturnFocus: HTMLElement | undefined;
+
+function openSaveTemplate(focus: HTMLElement | undefined) {
+  if (!canSaveTemplate.value) return;
+  saveReturnFocus = focus;
+  templateName.value = session.docTitle.slice(0, 120);
+  templateDescription.value = "";
+  templateCategory.value = "";
+  templateTeamId.value = session.docTeamId || unselectedVisibility;
+  saveError.value = "";
+  teamsError.value = "";
+  saveOpen.value = true;
+  if (auth.authenticated) {
+    void teams.refresh().catch(() => { teamsError.value = "Could not load team spaces."; });
+  }
+}
+
+onScopeDispose(palette.registerActions(() => canSaveTemplate.value ? [{
+  id: "save-template", label: "Save document as template", icon: LayoutTemplate,
+  run: () => openSaveTemplate(document.activeElement instanceof HTMLElement ? document.activeElement : trigger.value),
+}] : []));
+
+async function submitTemplate() {
+  if (!canSubmitTemplate.value) return;
+  saveError.value = "";
+  saving.value = true;
+  try {
+    const template = await saveDocAsTemplate(props.docId, {
+      name: templateName.value.trim(),
+      description: templateDescription.value.trim() || undefined,
+      category: templateCategory.value || undefined,
+      teamId: templateTeamId.value || undefined,
+    });
+    saveOpen.value = false;
+    suggestions.notify(`Template saved · ${template.name}`);
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : "Could not save the template.";
+  } finally {
+    saving.value = false;
+  }
+}
 
 const exportError = ref("");
 const exporting = ref(false);
@@ -123,7 +196,7 @@ function focusTrigger(event: Event) {
         class="export-menu"
         align="end"
         :side-offset="6"
-        @close-auto-focus="(event) => isOpen && event.preventDefault()"
+        @close-auto-focus="(event) => (isOpen || saveOpen) && event.preventDefault()"
       >
         <template v-for="option in exportOptions" :key="option.format">
           <DropdownMenuItem v-if="isNativeMobile()" :disabled="exporting" @select="exportNative(option.format)">
@@ -133,8 +206,11 @@ function focusTrigger(event: Event) {
             <a :href="exportDocUrl(docId, option.format)" download>{{ option.label }}</a>
           </DropdownMenuItem>
         </template>
-        <DropdownMenuSeparator v-if="canSuggest" />
-        <DropdownMenuItem v-if="canSuggest" @select="openImport">
+        <DropdownMenuSeparator v-if="canSuggest || canSaveTemplate" />
+        <DropdownMenuItem v-if="canSaveTemplate" data-testid="save-as-template-menuitem" @select="openSaveTemplate(trigger)">
+          Save as template
+        </DropdownMenuItem>
+        <DropdownMenuItem v-if="canSuggest" data-testid="import-revision-menuitem" @select="openImport">
           Import .md revision
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -179,6 +255,54 @@ function focusTrigger(event: Event) {
               {{ running ? "Importing…" : "Import revision" }}
             </button>
           </div>
+        </form>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
+  <DialogRoot v-model:open="saveOpen">
+    <DialogPortal>
+      <DialogOverlay class="editorial-dialog-overlay" />
+      <DialogContent class="editorial-dialog save-template-dialog" data-testid="save-template-dialog"
+        :aria-describedby="undefined"
+        @close-auto-focus="(event) => { event.preventDefault(); saveReturnFocus?.focus(); }"
+        @escape-key-down="(event) => saving && event.preventDefault()"
+        @interact-outside="(event) => saving && event.preventDefault()">
+        <header class="editorial-dialog-header">
+          <DialogTitle><LayoutTemplate :size="18" /> Save as template</DialogTitle>
+        </header>
+        <form class="template-fields" @submit.prevent="submitTemplate">
+          <label>Name <input v-model="templateName" class="text-input" required maxlength="120" :disabled="saving" /></label>
+          <label>Description <textarea v-model="templateDescription" class="text-input" rows="2" maxlength="400" :disabled="saving" /></label>
+          <label>
+            Category
+            <select v-model="templateCategory" class="text-input" :disabled="saving">
+              <option value="">Custom</option>
+              <option value="engineering">Engineering</option>
+              <option value="meetings">Meetings</option>
+              <option value="operations">Operations</option>
+            </select>
+          </label>
+          <div class="template-visibility">
+            <label>
+              Visibility
+              <select v-model="templateTeamId" class="text-input" :disabled="saving" aria-describedby="template-visibility-hint">
+                <option :value="unselectedVisibility" disabled>Choose template visibility...</option>
+                <option value="">Workspace (all members)</option>
+                <option v-if="session.docTeamId && !teams.mine.some((team) => team.id === session.docTeamId)"
+                  :value="session.docTeamId">{{ session.docTeamName ?? "Current team" }}</option>
+                <option v-for="team in teams.mine" :key="team.id" :value="team.id">{{ team.name }}</option>
+              </select>
+            </label>
+            <p id="template-visibility-hint" aria-live="polite">{{ visibilityHint }}</p>
+          </div>
+          <p v-if="teamsError" role="status">{{ teamsError }}</p>
+          <p v-if="saveError" class="comment-error" role="alert">{{ saveError }}</p>
+          <footer class="editorial-dialog-actions">
+            <DialogClose as-child><button type="button" class="btn" :disabled="saving">Cancel</button></DialogClose>
+            <button type="submit" class="btn btn-primary" :disabled="!canSubmitTemplate">
+              {{ saving ? "Saving…" : "Save template" }}
+            </button>
+          </footer>
         </form>
       </DialogContent>
     </DialogPortal>

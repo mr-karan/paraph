@@ -47,6 +47,7 @@ pub(super) const TABLES: &[Table] = &[
     Table::new("attachments", "id"),
     Table::new("notifications", "id"),
     Table::new("webhooks", "id").booleans(&["enabled"]),
+    Table::new("templates", "id"),
     Table::new("audit_logs", "id").json_text(&["metadata"]),
 ];
 

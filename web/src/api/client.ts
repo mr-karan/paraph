@@ -1000,6 +1000,7 @@ export interface CreateDocInput {
   tags?: string[];
   slug?: string;
   teamId?: string | null;
+  templateId?: string;
 }
 
 export async function createDoc(input?: CreateDocInput): Promise<DocRecord> {
@@ -1008,6 +1009,75 @@ export async function createDoc(input?: CreateDocInput): Promise<DocRecord> {
     { method: "POST", body: JSON.stringify(input ?? {}) },
     parseDocRecord,
   );
+}
+
+export interface TemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  bodyMd: string;
+  builtin: boolean;
+  teamId: string | null;
+  teamName: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveTemplateInput {
+  name: string;
+  description?: string;
+  category?: string;
+  teamId?: string;
+}
+
+const templatesPath = "/api/v1/templates";
+
+function parseTemplate(raw: unknown): TemplateItem {
+  const context = "template";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    name: expectString(data, "name", context),
+    description: expectString(data, "description", context),
+    category: expectString(data, "category", context),
+    bodyMd: expectString(data, "bodyMd", context),
+    builtin: expectBoolean(data, "builtin", context),
+    teamId: expectNullableString(data, "teamId", context),
+    teamName: expectNullableString(data, "teamName", context),
+    createdBy: expectNullableString(data, "createdBy", context),
+    createdAt: expectString(data, "createdAt", context),
+    updatedAt: expectString(data, "updatedAt", context),
+  };
+}
+
+function parseSavedTemplate(raw: unknown): TemplateItem {
+  return parseTemplate(responseRecord(raw, "saved template")["template"]);
+}
+
+export function listTemplates(teamId?: string): Promise<TemplateItem[]> {
+  return requestEnvelope(withQuery(templatesPath, { teamId }), { method: "GET" }, (raw) =>
+    parseList(responseRecord(raw, "template list")["items"], "templates", parseTemplate));
+}
+
+export function createTemplate(input: SaveTemplateInput & { bodyMd: string }): Promise<TemplateItem> {
+  return requestEnvelope(templatesPath, { method: "POST", body: JSON.stringify(input) }, parseSavedTemplate);
+}
+
+export function saveDocAsTemplate(docId: string, input: SaveTemplateInput): Promise<TemplateItem> {
+  return requestEnvelope(docResource(docId, "save-template"), {
+    method: "POST", body: JSON.stringify(input),
+  }, parseSavedTemplate);
+}
+
+export function deleteTemplate(id: string): Promise<{ deleted: true }> {
+  return requestEnvelope(`${templatesPath}/${encodeURIComponent(id)}`, { method: "DELETE" }, (raw) => {
+    if (responseRecord(raw, "template deletion")["deleted"] !== true) {
+      throw new ApiClientError(502, "INVALID_RESPONSE", "Server did not confirm template deletion");
+    }
+    return { deleted: true };
+  });
 }
 
 export async function getDoc(idOrSlug: string): Promise<DocRecord> {

@@ -7,6 +7,7 @@ import {
   LogOut,
   Moon,
   Pencil,
+  LayoutTemplate,
   Plus,
   RotateCcw,
   Search,
@@ -343,6 +344,8 @@ async function handleCreateDoc(): Promise<void> {
 
 const unregisterPalette = palette.registerActions(() => [
   { id: "new", label: "New Document", icon: Plus, run: handleCreateDoc },
+  { id: "new-from-template", label: "New document from template", icon: LayoutTemplate,
+    run: () => palette.showTemplates(activeTeamId.value) },
 ]);
 
 async function handleImportDoc(event: Event): Promise<void> {
@@ -707,16 +710,28 @@ onBeforeUnmount(() => {
         ><Upload :size="14" /><span>Import .md</span></button>
         <input ref="importInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="handleImportDoc" />
 
-        <button
-          type="button"
-          class="btn btn-primary home-new-doc"
-          data-testid="btn-new-doc"
-          :disabled="creating"
-          @click="handleCreateDoc"
-        >
-          <Plus :size="14" />
-          <span>New doc</span>
-        </button>
+        <div class="home-create-actions">
+          <button
+            type="button"
+            class="btn btn-primary home-new-doc"
+            data-testid="btn-new-doc"
+            :disabled="creating"
+            @click="handleCreateDoc"
+          >
+            <Plus :size="14" />
+            <span>New doc</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-ghost home-template-trigger"
+            data-testid="new-from-template-btn"
+            aria-label="New from template"
+            title="New from template"
+            :disabled="creating"
+            @click="palette.showTemplates(activeTeamId, $event.currentTarget)"
+          ><LayoutTemplate :size="15" /><span>New from template</span></button>
+        </div>
 
         <NotificationsBell v-if="auth.authenticated || auth.devOpenAccess" />
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { initialsFor, slotClass } from "../utils/presentation";
-import { Clock3, Ellipsis, MessageSquare, LogOut, Moon, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
@@ -15,10 +15,11 @@ import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
 import NotificationsBell from "./NotificationsBell.vue";
 
-defineProps<{ mobile: boolean }>();
+defineProps<{ mobile: boolean; outlineOpen: boolean; canToggleOutline: boolean }>();
 
 const emit = defineEmits<{
   toggleOffline: [];
+  toggleOutline: [];
   openShare: [];
   imported: [stats: MarkdownDiffStats];
 }>();
@@ -228,6 +229,20 @@ const statusLabel = computed(() => {
           :class="mobile ? 'header-utility-menu' : 'header-utilities'"
           v-bind="mobile ? { align: 'end', sideOffset: 6 } : {}"
         >
+          <button
+            v-if="canToggleOutline"
+            type="button"
+            class="btn btn-ghost btn-icon header-action"
+            data-testid="toggle-outline-btn"
+            aria-label="Toggle document outline"
+            title="Toggle document outline"
+            :aria-expanded="outlineOpen"
+            :aria-controls="outlineOpen ? 'document-outline' : undefined"
+            @click="utilitiesOpen = false; emit('toggleOutline')"
+          >
+            <PanelLeft :size="15" />
+            <span v-if="mobile">{{ outlineOpen ? "Hide outline" : "Document outline" }}</span>
+          </button>
           <button
             type="button"
             :class="['btn', 'btn-ghost', 'btn-icon', 'header-action', session.simulateOffline ? 'btn-active-warn' : '']"

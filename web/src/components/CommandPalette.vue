@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, CheckCheck, FileText, KeyRound, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
+import { Bell, CheckCheck, FileText, KeyRound, LayoutTemplate, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -53,6 +53,12 @@ const groups = computed(() => {
   ];
   if (palette.canSearch && !actions.some((action) => action.id === "new")) {
     actions.push({ id: "new", label: "New Document", icon: Plus, run: newDocument });
+  }
+  if (palette.canSearch && !actions.some((action) => action.id === "new-from-template")) {
+    actions.push({
+      id: "new-from-template", label: "New document from template", icon: LayoutTemplate,
+      run: () => palette.showTemplates(session.docTeamId ?? undefined),
+    });
   }
   if (palette.canSearch) {
     actions.push({

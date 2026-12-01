@@ -540,8 +540,9 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(fs::read(&backup).unwrap(), original);
     let members = read_tar(&backup);
     let manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
-    assert_eq!(manifest["format_version"], 4);
+    assert_eq!(manifest["format_version"], 5);
     for (name, count) in [
+        ("templates", 1),
         ("api_tokens", 1),
         ("webhooks", 1),
         ("users", 4),
@@ -624,11 +625,17 @@ async fn seed_review_metadata(
     let version_insert = "INSERT INTO doc_versions
         (id, doc_id, version_num, label, kind, snapshot_epoch, version_vector, frontiers,
          frontiers_hash, pm_json_zstd, content_md_zstd, created_by)";
+    let template = "INSERT INTO templates(id,name,body_md,created_at,updated_at) VALUES ($1,'Design review','# Context','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')";
     let hook="INSERT INTO webhooks(id,name,url,format,events,secret,enabled,created_at,updated_at) VALUES($1,'portable','https://example.org','generic','[]','fixture',false,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)";
     let approval_insert = "INSERT INTO doc_approvals
         (id, doc_id, reviewer_id, requested_by, status, version_id, frontiers_hash)";
     if url.starts_with("sqlite:") {
         let mut conn = sqlx::SqliteConnection::connect(url).await.unwrap();
+        sqlx::query(template)
+            .bind(Uuid::now_v7().to_string())
+            .execute(&mut conn)
+            .await
+            .unwrap();
         sqlx::query(hook)
             .bind(Uuid::now_v7().to_string())
             .execute(&mut conn)
@@ -650,6 +657,11 @@ async fn seed_review_metadata(
         .unwrap();
     } else {
         let mut conn = sqlx::PgConnection::connect(url).await.unwrap();
+        sqlx::query(template)
+            .bind(Uuid::now_v7())
+            .execute(&mut conn)
+            .await
+            .unwrap();
         sqlx::query(hook)
             .bind(Uuid::now_v7())
             .execute(&mut conn)
@@ -737,6 +749,10 @@ async fn restores_documents_from_a_v2_archive() {
 async fn restores_documents_from_a_v3_archive() {
     restore_legacy(3).await;
 }
+#[tokio::test]
+async fn restores_documents_from_a_v4_archive() {
+    restore_legacy(4).await;
+}
 async fn restore_legacy(version: u32) {
     let source_db = EphemeralSqlite::create();
     let sqlite = EphemeralSqlite::create();
@@ -751,6 +767,20 @@ async fn restore_legacy(version: u32) {
     let mut members = read_tar(&archive);
     let mut manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
     manifest["format_version"] = json!(version);
+    if version == 4 {
+        let mut mislabeled = members.clone();
+        mislabeled.insert(
+            "manifest.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        let bad = temp.path.join("mislabeled.tar.zst");
+        write_tar(&bad, &mislabeled);
+        let target = Settings::new(&temp.path, "sqlite", sqlite.url());
+        assert_failed(
+            &target.invoke("restore", "--in", &bad, &["--confirm-empty-target"]),
+            "unexpected templates table",
+        );
+    }
     for table in [
         "teams",
         "team_members",
@@ -758,12 +788,14 @@ async fn restore_legacy(version: u32) {
         "api_tokens",
         "notifications",
         "webhooks",
+        "templates",
     ]
     .into_iter()
     .filter(|t| {
         version == 1
             || (version < 3 && *t == "api_tokens")
-            || matches!(*t, "notifications" | "webhooks")
+            || (version < 4 && matches!(*t, "notifications" | "webhooks"))
+            || *t == "templates"
     }) {
         let file = format!("tables/{table}.ndjson");
         assert!(members.remove(&file).unwrap().is_empty());

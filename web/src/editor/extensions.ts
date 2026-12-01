@@ -1,4 +1,6 @@
 import { ParaphImage, type ImageUploadOptions } from "./image-upload";
+import { codeHighlightPlugin, codeLanguages } from "./code-highlight";
+import { renderMermaid } from "./mermaid";
 import { Extension, Mark as TiptapMark, mergeAttributes } from "@tiptap/core";
 import Blockquote from "@tiptap/extension-blockquote";
 import Bold from "@tiptap/extension-bold";
@@ -767,10 +769,49 @@ export function createParaphEditorExtensions(
     Code.extend({ inclusive: false }),
     CodeBlock.extend({
       marks: "suggestionInsert suggestionDelete",
+      addProseMirrorPlugins() {
+        return [...(this.parent?.() ?? []), codeHighlightPlugin()];
+      },
       addNodeView() {
-        return ({ node }) => {
+        return ({ node, editor, getPos }) => {
+          let current = node;
+          let sourceOpen = false;
+          let pending: AbortController | undefined;
+          let timer: ReturnType<typeof setTimeout> | undefined;
           const dom = document.createElement("div");
-          function renderBlock(current: typeof node) {
+          const bar = document.createElement("div");
+          bar.className = "doc-codebar";
+          bar.contentEditable = "false";
+          const select = document.createElement("select");
+          select.dataset.testid = "codeblock-lang-select";
+          select.setAttribute("aria-label", "Code language");
+          for (const language of codeLanguages) {
+            select.add(new Option(language === "plaintext" ? "Plain text" : language, language));
+          }
+          const printLabel = document.createElement("span");
+          printLabel.className = "code-print-language";
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "btn btn-ghost btn-sm";
+          toggle.dataset.testid = "mermaid-view-toggle";
+          bar.append(select, printLabel, toggle);
+          const pre = document.createElement("pre");
+          const contentDOM = document.createElement("code");
+          pre.append(contentDOM);
+          const preview = document.createElement("div");
+          preview.className = "mermaid-preview";
+          preview.contentEditable = "false";
+          preview.setAttribute("aria-live", "polite");
+          dom.append(bar, preview, pre);
+
+          function language() {
+            const value: unknown = current.attrs.language;
+            return typeof value === "string" && value ? value : "plaintext";
+          }
+          function canSetLanguage() {
+            return editor.isEditable && (!suggestController || suggestController.getMode() === "editing");
+          }
+          function renderBlock() {
             const attrs = renderSuggestionBlock(current.attrs.suggestionBlock, resolveAuthorSlot);
             dom.className = ["doc-codeblock", attrs.class].filter(Boolean).join(" ");
             for (const name of ["data-suggestion-id", "data-suggestion-block", "data-author-id"] as const) {
@@ -778,29 +819,132 @@ export function createParaphEditorExtensions(
               if (value) dom.setAttribute(name, value);
               else dom.removeAttribute(name);
             }
+            const value = language();
+            select.querySelector("[data-current-language]")?.remove();
+            if (!codeLanguages.includes(value)) {
+              const option = new Option(value, value);
+              option.dataset.currentLanguage = "";
+              select.add(option);
+            }
+            select.value = value;
+            printLabel.textContent = select.selectedOptions[0]?.text ?? value;
+            syncPermission();
           }
-          renderBlock(node);
-          const bar = document.createElement("div");
-          bar.className = "doc-codebar";
-          bar.contentEditable = "false";
-          const label = (language: unknown) =>
-            typeof language === "string" && language ? language : "Code";
-          bar.textContent = label(node.attrs.language);
-          const pre = document.createElement("pre");
-          const contentDOM = document.createElement("code");
-          pre.append(contentDOM);
-          dom.append(bar, pre);
+          function syncPermission() {
+            select.disabled = !canSetLanguage();
+          }
+          function renderSurface() {
+            const mermaid = language() === "mermaid";
+            dom.classList.toggle("is-mermaid", mermaid);
+            toggle.hidden = !mermaid;
+            toggle.textContent = sourceOpen ? "Diagram" : "Source";
+            toggle.setAttribute("aria-label", sourceOpen ? "Show diagram" : "Show diagram source");
+            const diagramVisible = mermaid && !sourceOpen;
+            pre.classList.toggle("mermaid-surface-hidden", diagramVisible);
+            preview.classList.toggle("mermaid-surface-hidden", !diagramVisible);
+            return diagramVisible;
+          }
+          function stopRender() {
+            clearTimeout(timer);
+            pending?.abort();
+          }
+          function renderDiagram() {
+            stopRender();
+            if (!renderSurface()) return;
+
+            const controller = new AbortController();
+            pending = controller;
+            const { signal } = controller;
+            const source = current.textContent;
+            const dark = document.documentElement.dataset.theme === "dark";
+            preview.textContent = "Rendering diagram…";
+            timer = setTimeout(async () => {
+              try {
+                const svg = await renderMermaid(source, dark, signal);
+                if (!signal.aborted) preview.replaceChildren(svg);
+              } catch {
+                if (!signal.aborted) {
+                  const message = document.createElement("p");
+                  message.className = "mermaid-error";
+                  message.textContent = "Could not render this diagram. Open Source to check its syntax.";
+                  preview.replaceChildren(message);
+                }
+              }
+            }, 100);
+          }
+          const themeObserver = new MutationObserver(renderDiagram);
+          function observeTheme() {
+            themeObserver.disconnect();
+            if (language() === "mermaid") {
+              themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+            }
+          }
+          function revealSourceAtSelection() {
+            if (language() !== "mermaid" || sourceOpen || !editor.isEditable || !editor.view.hasFocus()) return;
+            const pos = getPos();
+            const { head } = editor.state.selection;
+            if (pos === undefined || head <= pos || head >= pos + current.nodeSize) return;
+            sourceOpen = true;
+            renderDiagram();
+          }
+
+          select.addEventListener("change", () => {
+            const pos = getPos();
+            if (pos === undefined || !canSetLanguage()) {
+              select.value = language();
+              return;
+            }
+            editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+              ...current.attrs, language: select.value,
+            }));
+          });
+          toggle.addEventListener("click", () => {
+            sourceOpen = !sourceOpen;
+            renderDiagram();
+            const pos = getPos();
+            if (sourceOpen && editor.isEditable && pos !== undefined) {
+              editor.commands.setTextSelection(pos + 1);
+              editor.view.focus();
+            }
+          });
+          editor.on("update", syncPermission);
+          editor.on("selectionUpdate", revealSourceAtSelection);
+          editor.on("focus", revealSourceAtSelection);
+          renderBlock();
+          observeTheme();
+          renderDiagram();
+
           return {
             dom,
             contentDOM,
             update(next) {
-              if (next.type !== node.type) return false;
-              bar.textContent = label(next.attrs.language);
-              renderBlock(next);
+              if (next.type !== current.type) return false;
+              const previousLanguage = language();
+              const sourceChanged = current.textContent !== next.textContent;
+              current = next;
+              const languageChanged = previousLanguage !== language();
+              if (languageChanged) {
+                sourceOpen = false;
+                observeTheme();
+              }
+              renderBlock();
+              if (sourceChanged && sourceOpen) preview.replaceChildren();
+              if (languageChanged || sourceChanged) renderDiagram();
+              else renderSurface();
               return true;
             },
+            stopEvent(event) {
+              return event.target instanceof Node && (bar.contains(event.target) || preview.contains(event.target));
+            },
             ignoreMutation(mutation) {
-              return bar.contains(mutation.target);
+              return mutation.type !== "selection" && !contentDOM.contains(mutation.target);
+            },
+            destroy() {
+              stopRender();
+              themeObserver.disconnect();
+              editor.off("update", syncPermission);
+              editor.off("selectionUpdate", revealSourceAtSelection);
+              editor.off("focus", revealSourceAtSelection);
             },
           };
         };

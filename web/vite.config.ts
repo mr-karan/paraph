@@ -13,6 +13,7 @@ export default defineConfig({
       output: {
         onlyExplicitManualChunks: true,
         manualChunks(id) {
+          if (/\/node_modules\/(?:lowlight|highlight\.js)\//.test(id)) return "syntax";
           if (/\/node_modules\/(?:@tiptap\/[^/]+|prosemirror-[^/]+)\//.test(id)) return "prosemirror";
           if (/\/node_modules\/(?:@codemirror\/[^/]+|@lezer\/[^/]+)\//.test(id)) return "codemirror";
         },

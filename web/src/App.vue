@@ -1,12 +1,25 @@
 <script setup lang="ts">
 import { RouterView, useRoute } from "vue-router";
-import { onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
 import { usePaletteStore } from "./stores/palette";
 import { chunkLoadFailure, defineLazyTool } from "./utils/chunk-load";
 
 const palette = usePaletteStore();
 const route = useRoute();
 const paletteRequested = ref(false);
+const templatePickerOpen = computed({
+  get: () => palette.templatePicker !== undefined,
+  set(open: boolean) {
+    if (open) return;
+    const trigger = palette.templatePicker?.trigger;
+    palette.templatePicker = undefined;
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  },
+});
+const TemplatePickerDialog = defineLazyTool(() => import("./components/TemplatePickerDialog.vue"), {
+  name: "the template picker",
+  open: templatePickerOpen,
+});
 const CommandPalette = defineLazyTool(() => import("./components/CommandPalette.vue"), {
   name: "the command palette",
   open: toRef(palette, "open"),
@@ -35,6 +48,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcut));
 <template>
   <RouterView />
   <CommandPalette v-if="paletteRequested" />
+  <TemplatePickerDialog v-if="palette.templatePicker"
+    :initial-team-id="palette.templatePicker.teamId"
+    :return-focus="palette.templatePicker.trigger"
+    @close="palette.templatePicker = undefined"
+  />
   <div v-if="chunkLoadFailure" class="suggestion-toast" role="alert" data-testid="chunk-load-failure">
     {{ chunkLoadFailure.message }}
     <a :href="chunkLoadFailure.href" target="_blank" rel="noopener" class="btn btn-sm">Open in new tab</a>

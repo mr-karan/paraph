@@ -177,6 +177,14 @@ impl RoomHub {
         self.rooms.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
+    pub(crate) fn has_active_room(&self, doc_id: Uuid) -> bool {
+        self.rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&doc_id)
+            .is_some_and(|room| !room.tx.is_closed())
+    }
+
     pub fn get_or_create_room(&self, doc_id: Uuid) -> Result<DocRoomHandle, ServerError> {
         {
             let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());

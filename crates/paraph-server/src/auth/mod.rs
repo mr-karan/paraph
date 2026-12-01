@@ -23,6 +23,7 @@ use crate::store::tokens::AuthenticatedApiToken;
 
 #[derive(Debug, Clone)]
 pub struct RequestContext {
+    pub(crate) capability_only: bool,
     pub api_token: Option<AuthenticatedApiToken>,
     pub session_user: Option<UserRecord>,
     pub session_token_hash: Option<Vec<u8>>,
@@ -95,6 +96,7 @@ pub async fn extract_request_context(
         return Ok(RequestContext {
             session_user: Some(user),
             session_expires_at: token.expires_at,
+            capability_only: false,
             api_token: Some(token),
             session_token_hash: None,
             raw_session_token: None,
@@ -123,7 +125,22 @@ pub async fn extract_request_context(
             (None, None, None, false, None)
         };
 
+    let capability_only = session_user.is_none()
+        && headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|h| h.to_str().ok())
+            .flat_map(|s| s.split(';'))
+            .filter_map(|pair| pair.trim().split_once('='))
+            .any(|(name, value)| {
+                name.strip_prefix("__Host-")
+                    .unwrap_or(name)
+                    .starts_with("paraph_cap_")
+                    && is_valid_cap_grant_token(value.trim_matches('"'))
+            });
+
     Ok(RequestContext {
+        capability_only,
         api_token: None,
         session_user,
         session_token_hash,

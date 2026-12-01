@@ -22,6 +22,7 @@ pub(crate) mod attachments;
 pub mod comments;
 pub(crate) mod notifications;
 pub(crate) mod teams;
+pub(crate) mod templates;
 pub mod tokens;
 pub(crate) mod webhooks;
 pub(crate) fn team_db_error(source: sqlx::Error) -> ServerError {

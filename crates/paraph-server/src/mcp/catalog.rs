@@ -7,6 +7,11 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
         "Search accessible documents",
         "q? status? teamId? scope? tag? limit? offset?",
     ),
+    (
+        "templates_list",
+        "List available document templates",
+        "teamId?",
+    ),
     ("doc_read", "Read the current document", "docId mode?"),
     (
         "doc_outline",
@@ -15,8 +20,8 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "doc_create",
-        "Create a document",
-        "title? markdown? tags? teamId?",
+        "Create a document from Markdown or a template",
+        "title? markdown? tags? teamId? templateId?",
     ),
     (
         "doc_update_meta",
@@ -123,6 +128,9 @@ pub(super) fn tools() -> Value {
                     required.push(key);
                 }
                 let mut schema = json!({"type":kind(key)});
+                if *name == "templates_list" && key == "teamId" {
+                    schema["format"] = json!("uuid");
+                }
                 if kind(key) == "array" {
                     schema["items"] = json!({"type":"string"});
                 }
@@ -140,7 +148,7 @@ pub(super) fn tools() -> Value {
                 }
                 properties[key] = schema;
             }
-            json!({
+            let mut tool = json!({
                 "name":name,
                 "description":description,
                 "inputSchema":{
@@ -149,7 +157,11 @@ pub(super) fn tools() -> Value {
                     "required":required,
                     "additionalProperties":false
                 }
-            })
+            });
+            if *name == "templates_list" {
+                tool["annotations"] = json!({"readOnlyHint":true});
+            }
+            tool
         })
         .collect();
     json!({"tools":tools})
