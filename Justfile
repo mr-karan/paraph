@@ -47,4 +47,16 @@ verify-milestone-3: build
 verify-milestone-4: build
     timeout --kill-after=10 240 bun scripts/verify-milestone-4.mjs
 
-check: fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2 verify-milestone-3 verify-milestone-4
+verify-milestone-5: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-5.mjs
+
+verify-milestone-6: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-6.mjs
+
+verify-milestone-7: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-7.mjs
+
+verify-milestone-8: build
+    timeout --kill-after=10 240 bun scripts/verify-milestone-8.mjs
+
+check: fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2 verify-milestone-3 verify-milestone-4 verify-milestone-5 verify-milestone-6 verify-milestone-7 verify-milestone-8
