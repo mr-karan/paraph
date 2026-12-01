@@ -3365,3 +3365,194 @@ export function listAdminAuditLogs(params?: AdminAuditFilters & PageParams): Pro
 export function adminAuditExportUrl(format: "jsonl" | "csv", filters?: AdminAuditFilters): string {
   return adminAuditUrl({ ...filters, limit: 1000, format });
 }
+
+export const notificationKinds = [
+  "mention", "comment_reply", "review_requested", "doc_approved", "agent_suggestion",
+] as const;
+export const webhookFormats = ["generic", "slack", "discord"] as const;
+
+export type NotificationKind = (typeof notificationKinds)[number];
+export type WebhookFormat = (typeof webhookFormats)[number];
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  docId: string | null;
+  docSlug: string;
+  docTitle: string;
+  actorName: string;
+  targetType: string;
+  targetId: string;
+  excerpt: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface WebhookItem {
+  id: string;
+  name: string;
+  url: string;
+  format: WebhookFormat;
+  events: NotificationKind[];
+  enabled: boolean;
+  lastStatusCode: number | null;
+  lastError: string | null;
+  lastDeliveredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+type AdminWebhookInput = Pick<WebhookItem, "name" | "url" | "format" | "events"> & { enabled?: boolean };
+
+const notificationsPath = "/api/v1/notifications";
+export const notificationsStreamUrl = `${notificationsPath}/stream`;
+const webhooksPath = `${adminPath}/webhooks`;
+
+function expectCount(data: Record<string, unknown>, field: string, context: string): number {
+  const value = expectNumber(data, field, context);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", `Invalid ${context}: expected nonnegative integer for '${field}'`);
+  }
+  return value;
+}
+
+function parseNotificationItem(raw: unknown): NotificationItem {
+  const context = "notification";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    kind: expectChoice(data, "kind", context, notificationKinds),
+    docId: expectNullableString(data, "docId", context),
+    docSlug: expectString(data, "docSlug", context),
+    docTitle: expectString(data, "docTitle", context),
+    actorName: expectString(data, "actorName", context),
+    targetType: expectString(data, "targetType", context),
+    targetId: expectString(data, "targetId", context),
+    excerpt: expectString(data, "excerpt", context),
+    readAt: expectNullableString(data, "readAt", context),
+    createdAt: expectString(data, "createdAt", context),
+  };
+}
+
+function parseWebhookItem(raw: unknown): WebhookItem {
+  const context = "webhook";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    name: expectString(data, "name", context),
+    url: expectString(data, "url", context),
+    format: expectChoice(data, "format", context, webhookFormats),
+    events: parseList(data["events"], "webhook events", (event) =>
+      expectChoice({ event }, "event", context, notificationKinds)),
+    enabled: expectBoolean(data, "enabled", context),
+    lastStatusCode: expectNullableNumber(data, "lastStatusCode", context),
+    lastError: expectNullableString(data, "lastError", context),
+    lastDeliveredAt: expectNullableString(data, "lastDeliveredAt", context),
+    createdAt: expectString(data, "createdAt", context),
+    updatedAt: expectString(data, "updatedAt", context),
+  };
+}
+
+export function listNotifications(params?: { unreadOnly?: boolean; limit?: number; offset?: number }) {
+  const path = withQuery(notificationsPath, {
+    unreadOnly: params?.unreadOnly?.toString(),
+    limit: params?.limit,
+    offset: params?.offset,
+  });
+  return requestEnvelope(path, { method: "GET" }, (raw) => {
+    const context = "notification page";
+    const data = responseRecord(raw, context);
+    return {
+      items: parseList(data["items"], "notifications", parseNotificationItem),
+      unreadCount: expectCount(data, "unreadCount", context),
+      total: expectCount(data, "total", context),
+    };
+  });
+}
+
+export function fetchUnreadNotificationCount() {
+  return requestEnvelope(`${notificationsPath}/unread-count`, { method: "GET" }, (raw) => {
+    const context = "notification count";
+    const data = responseRecord(raw, context);
+    return { unreadCount: expectCount(data, "unreadCount", context) };
+  });
+}
+
+export function markNotificationRead(id: string) {
+  return requestEnvelope(`${notificationsPath}/${encodeURIComponent(id)}/read`, { method: "POST" }, (raw) => {
+    const context = "read notification";
+    const data = responseRecord(raw, context);
+    return {
+      id: expectString(data, "id", context),
+      readAt: expectString(data, "readAt", context),
+      unreadCount: expectCount(data, "unreadCount", context),
+    };
+  });
+}
+
+export function markAllNotificationsRead() {
+  return requestEnvelope(`${notificationsPath}/read-all`, { method: "POST" }, (raw) => {
+    const context = "read notifications";
+    const data = responseRecord(raw, context);
+    return {
+      markedCount: expectCount(data, "markedCount", context),
+      unreadCount: expectCount(data, "unreadCount", context),
+    };
+  });
+}
+
+export function listAdminWebhooks() {
+  return requestEnvelope(webhooksPath, { method: "GET" }, (raw) => {
+    const context = "admin webhooks";
+    const data = responseRecord(raw, context);
+    return {
+      items: parseList(data["items"], "webhooks", parseWebhookItem),
+      smtpEnabled: expectBoolean(data, "smtpEnabled", context),
+    };
+  });
+}
+
+export function createAdminWebhook(input: AdminWebhookInput) {
+  return requestEnvelope(webhooksPath, { method: "POST", body: JSON.stringify(input) }, (raw) => {
+    const context = "created webhook";
+    const data = responseRecord(raw, context);
+    return {
+      webhook: parseWebhookItem(data["webhook"]),
+      signingSecret: expectString(data, "signingSecret", context),
+    };
+  });
+}
+
+export function updateAdminWebhook(id: string, input: Partial<AdminWebhookInput>) {
+  const path = `${webhooksPath}/${encodeURIComponent(id)}`;
+  return requestEnvelope(path, { method: "PATCH", body: JSON.stringify(input) }, (raw) => {
+    const data = responseRecord(raw, "updated webhook");
+    return { webhook: parseWebhookItem(data["webhook"]) };
+  });
+}
+
+export function deleteAdminWebhook(id: string): Promise<{ deleted: true }> {
+  const path = `${webhooksPath}/${encodeURIComponent(id)}`;
+  return requestEnvelope(path, { method: "DELETE" }, (raw) => {
+    const context = "deleted webhook";
+    const data = responseRecord(raw, context);
+    if (data["deleted"] !== true) {
+      throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid deleted webhook: expected 'deleted' to be true");
+    }
+    return { deleted: true };
+  });
+}
+
+export function testAdminWebhook(id: string) {
+  const path = `${webhooksPath}/${encodeURIComponent(id)}/test`;
+  return requestEnvelope(path, { method: "POST" }, (raw) => {
+    const context = "webhook test";
+    const data = responseRecord(raw, context);
+    return {
+      ok: expectBoolean(data, "ok", context),
+      statusCode: expectNullableNumber(data, "statusCode", context),
+      error: expectNullableString(data, "error", context),
+      webhook: parseWebhookItem(data["webhook"]),
+    };
+  });
+}

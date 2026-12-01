@@ -7,6 +7,7 @@ export const DRAFT_COMMENT_ID = "draft";
 
 export const useCommentsStore = defineStore("comments", () => {
   const docId = ref("");
+  const loadedDocId = ref("");
   const threads = shallowRef(new Map<string, CommentThread>());
   const draftAnchor = shallowRef<CommentAnchor | null>(null);
   const draftBody = ref("");
@@ -44,6 +45,7 @@ export const useCommentsStore = defineStore("comments", () => {
     generation += 1;
     revisions.clear();
     docId.value = id;
+    loadedDocId.value = "";
     threads.value = new Map();
     draftAnchor.value = null;
     draftBody.value = "";
@@ -68,6 +70,7 @@ export const useCommentsStore = defineStore("comments", () => {
 
   async function load(id: string) {
     if (docId.value !== id) reset(id);
+    loadedDocId.value = "";
     const session = generation;
     const request = ++latestLoad;
     const startedAt = revision;
@@ -80,6 +83,7 @@ export const useCommentsStore = defineStore("comments", () => {
       }
       threads.value = next;
       error.value = "";
+      loadedDocId.value = id;
     } catch (err) {
       if (session === generation && request === latestLoad) {
         showError(err);
@@ -110,7 +114,7 @@ export const useCommentsStore = defineStore("comments", () => {
   }
 
   return {
-    threads, draftAnchor, draftBody, ranges, activeId, drawerOpen, sheetOpen, error,
+    loadedDocId, threads, draftAnchor, draftBody, ranges, activeId, drawerOpen, sheetOpen, error,
     open, resolved, highlights, reset, load, upsert, mutate, discardDraft, showError,
   };
 });

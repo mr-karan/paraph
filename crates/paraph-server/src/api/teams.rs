@@ -26,6 +26,7 @@ fn data(value: JsonValue) -> Json<ApiEnvelope<JsonValue>> {
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     let admin = Router::new()
         .merge(super::tokens::admin_routes())
+        .merge(super::webhooks::routes())
         .route(
             "/api/v1/admin/audit-logs",
             get(super::acl::admin_audit_logs_handler),

@@ -13,6 +13,7 @@ use super::versions::{audit_entry, invalid, path, payload, HistoryApiError};
 use super::{load_doc_and_authorize, require_authenticated_user, ApiEnvelope, AppState};
 use crate::auth::RequestContext;
 use crate::store::approvals::ReviewDecision;
+use crate::store::notifications::{Kind, Notice};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
@@ -44,7 +45,7 @@ async fn request_review(
     input: Result<Json<ReviewRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, HistoryApiError> {
     let doc_id = path(id)?;
-    let (_, access) = load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Edit).await?;
+    let (doc, access) = load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Edit).await?;
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
     let req = payload(input)?;
     let mut reviewer_ids = req.reviewer_ids;
@@ -65,8 +66,21 @@ async fn request_review(
     );
     let data = state
         .room_hub
-        .request_review(doc_id, user.id, reviewer_ids, audit)
+        .request_review(doc_id, user.id, reviewer_ids.clone(), audit)
         .await?;
+    state
+        .publish(
+            Notice {
+                doc: &doc,
+                actor: Some(user.id),
+                actor_name: &user.display_name,
+                kind: Kind::ReviewRequested,
+                target: doc_id.to_string(),
+                excerpt: "",
+            },
+            reviewer_ids.into_iter().collect(),
+        )
+        .await;
     Ok(Json(ApiEnvelope { data }))
 }
 
@@ -78,7 +92,8 @@ async fn submit(
     input: Result<Json<SubmitApproval>, JsonRejection>,
 ) -> Result<impl IntoResponse, HistoryApiError> {
     let doc_id = path(id)?;
-    let (_, access) = load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Comment).await?;
+    let (doc, access) =
+        load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Comment).await?;
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
     let decision = payload(input)?;
     if decision
@@ -96,6 +111,34 @@ async fn submit(
         .room_hub
         .submit_review(doc_id, user.id, decision.status, decision.note, audit)
         .await?;
+    if matches!(decision.status, ReviewDecision::Approved) {
+        let mut users = std::collections::BTreeSet::from([doc.owner_id]);
+        for reviewer in &data.reviewers {
+            if reviewer.reviewer_id == user.id.to_string() {
+                match reviewer.requested_by.parse() {
+                    Ok(id) => {
+                        users.insert(id);
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err,%doc_id,"invalid requester in approval notification")
+                    }
+                }
+            }
+        }
+        state
+            .publish(
+                Notice {
+                    doc: &doc,
+                    actor: Some(user.id),
+                    actor_name: &user.display_name,
+                    kind: Kind::DocApproved,
+                    target: doc_id.to_string(),
+                    excerpt: "",
+                },
+                users,
+            )
+            .await;
+    }
     Ok(Json(ApiEnvelope { data }))
 }
 

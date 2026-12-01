@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { FileText, KeyRound, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
+import { Bell, CheckCheck, FileText, KeyRound, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { createDoc, listDocs, type DocRecord } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import { useNotificationsStore } from "../stores/notifications";
 import { paletteShortcut, usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 
 const palette = usePaletteStore();
 const auth = useAuthStore();
+const inbox = useNotificationsStore();
 const session = useDocSessionStore();
 const router = useRouter();
 
@@ -53,6 +55,16 @@ const groups = computed(() => {
     actions.push({ id: "new", label: "New Document", icon: Plus, run: newDocument });
   }
   if (palette.canSearch) {
+    actions.push({
+      id: "notifications", label: "Open Notifications", icon: Bell,
+      run: () => inbox.setOpen(true),
+    });
+    if (inbox.unreadCount > 0) {
+      actions.push({
+        id: "read-notifications", label: "Mark All Notifications Read", icon: CheckCheck,
+        run: async () => { await inbox.markRead(); },
+      });
+    }
     actions.push({ id: "api-tokens", label: "Manage API & Agent Tokens (MCP)", icon: KeyRound, run: async () => {
       await router.push({ name: "api-tokens" });
     } });

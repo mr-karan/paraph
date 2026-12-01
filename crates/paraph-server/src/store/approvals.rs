@@ -46,10 +46,10 @@ impl Nomination {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Reviewer {
     id: String,
-    reviewer_id: String,
+    pub(crate) reviewer_id: String,
     reviewer_name: String,
     color_index: i16,
-    requested_by: String,
+    pub(crate) requested_by: String,
     status: String,
     version_id: Option<String>,
     note: Option<String>,

@@ -45,6 +45,8 @@ pub(super) const TABLES: &[Table] = &[
         .json_text(&["authors_summary"]),
     Table::new("doc_approvals", "id").blobs(&["frontiers_hash"]),
     Table::new("attachments", "id"),
+    Table::new("notifications", "id"),
+    Table::new("webhooks", "id").booleans(&["enabled"]),
     Table::new("audit_logs", "id").json_text(&["metadata"]),
 ];
 

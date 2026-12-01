@@ -18,6 +18,46 @@ pub struct Config {
     pub oidc: Option<OidcConfig>,
     pub auth: AuthConfig,
     pub metrics: MetricsConfig,
+    pub smtp: SmtpConfig,
+    pub webhooks: WebhookConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebhookConfig {
+    pub allow_private_ips: bool,
+}
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsMode {
+    #[default]
+    Starttls,
+    Smtps,
+    None,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SmtpConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub from: String,
+    pub tls_mode: TlsMode,
+}
+impl Default for SmtpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            port: 587,
+            username: String::new(),
+            password: String::new(),
+            from: String::new(),
+            tls_mode: TlsMode::Starttls,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -396,6 +436,30 @@ impl Config {
                 "server__trusted_proxies" => {
                     self.server.trusted_proxies = parse_csv_list(&val);
                 }
+                "webhooks__allow_private_ips" => {
+                    self.webhooks.allow_private_ips =
+                        parse_bool_env("PARAPH__WEBHOOKS__ALLOW_PRIVATE_IPS", &val)?
+                }
+                "smtp__enabled" => {
+                    self.smtp.enabled = parse_bool_env("PARAPH__SMTP__ENABLED", &val)?
+                }
+                "smtp__host" => self.smtp.host = val,
+                "smtp__username" => self.smtp.username = val,
+                "smtp__password" => self.smtp.password = val,
+                "smtp__from" => self.smtp.from = val,
+                "smtp__port" => {
+                    self.smtp.port = val.parse().map_err(|_| ServerError::ConfigInvalid {
+                        field: "smtp.port",
+                        message: "expected TCP port".into(),
+                    })?
+                }
+                "smtp__tls_mode" => {
+                    self.smtp.tls_mode = serde_json::from_value(serde_json::Value::String(val))
+                        .map_err(|_| ServerError::ConfigInvalid {
+                            field: "smtp.tls_mode",
+                            message: "expected starttls, smtps or none".into(),
+                        })?
+                }
                 "metrics__enabled" => {
                     self.metrics.enabled = parse_bool_env("PARAPH__METRICS__ENABLED", &val)?;
                 }
@@ -537,6 +601,16 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ServerError> {
+        if self.smtp.enabled
+            && (self.smtp.host.trim().is_empty()
+                || self.smtp.port == 0
+                || self.smtp.from.is_empty())
+        {
+            return Err(ServerError::ConfigInvalid {
+                field: "smtp",
+                message: "enabled SMTP requires host, nonzero port, and from address".into(),
+            });
+        }
         let public_url = self.app.public_url.trim();
         if public_url.is_empty()
             || !(public_url.starts_with("http://") || public_url.starts_with("https://"))

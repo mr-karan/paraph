@@ -83,3 +83,20 @@ enabled = false
 # An empty or omitted token allows unauthenticated scrapes when enabled.
 # Set PARAPH__METRICS__BEARER_TOKEN to require a bearer token.
 # bearer_token = ""
+
+[webhooks]
+# X-Paraph-Timestamp is Unix time in seconds. Sign the exact bytes of the HTTP body.
+# X-Paraph-Signature-256: sha256=HMAC_SHA256(secret, "{timestamp}.{body}") in lowercase hex.
+# PARAPH__WEBHOOKS__ALLOW_PRIVATE_IPS permits delivery to private networks, including localhost.
+allow_private_ips = false
+
+[smtp]
+# Each setting also accepts PARAPH__SMTP__ followed by the uppercase key.
+enabled = false
+host = ""
+port = 587
+username = ""
+password = ""
+from = ""
+# starttls, smtps, or none
+tls_mode = "starttls"

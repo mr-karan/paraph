@@ -405,6 +405,37 @@ async fn mutate(
         comment: changed.comment,
     };
     if changed.changed {
+        if matches!(action, Some("comment.create" | "comment.reply")) {
+            use crate::store::notifications::{Kind, Notice};
+            if let Some(message) = data.comment.messages.last() {
+                let mentions: std::collections::BTreeSet<_> =
+                    message.mentions.iter().copied().take(200).collect();
+                let notice = |kind| Notice {
+                    doc: &doc,
+                    actor: actor.user_id,
+                    actor_name: actor.display_name,
+                    kind,
+                    target: data.comment.id.to_string(),
+                    excerpt: &message.body_md,
+                };
+                if !mentions.is_empty() {
+                    state.publish(notice(Kind::Mention), mentions.clone()).await;
+                }
+                if action == Some("comment.reply") {
+                    let participants = data
+                        .comment
+                        .messages
+                        .iter()
+                        .filter_map(|m| m.author_user_id)
+                        .chain(data.comment.created_by_user_id)
+                        .filter(|id| !mentions.contains(id))
+                        .collect();
+                    state
+                        .publish(notice(Kind::CommentReply), participants)
+                        .await;
+                }
+            }
+        }
         let event = match transition {
             None => DocEvent::CommentUpserted(&data),
             Some(CommentStatus::Resolved) => DocEvent::CommentResolved(&data),

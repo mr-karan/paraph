@@ -10,6 +10,7 @@ import AdminAuditLogs from "./AdminAuditLogs.vue";
 import AdminTeams from "./AdminTeams.vue";
 import AdminTokens from "./AdminTokens.vue";
 import AdminUsers from "./AdminUsers.vue";
+import AdminWebhooks from "./AdminWebhooks.vue";
 
 const auth = useAuthStore();
 const session = useDocSessionStore();
@@ -24,6 +25,7 @@ const tabs = [
   { id: "teams", label: "Teams & OIDC" },
   { id: "audit", label: "Audit Logs" },
   { id: "tokens", label: "Tokens & MCP" },
+  { id: "webhooks", label: "Webhooks" },
 ];
 
 async function loadAuth() {
@@ -123,6 +125,7 @@ watch([() => auth.user?.isInstanceAdmin, activeTab], async ([isAdmin, tab], _, o
         <TabsContent value="teams" class="admin-panel"><AdminTeams v-if="activeTab === 'teams'" /></TabsContent>
         <TabsContent value="audit" class="admin-panel"><AdminAuditLogs v-if="activeTab === 'audit'" /></TabsContent>
         <TabsContent value="tokens" class="admin-panel"><AdminTokens v-if="activeTab === 'tokens'" /></TabsContent>
+        <TabsContent value="webhooks" class="admin-panel"><AdminWebhooks v-if="activeTab === 'webhooks'" /></TabsContent>
       </TabsRoot>
     </main>
   </div>

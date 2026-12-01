@@ -115,6 +115,7 @@ impl DocRoomActor {
         &mut self,
         request: AgentRequest,
     ) -> Result<Value, ServerError> {
+        let mut suggestion_id = None;
         let staged = match request.action {
             AgentAction::Read(mode) => {
                 let (projection, summary) = project_markdown_and_summary(&self.doc, mode)?;
@@ -140,7 +141,14 @@ impl DocRoomActor {
                 let markdown = edit.apply(&self.doc)?;
                 let staged = self.doc.fork();
                 configure_loro_styles(&staged);
-                apply_raw_markdown_edit(&staged, &markdown, mode, &request.actor)?;
+                let candidate = match &mode {
+                    WriteMode::AsSuggestion { sug_id, .. } => Some(sug_id.clone()),
+                    WriteMode::DirectEdit => None,
+                };
+                let diff = apply_raw_markdown_edit(&staged, &markdown, mode, &request.actor)?;
+                if diff.blocks_inserted + diff.blocks_modified + diff.blocks_deleted > 0 {
+                    suggestion_id = candidate;
+                }
                 staged
             }
             AgentAction::Resolve(action) => {
@@ -212,8 +220,10 @@ impl DocRoomActor {
         self.sweep_expired_peers().await;
         self.broadcast_all(&encode_sync_update(self.snapshot_epoch, &batch.update_blob));
         self.reconcile_approval(Some(count)).await;
-        Ok(
-            json!({"docId":self.doc_id,"frontiersHash":hash(&self.doc),"openSuggestionsCount":count}),
-        )
+        let mut response = json!({"docId":self.doc_id,"frontiersHash":hash(&self.doc),"openSuggestionsCount":count});
+        if let Some(id) = suggestion_id {
+            response["suggestionId"] = json!(id);
+        }
+        Ok(response)
     }
 }

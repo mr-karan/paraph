@@ -12,6 +12,7 @@ const OUTCOMES: [&str; 2] = ["ok", "error"];
 
 #[derive(Default)]
 pub(crate) struct Metrics {
+    pub deliveries: [AtomicU64; 2],
     pub rooms: AtomicU64,
     pub peers: AtomicU64,
     pub connections: AtomicU64,
@@ -83,6 +84,15 @@ impl Metrics {
                 out,
                 "# TYPE paraph_{name} {kind}\nparaph_{name} {}",
                 value.load(Relaxed)
+            )
+            .unwrap();
+        }
+        out.push_str("# TYPE paraph_webhook_deliveries_total counter\n");
+        for (label, count) in OUTCOMES.iter().zip(&self.deliveries) {
+            writeln!(
+                out,
+                "paraph_webhook_deliveries_total{{outcome=\"{label}\"}} {}",
+                count.load(Relaxed)
             )
             .unwrap();
         }

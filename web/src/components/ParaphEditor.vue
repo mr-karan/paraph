@@ -127,6 +127,7 @@ const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
 const markdown = ref(false);
 const focusMarkdown = ref(false);
+const blockedDeepLinks = new Set<string>();
 const editorComments = useEditorComments(editorRef, editorCanvas, showRichForNavigation);
 const { comments, canComment, coarse, mobile, selection } = editorComments;
 const shareDialogOpen = ref(false);
@@ -679,6 +680,7 @@ async function mountDocumentSession(resetSeed?: {
 
 function teardownSession(saveSource = true): void {
   clearTimeout(approvalRefreshTimer);
+  blockedDeepLinks.clear();
   versions.reset();
   approvals.reset();
   epochConflict.value = null;
@@ -747,6 +749,71 @@ function focusMarginCard(id: string, scroll = false) {
     editorCanvas.value?.querySelector(`[data-suggestion-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   });
 }
+
+watch(
+  () => {
+    const { comment, suggestion, review } = route.query;
+    const thread = typeof comment === "string" ? comments.threads.get(comment) : undefined;
+    return {
+      commentKey: typeof comment === "string" ? `comment:${comment}` : null,
+      suggestionKey: typeof suggestion === "string" ? `suggestion:${suggestion}` : null,
+      suggestion: typeof suggestion === "string" ? suggestion : null,
+      review,
+      thread,
+      threadHasCard: !!thread && (!thread.suggestionId || suggestions.byId.has(thread.suggestionId)),
+      hasSuggestion: typeof suggestion === "string" && suggestions.byId.has(suggestion),
+      ready: !!editorRef.value && !!session.docUuid && session.isHydrated && !isSessionLocked(),
+      roomSynced: session.connectionStatus === "connected",
+      commentsLoaded: comments.loadedDocId === session.docUuid,
+      draftDirty: source.value?.dirty,
+    };
+  },
+  ({ commentKey, suggestionKey, suggestion, review, thread, threadHasCard, hasSuggestion, ready, roomSynced, commentsLoaded }) => {
+    for (const key of blockedDeepLinks) {
+      if (key !== commentKey && key !== suggestionKey) blockedDeepLinks.delete(key);
+    }
+    if (!ready || route.name !== "document" || (!commentKey && !suggestionKey && review !== "1")) return;
+    const query = { ...route.query };
+    function clearLink(kind: "comment" | "suggestion", key: string) {
+      delete query[kind];
+      blockedDeepLinks.delete(key);
+    }
+
+    if (commentKey) {
+      if (thread && threadHasCard && showRichForNavigation(commentKey) && editorComments.focusThread(thread.id)) {
+        if (thread.status === "open" || thread.suggestionId) comments.drawerOpen = false;
+        clearLink("comment", commentKey);
+      } else if (!threadHasCard && roomSynced && commentsLoaded) {
+        suggestions.notify("This comment is no longer available.");
+        clearLink("comment", commentKey);
+      }
+    }
+    if (suggestionKey && suggestion !== null) {
+      if (hasSuggestion && showRichForNavigation(suggestionKey)) {
+        comments.drawerOpen = false;
+        suggestions.showInViewing = true;
+        editorComments.activate(suggestion);
+        void nextTick(() => {
+          if (suggestions.activeId !== suggestion) return;
+          const card = document.querySelector(`[data-suggestion-card="${CSS.escape(suggestion)}"]`);
+          card?.scrollIntoView({ block: "nearest" });
+        });
+        clearLink("suggestion", suggestionKey);
+      } else if (!hasSuggestion && roomSynced) {
+        suggestions.notify("This suggestion is no longer available.");
+        clearLink("suggestion", suggestionKey);
+      }
+    }
+    if (review === "1") {
+      approvals.open = true;
+      delete query.review;
+    }
+    if ((commentKey && !("comment" in query)) || (suggestionKey && !("suggestion" in query)) || review === "1") {
+      void router.replace({ query, hash: route.hash });
+    }
+  },
+  { flush: "post" },
+);
 
 function handleCanvasClick(event: MouseEvent) {
   if (!window.getSelection()?.isCollapsed) return;
@@ -854,10 +921,13 @@ function selectSurface(next: boolean, focus = false) {
   return true;
 }
 
-function showRichForNavigation() {
+function showRichForNavigation(deepLinkKey?: string) {
   if (!markdown.value) return true;
   if (sourceMode.value === "suggest" && source.value?.dirty) {
-    suggestions.notify("Submit or discard your Markdown draft first");
+    if (!deepLinkKey || !blockedDeepLinks.has(deepLinkKey)) {
+      suggestions.notify("Submit or discard your Markdown draft first");
+      if (deepLinkKey) blockedDeepLinks.add(deepLinkKey);
+    }
     return false;
   }
   return selectSurface(false);
@@ -972,11 +1042,11 @@ onMounted(() => {
 });
 
 watch(
-  () => [
-    route.params["slug"],
-    route.query["name"],
-    route.query["role"],
-    route.query["color"],
+  [
+    () => route.params["slug"],
+    () => route.query["name"],
+    () => route.query["role"],
+    () => route.query["color"],
   ],
   () => {
     void mountDocumentSession();

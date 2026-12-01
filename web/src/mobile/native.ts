@@ -106,6 +106,12 @@ export function resolveApiUrl(path: string): string {
   return isNativeMobile() && serverUrl ? serverUrl + path : path;
 }
 
+export function listenForAppActivation(refresh: () => void): Promise<PluginListenerHandle> {
+  return App.addListener("appStateChange", ({ isActive }) => {
+    if (isActive) refresh();
+  });
+}
+
 export function resolveWsUrl(path: string): string {
   if (isNativeMobile() && serverUrl) return serverUrl.replace(/^http/, "ws") + path;
   return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${path}`;

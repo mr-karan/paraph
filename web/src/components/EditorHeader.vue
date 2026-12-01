@@ -13,6 +13,7 @@ import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useVersionsStore } from "../stores/versions";
 import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
+import NotificationsBell from "./NotificationsBell.vue";
 
 defineProps<{ mobile: boolean }>();
 
@@ -169,6 +170,8 @@ const statusLabel = computed(() => {
         </div>
       </div>
 
+      <NotificationsBell v-if="auth.authenticated || auth.devOpenAccess" />
+
       <button
         v-if="canReadHistory"
         type="button"
@@ -298,3 +301,24 @@ const statusLabel = computed(() => {
     </div>
   </header>
 </template>
+
+<style scoped>
+@media (width < 480px) {
+  .editor-header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .header-left {
+    flex-basis: 100%;
+  }
+
+  .header-right {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-inline-start: auto;
+  }
+}
+</style>

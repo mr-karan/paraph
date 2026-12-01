@@ -294,6 +294,34 @@ impl Session<'_> {
             )
             .await
             .map_err(failure)?;
+        let suggestion = value
+            .as_object_mut()
+            .and_then(|o| o.remove("suggestionId"))
+            .filter(|_| name == "doc_edit_markdown" && self.context.api_token.is_some())
+            .and_then(|v| v.as_str().map(str::to_owned));
+        if let (Some(target), Some(user)) = (suggestion, self.context.session_user.as_ref()) {
+            use crate::store::notifications::{Kind, Notice};
+            match self.state.store.suggestion_recipients(&doc).await {
+                Ok(users) => {
+                    self.state
+                        .publish(
+                            Notice {
+                                doc: &doc,
+                                actor: Some(user.id),
+                                actor_name: &user.display_name,
+                                kind: Kind::AgentSuggestion,
+                                target,
+                                excerpt: "",
+                            },
+                            users,
+                        )
+                        .await
+                }
+                Err(err) => {
+                    tracing::warn!(%err,%doc_id,"failed to load suggestion notification recipients")
+                }
+            }
+        }
         if name == "doc_read" {
             for (key, v) in [
                 ("docId", json!(doc.id)),

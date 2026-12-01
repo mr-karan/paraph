@@ -41,6 +41,7 @@ import { useAuthStore } from "../stores/auth";
 import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 import { useTeamsStore } from "../stores/teams";
+import NotificationsBell from "./NotificationsBell.vue";
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -716,6 +717,8 @@ onBeforeUnmount(() => {
           <Plus :size="14" />
           <span>New doc</span>
         </button>
+
+        <NotificationsBell v-if="auth.authenticated || auth.devOpenAccess" />
 
         <button
           type="button"

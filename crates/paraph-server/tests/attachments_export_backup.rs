@@ -540,9 +540,10 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(fs::read(&backup).unwrap(), original);
     let members = read_tar(&backup);
     let manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
-    assert_eq!(manifest["format_version"], 3);
+    assert_eq!(manifest["format_version"], 4);
     for (name, count) in [
         ("api_tokens", 1),
+        ("webhooks", 1),
         ("users", 4),
         ("sessions", 3),
         ("docs", 3),
@@ -561,6 +562,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
             "backup row count for {name}"
         );
     }
+    assert!(manifest["row_counts"]["notifications"].as_u64().unwrap() >= 1);
     assert!(manifest["row_counts"]["audit_logs"].as_u64().unwrap() >= 4);
     assert_eq!(members[&format!("attachments/{hash}")], PNG);
 
@@ -622,10 +624,16 @@ async fn seed_review_metadata(
     let version_insert = "INSERT INTO doc_versions
         (id, doc_id, version_num, label, kind, snapshot_epoch, version_vector, frontiers,
          frontiers_hash, pm_json_zstd, content_md_zstd, created_by)";
+    let hook="INSERT INTO webhooks(id,name,url,format,events,secret,enabled,created_at,updated_at) VALUES($1,'portable','https://example.org','generic','[]','fixture',false,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)";
     let approval_insert = "INSERT INTO doc_approvals
         (id, doc_id, reviewer_id, requested_by, status, version_id, frontiers_hash)";
     if url.starts_with("sqlite:") {
         let mut conn = sqlx::SqliteConnection::connect(url).await.unwrap();
+        sqlx::query(hook)
+            .bind(Uuid::now_v7().to_string())
+            .execute(&mut conn)
+            .await
+            .unwrap();
         sqlx::query(&format!("{version_insert} VALUES (?1, ?2, (SELECT COALESCE(MAX(version_num), 0) + 1 FROM doc_versions WHERE doc_id = ?2), 'First review', 'manual', 0, X'', X'', X'aa', X'', X'', ?3)"))
             .bind(version.to_string()).bind(doc.to_string()).bind(owner.to_string())
             .execute(&mut conn).await.unwrap();
@@ -642,6 +650,11 @@ async fn seed_review_metadata(
         .unwrap();
     } else {
         let mut conn = sqlx::PgConnection::connect(url).await.unwrap();
+        sqlx::query(hook)
+            .bind(Uuid::now_v7())
+            .execute(&mut conn)
+            .await
+            .unwrap();
         sqlx::query(&format!("{version_insert} VALUES ($1, $2, (SELECT COALESCE(MAX(version_num), 0) + 1 FROM doc_versions WHERE doc_id = $2), 'First review', 'manual', 0, '', '', decode('aa', 'hex'), '', '', $3)"))
             .bind(version).bind(doc).bind(owner)
             .execute(&mut conn).await.unwrap();
@@ -720,6 +733,10 @@ async fn restores_personal_documents_from_a_v1_archive() {
 async fn restores_documents_from_a_v2_archive() {
     restore_legacy(2).await;
 }
+#[tokio::test]
+async fn restores_documents_from_a_v3_archive() {
+    restore_legacy(3).await;
+}
 async fn restore_legacy(version: u32) {
     let source_db = EphemeralSqlite::create();
     let sqlite = EphemeralSqlite::create();
@@ -734,10 +751,20 @@ async fn restore_legacy(version: u32) {
     let mut members = read_tar(&archive);
     let mut manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
     manifest["format_version"] = json!(version);
-    for table in ["teams", "team_members", "doc_team_grants", "api_tokens"]
-        .into_iter()
-        .filter(|t| version == 1 || *t == "api_tokens")
-    {
+    for table in [
+        "teams",
+        "team_members",
+        "doc_team_grants",
+        "api_tokens",
+        "notifications",
+        "webhooks",
+    ]
+    .into_iter()
+    .filter(|t| {
+        version == 1
+            || (version < 3 && *t == "api_tokens")
+            || matches!(*t, "notifications" | "webhooks")
+    }) {
         let file = format!("tables/{table}.ndjson");
         assert!(members.remove(&file).unwrap().is_empty());
         manifest["sha256"].as_object_mut().unwrap().remove(&file);

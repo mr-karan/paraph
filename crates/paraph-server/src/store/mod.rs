@@ -20,8 +20,10 @@ macro_rules! database {
 pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
+pub(crate) mod notifications;
 pub(crate) mod teams;
 pub mod tokens;
+pub(crate) mod webhooks;
 pub(crate) fn team_db_error(source: sqlx::Error) -> ServerError {
     ServerError::DbQuery {
         context: "team operation",

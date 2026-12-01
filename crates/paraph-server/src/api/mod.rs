@@ -5,9 +5,12 @@ mod attachments;
 mod auth;
 mod comments;
 mod export;
+mod notifications;
+mod smtp;
 mod teams;
 mod tokens;
 mod versions;
+mod webhooks;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -60,6 +63,8 @@ pub struct AppState {
     pub csp_header: HeaderValue,
     pub cookie_policy: CookiePolicy,
     pub oidc: Option<OidcRuntime>,
+    notifications: notifications::Broadcast,
+    deliveries: tokio::sync::mpsc::Sender<webhooks::Delivery>,
     zip_exports: Arc<tokio::sync::Semaphore>,
     pub local_login_ip_limiter: Arc<RateLimiter>,
     pub local_login_email_limiter: Arc<RateLimiter>,
@@ -214,7 +219,10 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         OidcRuntime::new(oidc_cfg.clone(), &config.app.public_url)
             .expect("OIDC HTTP client initialization must succeed")
     });
+    let deliveries = webhooks::worker(&config, &store, &room_hub);
     let state = AppState {
+        notifications: tokio::sync::broadcast::channel(256).0,
+        deliveries,
         config: Arc::new(config),
         trusted_proxies,
         store,
@@ -331,6 +339,7 @@ fn rest_routes(state: &AppState) -> Router<AppState> {
         .merge(tokens::routes())
         .merge(teams::routes(state.clone()))
         .merge(comments::routes())
+        .merge(notifications::routes(state.clone()))
         .merge(versions::routes())
         .merge(approvals::routes())
         .route(

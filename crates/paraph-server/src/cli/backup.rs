@@ -20,7 +20,7 @@ use crate::store::attachments::{blob_path, read_blob, sniff_image, write_blob};
 use crate::DbStore;
 use schema::{Table, TABLES};
 
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
@@ -259,6 +259,19 @@ pub(super) fn verify(
         return Err(invalid(
             "backup members or SHA-256 checksums differ from manifest.json",
         ));
+    }
+    if manifest.format_version < 4 {
+        for name in ["notifications", "webhooks"] {
+            if manifest.row_counts.contains_key(name)
+                || checksums.contains_key(&format!("tables/{name}.ndjson"))
+            {
+                return Err(invalid(
+                    "unexpected notification or webhook table in legacy archive",
+                ));
+            }
+            staging.create(&format!("{name}.ndjson"))?;
+            manifest.row_counts.insert(name.into(), 0);
+        }
     }
     if manifest.format_version < 3 {
         if manifest.row_counts.contains_key("api_tokens")
