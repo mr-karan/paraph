@@ -1,3 +1,4 @@
+mod attachments;
 mod comments;
 
 use std::str::FromStr;
@@ -31,8 +32,8 @@ static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/s
 
 #[derive(Clone)]
 pub struct SqliteStore {
-    write_pool: SqlitePool,
-    read_pool: SqlitePool,
+    pub(crate) write_pool: SqlitePool,
+    pub(crate) read_pool: SqlitePool,
 }
 
 impl SqliteStore {

@@ -15,12 +15,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use uuid::Uuid;
 
-struct TempDir {
-    path: PathBuf,
+pub struct TempDir {
+    pub path: PathBuf,
 }
 
 impl TempDir {
-    fn new(prefix: &str) -> Self {
+    pub fn new(prefix: &str) -> Self {
         let dir = PathBuf::from("/tmp").join(format!("{prefix}-{}", Uuid::now_v7().simple()));
         std::fs::create_dir_all(&dir).expect("create temp test dir");
         Self { path: dir }
@@ -194,6 +194,12 @@ pub struct HttpResp {
     body: Vec<u8>,
 }
 
+impl AsRef<[u8]> for HttpResp {
+    fn as_ref(&self) -> &[u8] {
+        &self.body
+    }
+}
+
 impl HttpResp {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -246,14 +252,26 @@ pub async fn http_req_with_headers(
     let body_bytes = json_body
         .map(|v| serde_json::to_vec(v).expect("encode json"))
         .unwrap_or_default();
+    let mut headers = extra_headers.to_vec();
+    if json_body.is_some() {
+        headers.push(("Content-Type", "application/json"));
+    }
+    http_req_bytes(addr, method, path, jar, &body_bytes, &headers).await
+}
+
+pub async fn http_req_bytes(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    jar: Option<&mut CookieJar>,
+    body_bytes: &[u8],
+    extra_headers: &[(&str, &str)],
+) -> HttpResp {
     let mut stream = TcpStream::connect(addr).await.expect("connect http");
     let mut req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
         body_bytes.len()
     );
-    if json_body.is_some() {
-        req.push_str("Content-Type: application/json\r\n");
-    }
     for (k, v) in extra_headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -265,7 +283,7 @@ pub async fn http_req_with_headers(
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).await.unwrap();
     if !body_bytes.is_empty() {
-        stream.write_all(&body_bytes).await.unwrap();
+        stream.write_all(body_bytes).await.unwrap();
     }
 
     let mut raw = Vec::new();

@@ -24,6 +24,14 @@ trusted_proxies = []
 # Database connection URL: sqlite://path/to/paraph.db or postgres://user:pass@host/paraph
 url = "sqlite://paraph.db"
 
+[storage]
+# Attachment directory. Relative paths use the SQLite database directory,
+# or the configuration file directory for PostgreSQL (working directory without a file).
+# With no value, defaults to paraph-data under that directory. Set a durable path for PostgreSQL.
+# data_dir = "paraph-data"
+# Maximum upload size in bytes (20 MiB).
+max_attachment_bytes = 20971520
+
 [crdt]
 # Shallow snapshot compaction threshold in bytes (default: 10 MiB)
 shallow_threshold_bytes = 10485760

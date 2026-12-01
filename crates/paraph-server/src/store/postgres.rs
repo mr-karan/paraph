@@ -1,3 +1,4 @@
+mod attachments;
 mod comments;
 
 use std::time::Duration;
@@ -26,7 +27,7 @@ static PG_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postg
 
 #[derive(Clone)]
 pub struct PgStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PgStore {

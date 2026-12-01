@@ -6,7 +6,7 @@ use super::SqliteStore;
 use crate::error::ServerError;
 use crate::store::comments::{
     db_error, group_threads, missing_comment, missing_message, retain_mentions, CommentActor,
-    CommentAnchorUpdate, CommentBody, CommentChange, CommentMutation, CommentRow, CommentStatus,
+    CommentAnchorUpdate, CommentBody, CommentChange, CommentMutation, CommentRows, CommentStatus,
     MentionTarget, MessageOwnership,
 };
 use crate::store::MAX_USER_SEARCH_LIMIT;
@@ -29,16 +29,11 @@ const SELECT_COMMENTS: &str = "
     ORDER BY c.created_at, c.id, m.created_at, m.id";
 
 impl SqliteStore {
-    pub(in crate::store) async fn comment_rows(
-        &self,
-        doc_id: Uuid,
-    ) -> Result<Vec<CommentRow>, ServerError> {
+    pub(in crate::store) fn comment_rows(&self, doc_id: Uuid) -> CommentRows<'_> {
         sqlx::query_as(SELECT_COMMENTS)
             .bind(doc_id.to_string())
             .bind(None::<&str>)
-            .fetch_all(&self.read_pool)
-            .await
-            .map_err(db_error)
+            .fetch(&self.read_pool)
     }
 
     pub(in crate::store) async fn mutate_comment(

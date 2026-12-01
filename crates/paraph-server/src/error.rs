@@ -20,6 +20,7 @@ pub enum ServerError {
     },
     Serve(std::io::Error),
     Protocol(String),
+    Storage(String),
     DbConnect {
         backend: &'static str,
         message: String,
@@ -81,6 +82,7 @@ impl fmt::Display for ServerError {
                 "failed to bind TCP listener on '{addr}': {source}; set PARAPH__SERVER__LISTEN to a free host:port"
             ),
             Self::Serve(source) => write!(f, "HTTP server terminated with I/O error: {source}"),
+            Self::Storage(msg) => write!(f, "{msg}"),
             Self::Protocol(msg) => write!(f, "wire protocol error: {msg}"),
             Self::DbConnect { backend, message } => write!(
                 f,
@@ -123,6 +125,7 @@ impl std::error::Error for ServerError {
             Self::DbQuery { source, .. } => Some(source),
             Self::Core(err) => Some(err),
             Self::ConfigInvalid { .. }
+            | Self::Storage(_)
             | Self::Protocol(_)
             | Self::DbConnect { .. }
             | Self::DocNotFound(_)

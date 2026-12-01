@@ -1,6 +1,8 @@
 mod acl;
+mod attachments;
 mod auth;
 mod comments;
+mod export;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -9,7 +11,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Extension, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -58,6 +60,7 @@ pub struct AppState {
     pub csp_header: HeaderValue,
     pub cookie_policy: CookiePolicy,
     pub oidc: Option<OidcRuntime>,
+    zip_exports: Arc<tokio::sync::Semaphore>,
     pub local_login_ip_limiter: Arc<RateLimiter>,
     pub local_login_email_limiter: Arc<RateLimiter>,
     pub link_unlock_ip_limiter: Arc<RateLimiter>,
@@ -166,6 +169,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         csp_header,
         cookie_policy,
         oidc,
+        zip_exports: Arc::new(tokio::sync::Semaphore::new(4)),
         local_login_ip_limiter: Arc::new(RateLimiter::new(
             AUTH_RATE_LIMIT_MAX_ATTEMPTS,
             AUTH_RATE_LIMIT_WINDOW,
@@ -250,6 +254,14 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             get(acl::doc_audit_logs_handler),
         )
         .merge(comments::routes())
+        .route(
+            "/api/v1/docs/{id}/attachments",
+            post(attachments::upload).layer(DefaultBodyLimit::max(
+                state.config.storage.max_attachment_bytes,
+            )),
+        )
+        .route("/api/v1/attachments/{id}", get(attachments::download))
+        .route("/api/v1/docs/{id}/export", get(export::download))
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
         .fallback(spa_static_handler)
         .layer(middleware::from_fn_with_state(
@@ -533,7 +545,9 @@ async fn security_headers_middleware(
 ) -> Response {
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, state.csp_header.clone());
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(state.csp_header.clone());
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

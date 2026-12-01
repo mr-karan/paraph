@@ -1,3 +1,4 @@
+pub(crate) mod attachments;
 pub mod comments;
 pub mod postgres;
 pub mod sqlite;

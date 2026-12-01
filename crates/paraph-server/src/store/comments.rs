@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::pin::Pin;
 
 use argon2::password_hash::Encoding;
 use loro::cursor::Cursor;
@@ -6,6 +7,7 @@ use loro::{ContainerID, ContainerType};
 use serde::Serialize;
 use sqlx::types::{Json, Text};
 use time::OffsetDateTime;
+use tokio_stream::{Stream, StreamExt};
 use uuid::Uuid;
 
 use super::{DbStore, NewAuditLog};
@@ -300,10 +302,11 @@ impl DbStore {
         doc_id: Uuid,
         status: Option<CommentStatus>,
     ) -> Result<CommentList, ServerError> {
-        let rows = match self {
-            Self::Postgres(store) => store.comment_rows(doc_id).await?,
-            Self::Sqlite(store) => store.comment_rows(doc_id).await?,
-        };
+        let mut stream = self.comment_rows(doc_id);
+        let mut rows = Vec::new();
+        while let Some(row) = stream.next().await {
+            rows.push(row.map_err(db_error)?);
+        }
         let mut list = CommentList::default();
         for comment in group_threads(rows)? {
             match comment.status {
@@ -315,6 +318,31 @@ impl DbStore {
             }
         }
         Ok(list)
+    }
+
+    fn comment_rows(&self, doc_id: Uuid) -> CommentRows<'_> {
+        match self {
+            Self::Postgres(store) => store.comment_rows(doc_id),
+            Self::Sqlite(store) => store.comment_rows(doc_id),
+        }
+    }
+
+    pub(crate) async fn export_comment_threads(
+        &self,
+        doc_id: Uuid,
+        mut remaining: usize,
+    ) -> Result<Option<Vec<CommentThread>>, ServerError> {
+        let mut stream = self.comment_rows(doc_id);
+        let mut rows = Vec::new();
+        while let Some(row) = stream.next().await {
+            let row = row.map_err(db_error)?;
+            let Some(bytes_left) = remaining.checked_sub(row.memory_bytes()) else {
+                return Ok(None);
+            };
+            remaining = bytes_left;
+            rows.push(row);
+        }
+        group_threads(rows).map(Some)
     }
 
     pub async fn mutate_comment(
@@ -350,6 +378,9 @@ impl DbStore {
     }
 }
 
+pub(super) type CommentRows<'a> =
+    Pin<Box<dyn Stream<Item = Result<CommentRow, sqlx::Error>> + Send + 'a>>;
+
 #[derive(sqlx::FromRow)]
 pub(super) struct CommentRow {
     id: Text<Uuid>,
@@ -379,6 +410,26 @@ pub(super) struct CommentRow {
     mentions: Json<Vec<Uuid>>,
     message_created_at: OffsetDateTime,
     edited_at: Option<OffsetDateTime>,
+}
+
+impl CommentRow {
+    fn memory_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.quoted_text.capacity()
+            + self.status.capacity()
+            + self.created_by_name.capacity()
+            + self.author_name.capacity()
+            + self.display_name.capacity()
+            + self.body_md.capacity()
+            + self.mentions.0.capacity() * std::mem::size_of::<Uuid>()
+            + self.start_cursor.as_ref().map_or(0, Vec::capacity)
+            + self.end_cursor.as_ref().map_or(0, Vec::capacity)
+            + self.suggestion_id.as_ref().map_or(0, String::capacity)
+            + self.start_container_id.as_ref().map_or(0, String::capacity)
+            + self.end_container_id.as_ref().map_or(0, String::capacity)
+            + self.author_anon_id.as_ref().map_or(0, String::capacity)
+            + self.avatar_url.as_ref().map_or(0, String::capacity)
+    }
 }
 
 fn encode_cursor(bytes: Vec<u8>) -> Result<String, ServerError> {

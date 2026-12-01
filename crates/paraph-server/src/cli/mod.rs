@@ -1,0 +1,205 @@
+mod backup;
+mod export_all;
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use clap::Subcommand;
+use uuid::Uuid;
+
+use crate::files::{parent_dir, AtomicFile};
+use crate::{Config, DbStore, ServerError};
+
+#[derive(Debug, Subcommand)]
+pub enum ArchiveCommand {
+    /// Write a portable backup of the database and attachments
+    Backup {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Restore a portable backup into an empty target
+    Restore {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        confirm_empty_target: bool,
+        /// Maximum total uncompressed member bytes staged during restore
+        #[arg(long, default_value_t = 2_u64 * 1024 * 1024 * 1024)]
+        max_expanded_bytes: u64,
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Export all active documents and their review bundles
+    ExportAll {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+}
+
+impl ArchiveCommand {
+    pub async fn run(self) -> Result<(), ServerError> {
+        match self {
+            Self::Backup { out, config } => {
+                let (config, store) = connect(config.as_deref()).await?;
+                archive_result(
+                    &out,
+                    backup::write(&store, &config.storage_data_dir(), &out).await,
+                )?;
+                tracing::info!(path = %out.display(), "backup written");
+            }
+            Self::ExportAll { out, config } => {
+                let (config, store) = connect(config.as_deref()).await?;
+                archive_result(
+                    &out,
+                    export_all::write(&store, &config.storage_data_dir(), &out).await,
+                )?;
+                tracing::info!(path = %out.display(), "document export written");
+            }
+            Self::Restore {
+                input,
+                confirm_empty_target,
+                max_expanded_bytes,
+                config,
+            } => {
+                if !confirm_empty_target {
+                    return Err(ServerError::Storage(
+                        "restore requires --confirm-empty-target. Configure an empty database and attachment directory, then rerun with the flag".into(),
+                    ));
+                }
+                let config = Config::load(config.as_deref())?;
+                let data_dir = config.storage_data_dir();
+                let verified = archive_result(
+                    &input,
+                    backup::verify(&input, &data_dir, max_expanded_bytes),
+                )?;
+                let store = DbStore::connect(&config.db.url).await?;
+                archive_result(
+                    &input,
+                    verified.restore(&store, &config.storage_data_dir()).await,
+                )?;
+                tracing::info!(path = %input.display(), "backup restored");
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn connect(config: Option<&Path>) -> Result<(Config, DbStore), ServerError> {
+    let config = Config::load(config)?;
+    let store = DbStore::connect(&config.db.url).await?;
+    Ok((config, store))
+}
+
+type ArchiveResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+fn archive_result<T>(path: &Path, result: ArchiveResult<T>) -> Result<T, ServerError> {
+    result.map_err(|err| ServerError::Storage(format!("{}: {err}", path.display())))
+}
+
+struct TarWriter {
+    archive: tar::Builder<zstd::Encoder<'static, File>>,
+    temp: AtomicFile,
+}
+
+impl TarWriter {
+    fn new(path: &Path) -> io::Result<Self> {
+        require_unused_output(path)?;
+        let (temp, file) = AtomicFile::new(path)?;
+        let archive = tar::Builder::new(zstd::Encoder::new(file, 3)?);
+        Ok(Self { archive, temp })
+    }
+
+    fn append(&mut self, name: &str, size: u64, data: impl Read) -> io::Result<()> {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o600);
+        header.set_size(size);
+        header.set_mtime(0);
+        header.set_uid(0);
+        header.set_gid(0);
+        self.archive.append_data(&mut header, name, data)
+    }
+
+    fn append_bytes(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
+        self.append(name, data.len() as u64, data)
+    }
+
+    fn finish(self) -> io::Result<()> {
+        let file = self.archive.into_inner()?.finish()?;
+        if self.temp.publish(file)? {
+            Ok(())
+        } else {
+            Err(output_exists())
+        }
+    }
+}
+
+fn require_unused_output(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(_) => Err(output_exists()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn output_exists() -> io::Error {
+    io::Error::new(io::ErrorKind::AlreadyExists, "choose an unused --out path")
+}
+
+struct StagingDir {
+    path: PathBuf,
+    created_parent: Option<PathBuf>,
+}
+
+impl StagingDir {
+    fn new(parent: &Path) -> io::Result<Self> {
+        fs::create_dir_all(parent_dir(parent))?;
+        let created_parent = match fs::create_dir(parent) {
+            Ok(()) => Some(parent.to_owned()),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => None,
+            Err(err) => return Err(err),
+        };
+        let path = parent.join(format!(".paraph-stage-{}", Uuid::now_v7()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if let Err(err) = builder.create(&path) {
+            if let Some(parent) = &created_parent {
+                let _ = fs::remove_dir(parent);
+            }
+            return Err(err);
+        }
+        Ok(Self {
+            path,
+            created_parent,
+        })
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+
+    fn create(&self, name: &str) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path(name))
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+        if let Some(parent) = &self.created_parent {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}

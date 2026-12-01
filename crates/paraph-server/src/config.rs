@@ -1,5 +1,7 @@
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use sqlx::sqlite::SqliteConnectOptions;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +13,7 @@ pub struct Config {
     pub app: AppConfig,
     pub server: ServerConfig,
     pub db: DbConfig,
+    pub storage: StorageConfig,
     pub crdt: CrdtConfig,
     pub oidc: Option<OidcConfig>,
     pub auth: AuthConfig,
@@ -172,6 +175,24 @@ impl Default for DbConfig {
     }
 }
 
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 100 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageConfig {
+    pub data_dir: PathBuf,
+    pub max_attachment_bytes: usize,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: PathBuf::new(),
+            max_attachment_bytes: 20 * 1024 * 1024,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CrdtConfig {
@@ -258,7 +279,47 @@ impl Config {
 
         cfg.apply_env_overrides(std::env::vars())?;
         cfg.validate()?;
+        let postgres = !cfg.db.url.starts_with("sqlite:");
+        let unset = cfg.storage.data_dir.as_os_str().is_empty();
+        let data_dir = cfg.resolve_storage_data_dir(config_path);
+        cfg.storage.data_dir =
+            std::path::absolute(&data_dir).map_err(|source| ServerError::ConfigRead {
+                path: data_dir.display().to_string(),
+                source,
+            })?;
+        if postgres && unset {
+            tracing::warn!(
+                path = %cfg.storage.data_dir.display(),
+                "storage.data_dir is unset for PostgreSQL. Set it to a durable directory for attachments"
+            );
+        }
         Ok(cfg)
+    }
+
+    pub(crate) fn storage_data_dir(&self) -> PathBuf {
+        self.resolve_storage_data_dir(None)
+    }
+
+    fn resolve_storage_data_dir(&self, config_path: Option<&Path>) -> PathBuf {
+        let configured = &self.storage.data_dir;
+        if configured.is_absolute() {
+            return configured.clone();
+        }
+        let relative = if configured.as_os_str().is_empty() {
+            Path::new("paraph-data")
+        } else {
+            configured
+        };
+
+        if self.db.url.starts_with("sqlite:") {
+            if let Ok(options) = self.db.url.parse::<SqliteConnectOptions>() {
+                return crate::files::parent_dir(options.get_filename()).join(relative);
+            }
+        }
+        config_path
+            .map(crate::files::parent_dir)
+            .unwrap_or_else(|| Path::new("."))
+            .join(relative)
     }
 
     pub fn apply_env_overrides<I>(&mut self, vars: I) -> Result<(), ServerError>
@@ -309,6 +370,16 @@ impl Config {
                 }
                 "db__url" => {
                     self.db.url = val;
+                }
+                "storage__data_dir" => {
+                    self.storage.data_dir = PathBuf::from(val);
+                }
+                "storage__max_attachment_bytes" => {
+                    self.storage.max_attachment_bytes =
+                        val.parse().map_err(|_| ServerError::ConfigInvalid {
+                            field: "PARAPH__STORAGE__MAX_ATTACHMENT_BYTES",
+                            message: "expected an integer byte count".into(),
+                        })?;
                 }
                 "crdt__shallow_threshold_bytes" => {
                     self.crdt.shallow_threshold_bytes =
@@ -469,6 +540,12 @@ impl Config {
                 message: "must start with 'sqlite:', 'postgres://', or 'postgresql://'; set PARAPH__DB__URL".to_owned(),
             });
         }
+        if !(1..=MAX_ATTACHMENT_BYTES).contains(&self.storage.max_attachment_bytes) {
+            return Err(ServerError::ConfigInvalid {
+                field: "storage.max_attachment_bytes",
+                message: format!("must be between 1 and {MAX_ATTACHMENT_BYTES} bytes"),
+            });
+        }
         if self.crdt.shallow_threshold_bytes == 0 {
             return Err(ServerError::ConfigInvalid {
                 field: "crdt.shallow_threshold_bytes",
@@ -621,6 +698,61 @@ fn parse_bool_env(field: &'static str, raw: &str) -> Result<bool, ServerError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_storage_defaults_and_overrides() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.storage.max_attachment_bytes, 20 * 1024 * 1024);
+        cfg.db.url = "sqlite:///var/lib/paraph/notes.db?mode=rwc".into();
+        assert_eq!(
+            cfg.storage_data_dir(),
+            Path::new("/var/lib/paraph/paraph-data")
+        );
+        cfg.db.url = "postgres://localhost/paraph".into();
+        assert_eq!(cfg.storage_data_dir(), Path::new("./paraph-data"));
+
+        cfg.apply_env_overrides([
+            ("PARAPH__STORAGE__DATA_DIR".into(), "/srv/paraph".into()),
+            (
+                "PARAPH__STORAGE__MAX_ATTACHMENT_BYTES".into(),
+                "1024".into(),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(cfg.storage_data_dir(), Path::new("/srv/paraph"));
+        assert_eq!(cfg.storage.max_attachment_bytes, 1024);
+        cfg.validate().unwrap();
+
+        for limit in [0, MAX_ATTACHMENT_BYTES + 1] {
+            cfg.storage.max_attachment_bytes = limit;
+            assert!(matches!(
+                cfg.validate(),
+                Err(ServerError::ConfigInvalid {
+                    field: "storage.max_attachment_bytes",
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn resolves_relative_storage_paths_against_the_backend_base() {
+        let mut cfg = Config::default();
+        cfg.db.url = "sqlite:///var/lib/paraph/docs.db?mode=rwc".into();
+        cfg.storage.data_dir = "images".into();
+        let config_path = Some(Path::new("/etc/paraph/config.toml"));
+        assert_eq!(
+            cfg.resolve_storage_data_dir(config_path),
+            Path::new("/var/lib/paraph/images")
+        );
+
+        cfg.db.url = "postgres://db/paraph".into();
+        assert_eq!(
+            cfg.resolve_storage_data_dir(config_path),
+            Path::new("/etc/paraph/images")
+        );
+        assert_eq!(cfg.resolve_storage_data_dir(None), Path::new("./images"));
+    }
 
     #[test]
     fn loads_toml_and_applies_env_overrides() {

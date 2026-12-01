@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use paraph_server::auth::cookies::CookiePolicy;
 use paraph_server::auth::{bootstrap_local_admin, warn_if_insecure_cookie_policy};
+use paraph_server::cli::ArchiveCommand;
 use paraph_server::{build_app, Config, DbStore, ServerError};
 use tokio::net::TcpListener;
 use tracing::{error, info, warn};
@@ -29,6 +30,8 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    #[command(flatten)]
+    Archive(ArchiveCommand),
 }
 
 #[tokio::main]
@@ -43,6 +46,21 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
+        }
+        Command::Archive(command) => {
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .init();
+            match command.run().await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    error!(error = %err, "paraph command failed");
+                    ExitCode::FAILURE
+                }
+            }
         }
     }
 }

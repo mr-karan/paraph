@@ -1,7 +1,10 @@
 pub mod api;
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod error;
+mod export;
+mod files;
 pub mod rooms;
 pub mod store;
 
