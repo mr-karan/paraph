@@ -1,0 +1,33 @@
+[Unit]
+Description=Paraph collaborative Markdown server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=paraph
+Group=paraph
+StateDirectory=paraph
+StateDirectoryMode=0750
+ConfigurationDirectory=paraph
+WorkingDirectory=/var/lib/paraph
+ExecStart=/usr/local/bin/paraph serve --config /etc/paraph/config.toml
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+PrivateTmp=true
+NoNewPrivileges=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=true
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

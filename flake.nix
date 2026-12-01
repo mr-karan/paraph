@@ -30,6 +30,7 @@
               wasm-bindgen-cli
               binaryen
               bun
+              nodejs_24
               just
               sqlite
               postgresql

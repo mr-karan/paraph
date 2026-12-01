@@ -22,6 +22,9 @@ web-build: wasm
 build: web-build
     cargo build --workspace
 
+release: web-build
+    cargo build --release --locked --bin paraph
+
 fmt-check:
     cargo fmt --all -- --check
 

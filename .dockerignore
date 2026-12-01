@@ -1,0 +1,15 @@
+.git
+.github
+target
+**/node_modules
+web/dist
+packages/loro-prosemirror/dist
+packages/loro-prosemirror/src/wasm/paraph-core
+tmp
+**/*.db*
+**/.env
+**/.env.*
+**/config.local.toml
+**/.DS_Store
+result
+result-*
