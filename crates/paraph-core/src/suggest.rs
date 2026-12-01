@@ -1,7 +1,8 @@
 mod blocks;
 pub use blocks::{
     build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_insert_blocks,
-    build_suggest_join_blocks, build_suggest_split_paragraph, build_suggest_split_paragraph_utf16,
+    build_suggest_join_blocks, build_suggest_replace_blocks, build_suggest_split_paragraph,
+    build_suggest_split_paragraph_utf16,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1213,7 +1214,7 @@ pub fn withdraw_own_suggestion(
     let mut matched = false;
     withdraw_in_node(&root, sug_id, actor, &mut matched, 0)?;
 
-    doc.commit_with(CommitOptions::new().origin(SUGGEST_ORIGIN));
+    doc.commit_with(CommitOptions::new().origin("suggestion:withdraw"));
     Ok(doc.export(ExportMode::updates(&prev_vv))?)
 }
 

@@ -24,9 +24,9 @@ use crate::resolution::{
 };
 use crate::suggest::{
     build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_format_edit_utf16,
-    build_suggest_insert_blocks, build_suggest_join_blocks, build_suggest_split_paragraph_utf16,
-    build_suggest_text_edit_utf16, withdraw_own_suggestion, FormatOp, SuggestCoalesceContext,
-    SuggestOpResult,
+    build_suggest_insert_blocks, build_suggest_join_blocks, build_suggest_replace_blocks,
+    build_suggest_split_paragraph_utf16, build_suggest_text_edit_utf16, withdraw_own_suggestion,
+    FormatOp, SuggestCoalesceContext, SuggestOpResult,
 };
 
 #[wasm_bindgen(js_name = paraphCoreVersion)]
@@ -425,6 +425,42 @@ impl LoroDoc {
         suggest_response(
             self.with_events(|doc| {
                 build_suggest_insert_blocks(doc, &id, index, blocks, &actor, sug_id, now_ms as i64)
+            })
+            .map_err(js_error)?,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = suggestReplaceBlocks, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_replace_blocks(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] parent_list_id: &str,
+        start: usize,
+        end: usize,
+        #[wasm_bindgen(unchecked_param_type = "WasmPmNode[]")] blocks: JsValue,
+        is_formatting: bool,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(parent_list_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        let blocks = from_js(&blocks)?.to_json_value();
+        let blocks = blocks
+            .as_array()
+            .ok_or_else(|| js_error("blocks must be an array"))?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_replace_blocks(
+                    doc,
+                    &id,
+                    start..end,
+                    blocks,
+                    is_formatting,
+                    &actor,
+                    sug_id,
+                    now_ms as i64,
+                )
             })
             .map_err(js_error)?,
         )

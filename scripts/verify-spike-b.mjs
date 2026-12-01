@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -15,7 +16,7 @@ await initParaphCore({
   ),
 });
 
-const REPO_ROOT = resolve(import.meta.dir, "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
 
 const MSG_SYNC = 0x00;
@@ -43,13 +44,14 @@ function cleanup() {
       }
     }
   }
+  const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + 1500;
   while (Date.now() < deadline) {
     const alive = [...trackedChildren].some((c) => c.exitCode === null);
     if (!alive) {
       break;
     }
-    Bun.sleepSync(40);
+    Atomics.wait(sleepBuffer, 0, 0, 40);
   }
   for (const child of trackedChildren) {
     if (child.exitCode === null) {
@@ -95,7 +97,7 @@ async function pollUntil(label, fn, timeoutMs = 8000, intervalMs = 50) {
     } catch (err) {
       lastError = err;
     }
-    await Bun.sleep(intervalMs);
+    await sleep(intervalMs);
   }
   const detail = lastError ? ` (${lastError.message ?? String(lastError)})` : "";
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}${detail}`);
@@ -957,7 +959,7 @@ async function runVerification() {
       windowsVirtualKeyCode: 90,
       modifiers: 2,
     });
-    await Bun.sleep(150);
+    await sleep(150);
     const afterCtrlZ = await getDocSnapshot(bob);
     assert(
       afterCtrlZ.html === beforeCtrlZ.html,
@@ -994,7 +996,7 @@ async function runVerification() {
       windowsVirtualKeyCode: 66,
       modifiers: 2,
     });
-    await Bun.sleep(100);
+    await sleep(100);
     bob.assertZeroErrors();
 
     // Verify openSuggestionCount updated via paraph-core WASM on both browsers.
@@ -1116,7 +1118,7 @@ async function runVerification() {
     );
 
     console.log("[8/8] Verifying live browser DOMs remain completely untouched with zero errors...");
-    await Bun.sleep(250);
+    await sleep(250);
     const postAttackAlice = await getDocSnapshot(alice);
     const postAttackBob = await getDocSnapshot(bob);
     assert(

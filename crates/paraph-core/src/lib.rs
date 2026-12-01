@@ -35,9 +35,9 @@ pub use schema::{
 pub use suggest::{
     build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_format_edit,
     build_suggest_format_edit_utf16, build_suggest_insert_blocks, build_suggest_join_blocks,
-    build_suggest_split_paragraph, build_suggest_split_paragraph_utf16, build_suggest_text_edit,
-    build_suggest_text_edit_utf16, unicode_offset_to_utf16, utf16_offset_to_unicode,
-    validate_suggest_update, validate_suggest_update_with_size_hint, withdraw_own_suggestion,
-    FormatOp, SuggestCoalesceContext, SuggestOpResult, ValidatedSuggestDelta,
-    DEFAULT_COALESCE_WINDOW_MS,
+    build_suggest_replace_blocks, build_suggest_split_paragraph,
+    build_suggest_split_paragraph_utf16, build_suggest_text_edit, build_suggest_text_edit_utf16,
+    unicode_offset_to_utf16, utf16_offset_to_unicode, validate_suggest_update,
+    validate_suggest_update_with_size_hint, withdraw_own_suggestion, FormatOp,
+    SuggestCoalesceContext, SuggestOpResult, ValidatedSuggestDelta, DEFAULT_COALESCE_WINDOW_MS,
 };

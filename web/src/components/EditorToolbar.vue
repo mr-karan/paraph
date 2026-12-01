@@ -23,6 +23,8 @@ import {
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { type EditorInteractionMode, redo, undo } from "loro-prosemirror";
 import { computed, ref, watch } from "vue";
+import type { WasmBlockConversion, WasmNodeAttrs } from "loro-prosemirror";
+import { useSuggestionsStore } from "../stores/suggestions";
 import { useDocSessionStore } from "../stores/session";
 
 const props = defineProps<{
@@ -34,10 +36,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   addComment: [];
   selectMode: [mode: EditorInteractionMode];
+  suggestBlock: [type: WasmBlockConversion, attrs: WasmNodeAttrs];
   suggestFormat: [markType: "bold" | "italic" | "strike" | "code"];
 }>();
 
 const session = useDocSessionStore();
+const suggestions = useSuggestionsStore();
 const linkOpen = ref(false);
 const linkAddress = ref("");
 const linkError = ref(false);
@@ -152,15 +156,41 @@ function applyLink(remove = false): void {
   }
 }
 
+function applyBlockStyle(type: WasmBlockConversion, level?: 1 | 2, toggle = false) {
+  const editor = props.editor;
+  if (!editor || isMutationDisabled.value) return;
+  const attrs: WasmNodeAttrs = level ? { level } : {};
+  if (session.mode === "suggesting") {
+    emit("suggestBlock", type, attrs);
+    return;
+  }
+  const chain = editor.chain().focus();
+  switch (type) {
+    case "heading":
+      if (level) {
+        if (toggle) chain.toggleHeading({ level }).run();
+        else chain.setHeading({ level }).run();
+      }
+      break;
+    case "blockquote": chain.toggleBlockquote().run(); break;
+    case "bulletList": chain.toggleBulletList().run(); break;
+    case "orderedList": chain.toggleOrderedList().run(); break;
+    case "taskList": chain.toggleTaskList().run(); break;
+    case "paragraph": chain.setParagraph().run(); break;
+  }
+}
+
 function setBlockStyle(event: Event): void {
   const control = event.currentTarget;
-  if (!(control instanceof HTMLSelectElement) || !props.editor || isBlockMutationDisabled.value) return;
-  const chain = props.editor.chain().focus();
+  if (!(control instanceof HTMLSelectElement) || !props.editor || isMutationDisabled.value) return;
   switch (control.value) {
-    case "h1": chain.setHeading({ level: 1 }).run(); break;
-    case "h2": chain.setHeading({ level: 2 }).run(); break;
-    case "code": chain.setCodeBlock().run(); break;
-    default: chain.setParagraph().run();
+    case "h1": applyBlockStyle("heading", 1); break;
+    case "h2": applyBlockStyle("heading", 2); break;
+    case "blockquote": applyBlockStyle("blockquote"); break;
+    case "code":
+      if (!isBlockMutationDisabled.value) props.editor.chain().focus().setCodeBlock().run();
+      break;
+    default: applyBlockStyle("paragraph");
   }
 }
 </script>
@@ -205,14 +235,15 @@ function setBlockStyle(event: Event): void {
       <select
         class="tool-btn block-style"
         aria-label="Block style"
-        :value="editor?.isActive('heading', { level: 1 }) ? 'h1' : editor?.isActive('heading', { level: 2 }) ? 'h2' : editor?.isActive('codeBlock') ? 'code' : 'paragraph'"
-        :disabled="isBlockMutationDisabled"
+        :value="editor?.isActive('heading', { level: 1 }) ? 'h1' : editor?.isActive('heading', { level: 2 }) ? 'h2' : editor?.isActive('codeBlock') ? 'code' : editor?.isActive('blockquote') ? 'blockquote' : 'paragraph'"
+        :disabled="isMutationDisabled"
         @change="setBlockStyle"
       >
         <option value="paragraph">Paragraph</option>
         <option value="h1">Heading 1</option>
         <option value="h2">Heading 2</option>
-        <option value="code">Code block</option>
+        <option value="blockquote">Blockquote</option>
+        <option :disabled="isBlockMutationDisabled" value="code">Code block</option>
       </select>
 
       <div class="tool-divider" />
@@ -303,9 +334,9 @@ function setBlockStyle(event: Event): void {
         :class="['tool-btn', editor?.isActive('heading', { level: 1 }) ? 'is-active' : '']"
         title="Heading 1"
         data-testid="btn-h1"
-        :disabled="isBlockMutationDisabled"
+        :disabled="isMutationDisabled"
         @mousedown.prevent
-        @click="editor?.chain().focus().toggleHeading({ level: 1 }).run()"
+        @click="applyBlockStyle('heading', 1, true)"
       >
         <Heading1 :size="13" />
       </button>
@@ -314,9 +345,9 @@ function setBlockStyle(event: Event): void {
         :class="['tool-btn', editor?.isActive('heading', { level: 2 }) ? 'is-active' : '']"
         title="Heading 2"
         data-testid="btn-h2"
-        :disabled="isBlockMutationDisabled"
+        :disabled="isMutationDisabled"
         @mousedown.prevent
-        @click="editor?.chain().focus().toggleHeading({ level: 2 }).run()"
+        @click="applyBlockStyle('heading', 2, true)"
       >
         <Heading2 :size="13" />
       </button>
@@ -326,9 +357,9 @@ function setBlockStyle(event: Event): void {
         :class="['tool-btn', editor?.isActive('bulletList') ? 'is-active' : '']"
         title="Bullet List"
         data-testid="btn-bullet-list"
-        :disabled="isBlockMutationDisabled"
+        :disabled="isMutationDisabled"
         @mousedown.prevent
-        @click="editor?.chain().focus().toggleBulletList().run()"
+        @click="applyBlockStyle('bulletList')"
       >
         <List :size="13" />
       </button>
@@ -337,9 +368,9 @@ function setBlockStyle(event: Event): void {
         :class="['tool-btn', editor?.isActive('orderedList') ? 'is-active' : '']"
         title="Ordered List"
         data-testid="btn-ordered-list"
-        :disabled="isBlockMutationDisabled"
+        :disabled="isMutationDisabled"
         @mousedown.prevent
-        @click="editor?.chain().focus().toggleOrderedList().run()"
+        @click="applyBlockStyle('orderedList')"
       >
         <ListOrdered :size="13" />
       </button>
@@ -348,9 +379,9 @@ function setBlockStyle(event: Event): void {
         :class="['tool-btn', editor?.isActive('taskList') ? 'is-active' : '']"
         title="Task List"
         data-testid="btn-task-list"
-        :disabled="isBlockMutationDisabled"
+        :disabled="isMutationDisabled"
         @mousedown.prevent
-        @click="editor?.chain().focus().toggleTaskList().run()"
+        @click="applyBlockStyle('taskList')"
       >
         <CheckSquare :size="13" />
       </button>
@@ -368,6 +399,12 @@ function setBlockStyle(event: Event): void {
     </div>
 
     <div class="tool-group">
+      <button
+        v-if="session.mode === 'viewing' && suggestions.openSuggestions.length"
+        type="button" class="btn btn-ghost btn-sm show-suggestions"
+        :aria-pressed="suggestions.showInViewing"
+        @click="suggestions.showInViewing = !suggestions.showInViewing"
+      >{{ suggestions.showInViewing ? "Hide suggestions" : `Show suggestions (${suggestions.openSuggestions.length})` }}</button>
       <div class="seg-group" role="group" aria-label="Interaction mode">
         <button
           type="button"

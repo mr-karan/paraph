@@ -20,7 +20,7 @@ export const useCommentsStore = defineStore("comments", () => {
   let revision = 0;
   const revisions = new Map<string, number>();
 
-  const ordered = computed(() => [...threads.value.values()].sort(
+  const ordered = computed(() => [...threads.value.values()].filter((thread) => thread.suggestionId == null).sort(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
   ));
   const open = computed(() => ordered.value.filter((thread) => thread.status === "open"));

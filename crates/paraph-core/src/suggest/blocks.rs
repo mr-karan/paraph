@@ -449,6 +449,40 @@ pub fn build_suggest_insert_blocks(
     .apply(doc, actor, sug_id, now_ms)
 }
 
+/// Replaces a nonempty range of sibling blocks with one or more ProseMirror blocks.
+#[allow(clippy::too_many_arguments)]
+pub fn build_suggest_replace_blocks(
+    doc: &LoroDoc,
+    parent_list_id: &ContainerID,
+    range: Range<usize>,
+    blocks: &[JsonValue],
+    is_formatting: bool,
+    actor: &VerifiedActor,
+    sug_id: &str,
+    now_ms: i64,
+) -> Result<SuggestOpResult, CoreError> {
+    if range.is_empty() || blocks.is_empty() {
+        return Err(invalid(
+            "block replacement requires both source and replacement blocks",
+        ));
+    }
+    BlockEdit {
+        list_id: parent_list_id.clone(),
+        range,
+        source_op: if is_formatting {
+            BlockOp::Attr
+        } else {
+            BlockOp::Delete
+        },
+        inserted: blocks
+            .iter()
+            .cloned()
+            .map(|block| (block, BlockOp::Insert))
+            .collect(),
+    }
+    .apply(doc, actor, sug_id, now_ms)
+}
+
 /// Proposes a heading or paragraph conversion, a list, or a blockquote around sibling blocks.
 #[allow(clippy::too_many_arguments)]
 pub fn build_suggest_block_attr(

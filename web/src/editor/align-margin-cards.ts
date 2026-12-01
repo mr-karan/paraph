@@ -6,7 +6,7 @@ export interface MarginCard {
 
 export function alignMarginCards(measured: MarginCard[], activeId: string | null, minTop = 12) {
   const cards = [...measured]
-    .sort((a, b) => a.desiredTop - b.desiredTop)
+    .sort((a, b) => a.desiredTop - b.desiredTop || Number(b.id === activeId) - Number(a.id === activeId))
     .map((card) => ({ ...card, top: Math.max(minTop, card.desiredTop) }));
   const minGap = 10;
   const active = cards.findIndex((card) => card.id === activeId);

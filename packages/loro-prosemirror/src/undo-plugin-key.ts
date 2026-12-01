@@ -8,10 +8,12 @@ export const loroUndoPluginKey = new PluginKey<LoroUndoPluginState>(
 export interface LoroUndoPluginProps {
   doc: LoroDoc;
   undoManager?: UndoManager;
+  mergeInterval?: number;
 }
 
 export interface LoroUndoPluginState {
   undoManager: UndoManager;
+  recordNewCheckpoint: () => void;
   canUndo: boolean;
   canRedo: boolean;
 }

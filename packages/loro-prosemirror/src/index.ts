@@ -6,6 +6,7 @@ export {
 } from "./sync-plugin-key";
 export {
   createNodeFromLoroObj,
+  getSuggestionBlock,
   updateLoroToPmState,
   resolvePmRangeToLoroText,
   type ResolvedLoroTextRange,
@@ -55,3 +56,33 @@ export {
   type CommentHighlights,
   type CommentRange,
 } from "./comment-plugin";
+
+export {
+  LoroDoc,
+  UndoManager,
+  createInitializedSnapshot,
+  diffProsemirrorVersions,
+  type WasmDocSummary,
+  type WasmSuggestOpResult,
+  type WasmSuggestionSummary,
+  type WasmSuggestionKind,
+  type WasmResolutionOutcome,
+  type WasmBulkResolutionOutcome,
+  type WasmBlockConversion,
+  type WasmJsonValue,
+  type WasmNodeAttrs,
+  type WasmPmMark,
+  type WasmPmNode,
+  type ResolvedCommentSpan,
+  type LineBadge,
+  type ProjectedMarkdown,
+  type MarkdownWriteMode,
+  type MarkdownDiffStats,
+  type ApprovalFreshness,
+  type DiffBlock,
+  type DiffSegment,
+  type DiffOp,
+  type AuthorAttribution,
+  type VersionNode,
+  type VersionJsonValue,
+} from "./wasm";

@@ -17,9 +17,9 @@ type SelectionCursors = { anchor: Cursor | null; focus: Cursor | null };
 export const LoroUndoPlugin = (
   props: LoroUndoPluginProps,
 ): Plugin<LoroUndoPluginState> => {
-  const undoManager =
-    props.undoManager ??
-    new UndoManager(props.doc, 500);
+  const mergeInterval = props.mergeInterval ?? 500;
+  const undoManager = props.undoManager ?? new UndoManager(props.doc, mergeInterval);
+  let isolated = false;
 
   let lastSelection: SelectionCursors = {
     anchor: null,
@@ -35,6 +35,12 @@ export const LoroUndoPlugin = (
         undoManager.addExcludeOriginPrefix("sys:");
         return {
           undoManager,
+          recordNewCheckpoint() {
+            undoManager.recordNewCheckpoint();
+            // Loro 1.18 records pending edits at a checkpoint without closing its merge window.
+            undoManager.setMergeInterval(0);
+            isolated = true;
+          },
           canUndo: undoManager.canUndo(),
           canRedo: undoManager.canRedo(),
         };
@@ -63,6 +69,12 @@ export const LoroUndoPlugin = (
       },
     },
     view: (view: EditorView) => {
+      const subscription = props.doc.subscribe((event) => {
+        if (isolated && event.by === "local" && event.origin === "loroSyncPlugin") {
+          undoManager.setMergeInterval(mergeInterval);
+          isolated = false;
+        }
+      });
       undoManager.setOnPush((isUndo) => {
         const loroState = loroSyncPluginKey.getState(view.state);
         if (loroState?.doc == null) {
@@ -111,6 +123,7 @@ export const LoroUndoPlugin = (
 
       return {
         destroy: () => {
+          subscription.unsubscribe();
           undoManager.setOnPop();
           undoManager.setOnPush();
           if (!props.undoManager) {

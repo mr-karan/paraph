@@ -184,14 +184,14 @@ export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined
         !element.closest("[data-card-id='draft'], .mob-sheet, .comment-selection-pill, .mobile-add-comment")) {
       comments.discardDraft();
     }
-    if (!element.closest(".comment-card, .resolved-drawer, .mob-sheet, .comment-highlight, .comment-selection-pill, .mobile-add-comment")) {
+    if (!element.closest(".comment-card, .suggestion-card, .review-strip, .resolved-drawer, .mob-sheet, .comment-highlight, [data-suggestion-id], .comment-selection-pill, .mobile-add-comment")) {
       comments.activeId = null;
     }
   }
 
   function focusThread(id: string) {
     const thread = comments.threads.get(id);
-    if (!thread) return;
+    if (!thread || thread.suggestionId != null) return;
     activate(id);
     if (thread.status === "resolved") comments.drawerOpen = true;
     if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);

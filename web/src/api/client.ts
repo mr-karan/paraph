@@ -191,6 +191,7 @@ export interface CommentMessage {
 export interface CommentThread {
   id: string;
   docId: string;
+  suggestionId?: string | null;
   status: "open" | "resolved";
   startCursor: string | null;
   endCursor: string | null;
@@ -772,6 +773,7 @@ function parseComment(raw: unknown): CommentThread {
   return {
     id: expectString(raw, "id", "comment"),
     docId: expectString(raw, "docId", "comment"),
+    suggestionId: raw["suggestionId"] === undefined ? null : expectNullableString(raw, "suggestionId", "comment"),
     status,
     startCursor: expectNullableString(raw, "startCursor", "comment"),
     endCursor: expectNullableString(raw, "endCursor", "comment"),
@@ -1056,8 +1058,13 @@ async function mutateComment(path: string, method: string, body?: object): Promi
   return data.comment;
 }
 
-export function createComment(docId: string, anchor: CommentAnchor, bodyMd: string) {
-  return mutateComment(commentPath(docId), "POST", { ...anchor, bodyMd });
+export function createComment(
+  docId: string,
+  anchor: CommentAnchor | null,
+  bodyMd: string,
+  suggestionId?: string | null,
+) {
+  return mutateComment(commentPath(docId), "POST", { ...anchor, bodyMd, suggestionId });
 }
 
 export function replyToComment(docId: string, commentId: string, bodyMd: string) {

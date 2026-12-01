@@ -3011,3 +3011,221 @@ body,
     min-height: 44px;
   }
 }
+
+.review-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font: 12px/1.4 var(--font-ui);
+  flex-shrink: 0;
+}
+
+.review-actions,
+.sug-summary-label,
+.suggestion-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-actions {
+  flex-wrap: wrap;
+}
+
+.sug-summary-label {
+  gap: 7px;
+  font-weight: 600;
+}
+
+.sug-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-warn-fg);
+}
+
+.suggestion-accept {
+  color: var(--status-ok-fg);
+}
+
+.suggestion-reject {
+  color: var(--status-danger-fg);
+}
+
+.suggestion-card-actions .suggestion-accept:hover {
+  background: var(--status-ok-bg);
+  border-color: var(--status-ok-bd);
+}
+
+.suggestion-card-actions .suggestion-reject:hover {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-bd);
+}
+
+.suggestion-card {
+  border-inline-start: 3px solid var(--afg);
+  overflow-wrap: anywhere;
+}
+
+.comment-anchored > .suggestion-card {
+  position: absolute;
+  inset-inline: 16px;
+}
+
+.suggestion-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  margin-block: 6px;
+}
+
+.suggestion-summary > * + * {
+  margin-inline-start: 3px;
+}
+
+.suggestion-diff-insert,
+.suggestion-diff-delete {
+  border-radius: var(--r-xs);
+  background: var(--abg);
+  padding-inline: 3px;
+}
+
+.suggestion-diff-delete {
+  color: var(--ink-secondary);
+  text-decoration: line-through;
+  text-decoration-color: var(--afg);
+}
+
+.suggestion-focused {
+  border-color: var(--abd);
+  box-shadow: 0 0 0 1.5px var(--abd), var(--shadow-sm);
+}
+
+.suggestion-reply {
+  padding-inline: 0;
+  color: var(--ink-secondary);
+}
+
+.suggestion-discussion {
+  margin-block: 6px;
+}
+
+.nested-suggestions {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0 0 7px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+
+.nested-suggestion-label {
+  margin-bottom: 5px;
+  color: var(--afg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sug-block:not(.viewing-clean *) {
+  position: relative;
+  border-inline-start: 3px solid var(--afg);
+  padding-inline-start: 8px;
+}
+
+.sug-block:is([data-suggestion-block="delete"], [data-suggestion-block="join"], [data-suggestion-block="attr"]) {
+  border-inline-start-color: var(--abd);
+  background: repeating-linear-gradient(135deg, var(--abg) 0 2px, transparent 2px 7px) left / 6px 100% no-repeat;
+  text-decoration: line-through;
+  text-decoration-color: var(--afg);
+  opacity: .72;
+}
+
+.sug-block[data-suggestion-block="split"]::before {
+  content: "¶";
+  position: absolute;
+  inset-inline-start: -1.2em;
+  color: var(--afg);
+  opacity: .75;
+}
+
+.suggestion-highlighted {
+  outline: 2px solid var(--abd);
+  border-radius: 3px;
+}
+
+.viewing-clean .sug-block:is([data-suggestion-block="insert"], [data-suggestion-block="split"]) {
+  display: none;
+}
+
+.viewing-clean .sug-block:is([data-suggestion-block="delete"], [data-suggestion-block="join"], [data-suggestion-block="attr"]) {
+  border-inline-start-width: 0;
+  background: none;
+  text-decoration: none;
+  opacity: 1;
+}
+
+.suggestion-toast {
+  position: fixed;
+  z-index: 20;
+  inset: auto 16px 16px auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  font: 13px/1.4 var(--font-ui);
+}
+
+@media (width >= 1100px) {
+  .with-drawer .comment-anchored > .suggestion-card {
+    position: relative;
+    inset: auto;
+  }
+}
+
+@media (width < 768px) {
+  .review-strip {
+    gap: 0 8px;
+    padding: 2px 8px;
+  }
+
+  .review-actions .btn {
+    min-height: 44px;
+    padding-inline: 5px;
+  }
+
+  .editor-toolbar .show-suggestions {
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
+  .mob-sheet > .suggestion-card {
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .mob-sheet .suggestion-summary {
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+  }
+
+  .mob-sheet .suggestion-card-actions > .btn {
+    flex: 1;
+  }
+
+  .suggestion-toast {
+    inset-block-end: 54px;
+  }
+}

@@ -5,15 +5,19 @@ import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
   canRedo,
   canUndo,
+  captureCommentAnchor,
   type DocRole,
   type EditorInteractionMode,
   loroSyncPluginKey,
+  loroUndoPluginKey,
   redo,
   resolvePmRangeToLoroText,
   undo,
+  type WasmBlockConversion,
+  type WasmNodeAttrs,
 } from "loro-prosemirror";
 import type { EditorState } from "prosemirror-state";
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   ApiClientError,
@@ -24,8 +28,9 @@ import {
 import {
   applySuggestFormatOnSelection,
   createParaphEditorExtensions,
-  type SuggestModeController,
 } from "../editor/extensions";
+import { suggestBlockStyle, suggestionId, suggestionRange, suggestionSelector, type SuggestModeController } from "../editor/editor-suggestions";
+import { useSuggestionsStore } from "../stores/suggestions";
 import { useAuthStore } from "../stores/auth";
 import {
   clampModeForRole,
@@ -44,6 +49,7 @@ import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
+import ReviewBar from "./ReviewBar.vue";
 import ShareDialog from "./ShareDialog.vue";
 
 export interface ParaphTestHook {
@@ -89,6 +95,9 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
+const suggestions = useSuggestionsStore();
+const canReplyToSuggestion = computed(() => canComment.value &&
+  (session.mode !== "viewing" || session.role === "comment"));
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
@@ -335,6 +344,7 @@ async function mountDocumentSession(resetSeed?: {
       },
       onHydrationChange: (hydrated) => {
         session.isHydrated = hydrated;
+        suggestions.refresh();
         syncEditorEditable();
       },
       onAuthStatus: (authMsg) => {
@@ -383,6 +393,7 @@ async function mountDocumentSession(resetSeed?: {
       },
       onPeersChange: (peers) => {
         session.peers = peers;
+        suggestions.rememberPeers();
       },
       onWasmSummary: (valid, summary, version) => {
         session.wasmReady = true;
@@ -420,47 +431,20 @@ async function mountDocumentSession(resetSeed?: {
 
   const suggestController: SuggestModeController = {
     getMode: () => session.mode,
-    applyTextEdit: (containerId, startUtf16, endUtf16, insertText) => {
-      if (isSessionLocked()) {
+    applyTextEdit: (containerId, start, end, text) =>
+      isSessionLocked() ? null : client.applyWasmSuggestTextEdit(containerId, start, end, text),
+    applyFormatEdit: (containerId, start, end, mark, op, attrs) =>
+      isSessionLocked() ? null : client.applyWasmSuggestFormatEdit(containerId, start, end, mark, op, attrs),
+    applyBlockEdit: (operation) => {
+      if (isSessionLocked() || !session.isHydrated || !session.actorKey || session.mode !== "suggesting") return null;
+      try {
+        return operation(JSON.stringify({
+          actor_key: session.actorKey, display_name: session.displayName, role: session.role,
+        }), suggestionId(), Date.now());
+      } catch (error) {
+        suggestions.showError(error);
         return null;
       }
-      const res = client.applyWasmSuggestTextEdit(
-        containerId,
-        startUtf16,
-        endUtf16,
-        insertText,
-      );
-      if (!res) {
-        return null;
-      }
-      return {
-        sugId: res.sugId,
-        removedEmptySuggestion: res.removedEmptySuggestion,
-      };
-    },
-    applyFormatEdit: (
-      containerId,
-      startUtf16,
-      endUtf16,
-      markType,
-      op,
-      markAttrs,
-    ) => {
-      if (isSessionLocked()) {
-        return null;
-      }
-      const res = client.applyWasmSuggestFormatEdit(
-        containerId,
-        startUtf16,
-        endUtf16,
-        markType,
-        op,
-        markAttrs ?? null,
-      );
-      if (!res) {
-        return null;
-      }
-      return { sugId: res.sugId };
     },
   };
   activeSuggestController = suggestController;
@@ -481,6 +465,10 @@ async function mountDocumentSession(resetSeed?: {
   });
 
   editorRef.value = editor;
+  suggestions.attach(client.doc, loroUndoPluginKey.getState(editor.state), (id) => {
+    const range = suggestionRange(editor.state.doc, id);
+    return range ? captureCommentAnchor(editor.state, range) : null;
+  });
   refreshUndoRedoFlags(editor);
   syncEditorEditable();
 
@@ -569,6 +557,7 @@ async function mountDocumentSession(resetSeed?: {
 }
 
 function teardownSession(): void {
+  suggestions.reset();
   editorComments.reset();
   metadataRequestToken += 1;
   if (window.__PARAPH_TEST_HOOK__) {
@@ -596,6 +585,58 @@ function handleSuggestFormat(
   applySuggestFormatOnSelection(ed.view, activeSuggestController, markType);
   ed.commands.focus();
 }
+
+function handleSuggestBlock(type: WasmBlockConversion, attrs: WasmNodeAttrs) {
+  const editor = editorRef.value;
+  if (!editor || !activeSuggestController) return;
+  suggestBlockStyle(editor.view, activeSuggestController, type, attrs);
+  editor.view.focus();
+}
+
+function focusMarginCard(id: string, scroll = false) {
+  if (!suggestions.byId.has(id)) {
+    editorComments.focusThread(id);
+    return;
+  }
+  editorComments.activate(id);
+  if (scroll) void nextTick(() => {
+    editorCanvas.value?.querySelector(`[data-suggestion-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
+  });
+}
+
+function handleCanvasClick(event: MouseEvent) {
+  if (!window.getSelection()?.isCollapsed) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const id = target?.closest<HTMLElement>(suggestionSelector)?.dataset.suggestionId;
+  if (id && suggestions.visible) focusMarginCard(id);
+  else editorComments.onCanvasClick(event);
+}
+
+function undoReview() {
+  if (suggestions.undoDecision()) editorRef.value?.view.focus();
+}
+
+watch(() => [suggestions.activeId, suggestions.hoveredId, suggestions.visible, suggestions.openSuggestions, suggestions.authorColors], () => {
+  for (const span of editorCanvas.value?.querySelectorAll<HTMLElement>(suggestionSelector) ?? []) {
+    const id = span.dataset.suggestionId;
+    const author = span.dataset.authorId;
+    if (author) {
+      const slot = suggestions.authorSlot(author);
+      for (const cssClass of span.classList) {
+        if (/^a[1-8]$/.test(cssClass) && cssClass !== slot) span.classList.replace(cssClass, slot);
+      }
+    }
+    span.classList.toggle("suggestion-highlighted", suggestions.visible && (id === suggestions.activeId || id === suggestions.hoveredId));
+  }
+}, { flush: "post" });
+
+watch(() => session.mode, () => {
+  suggestions.showInViewing = false;
+  if (session.mode === "viewing" && suggestions.byId.has(comments.activeId ?? "")) {
+    comments.activeId = null;
+    comments.sheetOpen = false;
+  }
+});
 
 function handleToggleOffline(): void {
   if (!collabClient || isSessionLocked()) {
@@ -634,6 +675,15 @@ function handleSelectMode(nextMode: EditorInteractionMode): void {
 }
 
 function handleEditorKeydown(event: KeyboardEvent): void {
+  const target = event.target instanceof Element ? event.target : null;
+  if (session.mode === "editing" && suggestions.canUndoDecision &&
+      (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z" &&
+      !target?.closest('input, textarea, select, [role="textbox"], dialog, [role="dialog"]')) {
+    event.preventDefault();
+    event.stopPropagation();
+    undoReview();
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey &&
       event.code === "KeyM" && editorComments.startDraft()) {
     event.preventDefault();
@@ -659,7 +709,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   isUnmounted = false;
   session.setTheme(session.theme);
-  window.addEventListener("keydown", handleEditorKeydown);
+  window.addEventListener("keydown", handleEditorKeydown, true);
   void mountDocumentSession();
 });
 
@@ -678,7 +728,7 @@ watch(
 onBeforeUnmount(() => {
   isUnmounted = true;
   mountSequence += 1;
-  window.removeEventListener("keydown", handleEditorKeydown);
+  window.removeEventListener("keydown", handleEditorKeydown, true);
   teardownSession();
 });
 </script>
@@ -742,8 +792,10 @@ onBeforeUnmount(() => {
       @add-comment="editorComments.startDraft()"
       @select-mode="handleSelectMode"
       @suggest-format="handleSuggestFormat"
+      @suggest-block="handleSuggestBlock"
     />
 
+    <ReviewBar @focus="focusMarginCard($event, true)" @undo="undoReview" />
     <main class="editor-workspace" :class="{ 'with-drawer': comments.drawerOpen }">
       <div class="workspace-split">
         <div class="document-sheet">
@@ -762,19 +814,19 @@ onBeforeUnmount(() => {
               :class="[
                 'reading-measure',
                 'prose',
-                session.mode === 'viewing' ? 'viewing-clean' : '',
+                session.mode === 'viewing' && !suggestions.visible ? 'viewing-clean' : '',
               ]"
               ref="editorCanvas"
               data-testid="editor-canvas"
-              @click="editorComments.onCanvasClick"
+              @click="handleCanvasClick"
             >
               <EditorContent :editor="editorRef" />
             </div>
           </section>
-          <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" @activate="editorComments.activate" />
+          <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" :can-reply="canReplyToSuggestion" @activate="editorComments.activate" />
         </div>
       </div>
-      <CommentInspector :mobile="mobile" :can-comment="canComment" @focus="editorComments.focusThread" />
+      <CommentInspector :mobile="mobile" :can-comment="canComment" :can-reply="canReplyToSuggestion" @focus="focusMarginCard($event, true)" />
     </main>
 
     <button

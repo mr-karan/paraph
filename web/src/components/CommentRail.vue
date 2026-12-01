@@ -2,15 +2,22 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { alignMarginCards } from "../editor/align-margin-cards";
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
+import { useSuggestionsStore } from "../stores/suggestions";
+import SuggestionCard from "./SuggestionCard.vue";
 import CommentCard from "./CommentCard.vue";
 
 const props = defineProps<{
   canvas: HTMLElement | null;
   canComment: boolean;
   mobile: boolean;
+  canReply: boolean;
 }>();
 const emit = defineEmits<{ activate: [id: string] }>();
 const comments = useCommentsStore();
+const suggestions = useSuggestionsStore();
+const roots = computed(() => suggestions.visible ? suggestions.openSuggestions.filter(
+  (item) => !item.parentId || !suggestions.byId.has(item.parentId),
+) : []);
 const rail = ref<HTMLElement | null>(null);
 const unanchored = ref<HTMLElement | null>(null);
 const layer = ref<HTMLElement | null>(null);
@@ -23,7 +30,7 @@ function layout() {
   frame = null;
   if (!rail.value || !layer.value || !props.canvas || props.mobile) return;
   if (comments.drawerOpen && matchMedia("(width >= 1100px)").matches) {
-    for (const card of layer.value.querySelectorAll<HTMLElement>("[data-card-id]")) {
+    for (const card of layer.value.querySelectorAll<HTMLElement>(":scope > [data-card-id]")) {
       card.style.removeProperty("top");
     }
     rail.value.style.removeProperty("min-height");
@@ -34,12 +41,12 @@ function layout() {
     ? Math.max(12, unanchored.value.getBoundingClientRect().bottom - railTop + 10)
     : 12;
   const spans = new Map<string, HTMLElement>();
-  for (const span of props.canvas.querySelectorAll<HTMLElement>("[data-comment-id]")) {
-    const id = span.dataset.commentId;
+  for (const span of props.canvas.querySelectorAll<HTMLElement>("[data-comment-id], [data-suggestion-id]")) {
+    const id = span.dataset.commentId ?? span.dataset.suggestionId;
     if (id && !spans.has(id) && span.getClientRects().length) spans.set(id, span);
   }
   const elements = new Map<string, HTMLElement>();
-  const measured = Array.from(layer.value.querySelectorAll<HTMLElement>("[data-card-id]"), (card) => {
+  const measured = Array.from(layer.value.querySelectorAll<HTMLElement>(":scope > [data-card-id]"), (card) => {
     const id = card.dataset.cardId ?? "";
     elements.set(id, card);
     const span = spans.get(id);
@@ -49,7 +56,23 @@ function layout() {
       height: card.offsetHeight,
     };
   });
-  const cards = alignMarginCards(measured, comments.activeId, minTop);
+  let focusedRoot = suggestions.byId.get(suggestions.activeId ?? "");
+  const focusedSpan = focusedRoot && spans.get(focusedRoot.id);
+  const active = focusedRoot && layer.value.querySelector<HTMLElement>(
+    `[data-card-id="${CSS.escape(focusedRoot.id)}"]`,
+  );
+  const ancestors = new Set<string>();
+  while (focusedRoot?.parentId && !ancestors.has(focusedRoot.id)) {
+    ancestors.add(focusedRoot.id);
+    focusedRoot = suggestions.byId.get(focusedRoot.parentId);
+  }
+  const cluster = measured.find((item) => item.id === focusedRoot?.id);
+  const rootCard = cluster && elements.get(cluster.id);
+  if (cluster && rootCard && active && focusedSpan) {
+    const childOffset = active.getBoundingClientRect().top - rootCard.getBoundingClientRect().top;
+    cluster.desiredTop = Math.max(minTop, focusedSpan.getBoundingClientRect().top - railTop - childOffset - 10);
+  }
+  const cards = alignMarginCards(measured, focusedRoot?.id ?? comments.activeId, minTop);
   for (const card of cards) elements.get(card.id)?.style.setProperty("top", `${card.top}px`);
   const last = cards.at(-1);
   const height = last ? Math.ceil(last.top + last.height + 32) : 0;
@@ -74,7 +97,7 @@ function observe() {
 }
 
 watch(() => [comments.ranges, comments.activeId, comments.drawerOpen], layoutNow, { flush: "post" });
-watch(() => [props.canvas, props.mobile, comments.open, comments.draftAnchor, anchored.value, orphans.value], observe, { flush: "post" });
+watch(() => [props.canvas, props.mobile, comments.open, comments.draftAnchor, anchored.value, orphans.value, roots.value], observe, { flush: "post" });
 
 onMounted(() => {
   observer = new ResizeObserver(layoutNow);
@@ -91,7 +114,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside ref="rail" class="margin-rail comment-rail" aria-label="Margin comments">
+  <aside ref="rail" class="margin-rail comment-rail" aria-label="Margin review">
     <template v-if="!mobile">
       <section v-if="orphans.length" ref="unanchored" class="comment-unanchored" data-testid="unanchored-comments">
         <h2>Unanchored</h2>
@@ -106,6 +129,13 @@ onBeforeUnmount(() => {
         />
       </section>
       <div ref="layer" class="comment-anchored">
+        <SuggestionCard
+          v-for="suggestion in roots"
+          :key="suggestion.id"
+          :suggestion="suggestion"
+          :can-comment="canReply"
+          @activate="emit('activate', $event)"
+        />
         <CommentCard
           v-for="thread in anchored"
           :key="thread.id"

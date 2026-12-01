@@ -21,11 +21,10 @@ import TableRow from "@tiptap/extension-table-row";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import Text from "@tiptap/extension-text";
-import { type ContainerID, LoroList, LoroMap, LoroText } from "loro-prosemirror/wasm";
+import { LoroList, LoroMap, LoroText } from "loro-prosemirror/wasm";
 import {
   CHILDREN_KEY,
   type CursorEphemeralStore,
-  type EditorInteractionMode,
   type LoroDocType,
   LoroEphemeralCursorPlugin,
   LoroSyncPlugin,
@@ -37,6 +36,7 @@ import {
   safeSetSelection,
   undo,
 } from "loro-prosemirror";
+import { Fragment, Slice } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
 import { Plugin, PluginKey } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -45,36 +45,14 @@ import type {
   WasmSuggestFormatOp,
 } from "../wasm/bridge";
 
-export interface SuggestModeController {
-  getMode: () => EditorInteractionMode;
-  applyTextEdit: (
-    containerId: ContainerID,
-    startUtf16: number,
-    endUtf16: number,
-    insertText: string,
-  ) => { sugId: string; removedEmptySuggestion: boolean } | null;
-  applyFormatEdit: (
-    containerId: ContainerID,
-    startUtf16: number,
-    endUtf16: number,
-    markType: WasmSuggestFormatMarkType,
-    op: WasmSuggestFormatOp,
-    markAttrs?: Record<string, unknown> | null,
-  ) => { sugId: string } | null;
-}
+import {
+  renderSuggestionBlock, suggestJoin, suggestRangeEdit, suggestSplit,
+  type SuggestModeController,
+} from "./editor-suggestions";
+
+import { authorSlotFromId } from "../utils/presentation";
 
 const suggestingModePluginKey = new PluginKey("paraphSuggestingMode");
-
-function authorSlotFromId(rawAuthorId: unknown): string {
-  if (typeof rawAuthorId !== "string" || rawAuthorId.length === 0) {
-    return "a1";
-  }
-  let hash = 0;
-  for (let i = 0; i < rawAuthorId.length; i += 1) {
-    hash = (hash * 31 + rawAuthorId.charCodeAt(i)) >>> 0;
-  }
-  return `a${(hash % 8) + 1}`;
-}
 
 function runSuggestTextEdit(
   view: EditorView,
@@ -96,7 +74,9 @@ function runSuggestTextEdit(
     to,
   );
   if (!resolved) {
-    return true;
+    if (from === to) return true;
+    const content = insertText ? Fragment.from(view.state.schema.text(insertText)) : Fragment.empty;
+    return suggestRangeEdit(view, controller, from, to, new Slice(content, 0, 0));
   }
 
   const container = loroState.doc.getContainerById(resolved.containerId);
@@ -337,6 +317,10 @@ export function SuggestingModePlugin(
             inputEvent.preventDefault();
             return true;
           }
+          if (inputEvent.inputType === "insertParagraph") {
+            inputEvent.preventDefault();
+            return suggestSplit(view, controller);
+          }
           if (inputEvent.inputType === "deleteByCut") {
             inputEvent.preventDefault();
             const { from, to, empty } = view.state.selection;
@@ -385,9 +369,7 @@ export function SuggestingModePlugin(
               return runSuggestTextEdit(view, controller, from, to, "", "backward");
             }
             const step = backwardUtf16Step(view, from);
-            if (step === 0) {
-              return true;
-            }
+            if (step === 0) return suggestJoin(view, controller, true);
             return runSuggestTextEdit(
               view,
               controller,
@@ -404,9 +386,7 @@ export function SuggestingModePlugin(
               return runSuggestTextEdit(view, controller, from, to, "", "forward");
             }
             const step = forwardUtf16Step(view, from);
-            if (step === 0) {
-              return true;
-            }
+            if (step === 0) return suggestJoin(view, controller, false);
             return runSuggestTextEdit(
               view,
               controller,
@@ -473,9 +453,7 @@ export function SuggestingModePlugin(
             return runSuggestTextEdit(view, controller, from, to, "", "backward");
           }
           const step = backwardUtf16Step(view, from);
-          if (step === 0) {
-            return true;
-          }
+          if (step === 0) return suggestJoin(view, controller, true);
           return runSuggestTextEdit(
             view,
             controller,
@@ -493,9 +471,7 @@ export function SuggestingModePlugin(
             return runSuggestTextEdit(view, controller, from, to, "", "forward");
           }
           const step = forwardUtf16Step(view, from);
-          if (step === 0) {
-            return true;
-          }
+          if (step === 0) return suggestJoin(view, controller, false);
           return runSuggestTextEdit(
             view,
             controller,
@@ -508,21 +484,22 @@ export function SuggestingModePlugin(
 
         if (event.key === "Enter") {
           event.preventDefault();
-          return true;
+          return suggestSplit(view, controller);
         }
 
         return false;
       },
-      handlePaste(view, event) {
+      handlePaste(view, event, slice) {
         if (controller.getMode() !== "suggesting") {
           return false;
         }
         event.preventDefault();
         const plain = event.clipboardData?.getData("text/plain") ?? "";
-        if (plain.length === 0 || plain.includes("\n") || plain.includes("\r")) {
-          return true;
-        }
         const { from, to } = view.state.selection;
+        if (slice.content.childCount > 1 || /[\r\n]/.test(plain)) {
+          return suggestRangeEdit(view, controller, from, to, slice);
+        }
+        if (!plain) return true;
         return runSuggestTextEdit(view, controller, from, to, plain, "forward");
       },
       handleDrop(_view, event) {
@@ -601,6 +578,7 @@ export const SuggestionInsertMark = TiptapMark.create({
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
+        "data-suggestion-id": HTMLAttributes["data-suggestion-insert"],
         class: `sug-span sug-ins ${slot}`,
       }),
       0,
@@ -623,6 +601,7 @@ export const SuggestionDeleteMark = TiptapMark.create({
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
+        "data-suggestion-id": HTMLAttributes["data-suggestion-delete"],
         class: `sug-span sug-del ${slot}`,
       }),
       0,
@@ -683,6 +662,7 @@ export const SuggestionFormatMark = TiptapMark.create({
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
+        "data-suggestion-id": HTMLAttributes["data-suggestion-format"],
         class: `sug-span sug-fmt ${slot}`,
       }),
       0,
@@ -706,7 +686,7 @@ export function createLoroCollabExtension(
       plugins.push(
         LoroSyncPlugin({ doc }),
         CommentHighlightPlugin(),
-        LoroUndoPlugin({ doc }),
+        LoroUndoPlugin({ doc, mergeInterval: 500 }),
         LoroEphemeralCursorPlugin(ephemeralStore),
         keymap({
           "Mod-z": undo,
@@ -718,6 +698,25 @@ export function createLoroCollabExtension(
     },
   });
 }
+
+const SuggestionBlockAttributes = Extension.create({
+  name: "suggestionBlockAttributes",
+  addGlobalAttributes() {
+    return [{
+      types: ["paragraph", "heading", "blockquote", "bulletList", "orderedList", "taskList",
+        "listItem", "taskItem", "codeBlock", "table", "tableRow", "tableCell", "tableHeader",
+        "horizontalRule", "hardBreak"],
+      attributes: {
+        suggestionBlock: {
+          default: null,
+          keepOnSplit: false,
+          parseHTML: () => null,
+          renderHTML: (attrs) => renderSuggestionBlock(attrs.suggestionBlock),
+        },
+      },
+    }];
+  },
+});
 
 export function createParaphEditorExtensions(
   doc: LoroDocType,
@@ -734,10 +733,20 @@ export function createParaphEditorExtensions(
     Strike,
     Code.extend({ inclusive: false }),
     CodeBlock.extend({
+      marks: "suggestionInsert suggestionDelete",
       addNodeView() {
         return ({ node }) => {
           const dom = document.createElement("div");
-          dom.className = "doc-codeblock";
+          function renderBlock(current: typeof node) {
+            const attrs = renderSuggestionBlock(current.attrs.suggestionBlock);
+            dom.className = ["doc-codeblock", attrs.class].filter(Boolean).join(" ");
+            for (const name of ["data-suggestion-id", "data-suggestion-block", "data-author-id"] as const) {
+              const value = attrs[name];
+              if (value) dom.setAttribute(name, value);
+              else dom.removeAttribute(name);
+            }
+          }
+          renderBlock(node);
           const bar = document.createElement("div");
           bar.className = "doc-codebar";
           bar.contentEditable = "false";
@@ -754,6 +763,7 @@ export function createParaphEditorExtensions(
             update(next) {
               if (next.type !== node.type) return false;
               bar.textContent = label(next.attrs.language);
+              renderBlock(next);
               return true;
             },
             ignoreMutation(mutation) {
@@ -779,6 +789,7 @@ export function createParaphEditorExtensions(
       openOnClick: false,
       autolink: true,
     }),
+    SuggestionBlockAttributes,
     SuggestionInsertMark,
     SuggestionDeleteMark,
     SuggestionFormatMark,

@@ -42,3 +42,11 @@ export function formatRelativeTime(iso: string): string {
     day: "numeric",
   }).format(new Date(parsed));
 }
+
+export function authorSlotFromId(authorId: string): string {
+  let hash = 0;
+  for (let i = 0; i < authorId.length; i += 1) {
+    hash = (hash * 31 + authorId.charCodeAt(i)) >>> 0;
+  }
+  return `a${(hash % 8) + 1}`;
+}

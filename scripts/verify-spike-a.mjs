@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
+import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const REPO_ROOT = resolve(import.meta.dir, "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
 
 // Use /tmp directly rather than nested nix-shell TMPDIR so Chromium's Unix domain
@@ -26,13 +27,14 @@ function cleanup() {
       }
     }
   }
+  const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + 1500;
   while (Date.now() < deadline) {
     const alive = [...trackedChildren].some((c) => c.exitCode === null);
     if (!alive) {
       break;
     }
-    Bun.sleepSync(40);
+    Atomics.wait(sleepBuffer, 0, 0, 40);
   }
   for (const child of trackedChildren) {
     if (child.exitCode === null) {
@@ -78,7 +80,7 @@ async function pollUntil(label, fn, timeoutMs = 8000, intervalMs = 50) {
     } catch (err) {
       lastError = err;
     }
-    await Bun.sleep(intervalMs);
+    await sleep(intervalMs);
   }
   const detail = lastError ? ` (${lastError.message ?? String(lastError)})` : "";
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}${detail}`);
@@ -700,7 +702,7 @@ async function runVerification() {
 
     await assertConverged(alice, bob, "shared UndoBase paragraph");
     // Seal UndoBase undo group (> 500ms mergeInterval) so Alice's next edit is its own undo item.
-    await Bun.sleep(650);
+    await sleep(650);
 
     await alice.evaluate(`(() => {
       const ed = window.__PARAPH_TEST_HOOK__.editor;
@@ -734,7 +736,7 @@ async function runVerification() {
       `expected combined shared paragraph before undo, got: ${beforeUndo.html}`,
     );
 
-    await Bun.sleep(650);
+    await sleep(650);
 
     // Focus Alice's editor and dispatch Mod-Z (Ctrl+Z on Linux headless Chromium) via CDP Input.dispatchKeyEvent!
     await alice.evaluate(`(() => {

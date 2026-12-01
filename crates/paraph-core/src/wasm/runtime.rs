@@ -765,6 +765,18 @@ impl UndoManager {
         self.inner.add_exclude_origin_prefix(prefix);
     }
 
+    #[wasm_bindgen(js_name = recordNewCheckpoint)]
+    pub fn record_new_checkpoint(&self) -> Result<(), JsValue> {
+        let result = self.inner.record_new_checkpoint();
+        self.events.deliver();
+        result.map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = setMergeInterval)]
+    pub fn set_merge_interval(&self, interval_ms: u32) {
+        self.inner.set_merge_interval(i64::from(interval_ms));
+    }
+
     #[wasm_bindgen(js_name = canUndo)]
     pub fn can_undo(&self) -> bool {
         self.inner.can_undo()

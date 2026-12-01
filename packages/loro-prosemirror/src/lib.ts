@@ -338,6 +338,23 @@ export function updateLoroToPmState(
   }
 }
 
+export function getSuggestionBlock(value: unknown) {
+  if (!value || typeof value !== "object" || !("id" in value) ||
+      !("authorId" in value) || !("op" in value)) return null;
+  const { id, authorId, op } = value;
+  if (typeof id !== "string" || typeof authorId !== "string") return null;
+  switch (op) {
+    case "insert":
+    case "split":
+    case "delete":
+    case "join":
+    case "attr":
+      return { id, authorId, op };
+    default:
+      return null;
+  }
+}
+
 export function createNodeFromLoroObj(
   schema: Schema,
   obj: LoroNode,

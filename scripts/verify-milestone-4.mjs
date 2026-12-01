@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -334,7 +335,7 @@ async function main() {
       return fetch(path, options);
     };
   })()`);
-  await Bun.sleep(550);
+  await sleep(550);
   await deleteCommentedParagraph(owner);
   for (const session of [owner, commenter]) {
     await waitFor(session, "unanchored quote after paragraph deletion", `document.querySelector('[data-testid="unanchored-comments"] ${card(threadId)}')?.textContent.includes("Original text deleted")

@@ -2,14 +2,22 @@
 import { Check, ChevronLeft, ChevronRight, X } from "lucide-vue-next";
 import { computed } from "vue";
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
+import { useSuggestionsStore } from "../stores/suggestions";
+import SuggestionCard from "./SuggestionCard.vue";
 import CommentCard from "./CommentCard.vue";
 import CommentBody from "./CommentBody.vue";
 
-defineProps<{ mobile: boolean; canComment: boolean }>();
+defineProps<{ mobile: boolean; canComment: boolean; canReply: boolean }>();
 const emit = defineEmits<{ focus: [id: string] }>();
 const comments = useCommentsStore();
 const inspecting = computed(() => comments.activeId ? comments.threads.get(comments.activeId) : undefined);
-const activeIndex = computed(() => comments.open.findIndex((thread) => thread.id === comments.activeId));
+const suggestions = useSuggestionsStore();
+const activeSuggestion = computed(() => suggestions.byId.get(suggestions.activeId ?? ""));
+const cards = computed(() => [
+  ...(suggestions.visible ? suggestions.openSuggestions.map(({ id }) => id) : []),
+  ...comments.open.map(({ id }) => id),
+]);
+const activeIndex = computed(() => cards.value.indexOf(comments.activeId ?? ""));
 const isDraft = computed(() => comments.activeId === DRAFT_COMMENT_ID && comments.draftAnchor !== null);
 const drawerThread = computed(() => inspecting.value?.status === "resolved" ? inspecting.value : undefined);
 
@@ -19,8 +27,8 @@ function goTo(id: string) {
 }
 
 function step(delta: number) {
-  const target = comments.open[activeIndex.value + delta];
-  if (target) emit("focus", target.id);
+  const target = cards.value[activeIndex.value + delta];
+  if (target) emit("focus", target);
 }
 </script>
 
@@ -50,13 +58,25 @@ function step(delta: number) {
     </div>
   </aside>
   <aside
-    v-if="mobile && comments.sheetOpen && (isDraft || inspecting?.status === 'open') && !comments.drawerOpen"
+    v-if="mobile && comments.sheetOpen && (isDraft || activeSuggestion || inspecting?.status === 'open') && !comments.drawerOpen"
     class="mob-sheet"
-    aria-label="Comment inspector"
+    aria-label="Margin card inspector"
     data-testid="comment-sheet"
   >
     <div class="sheet-handle" aria-hidden="true" />
+    <template v-if="activeSuggestion">
+      <header class="comment-panel-header">
+        <span>Suggestion · {{ activeIndex + 1 }} of {{ cards.length }}</span>
+        <div class="comment-inspector-actions">
+          <button type="button" class="btn btn-icon" aria-label="Previous card" :disabled="activeIndex <= 0" @click="step(-1)"><ChevronLeft :size="15" /></button>
+          <button type="button" class="btn btn-icon" aria-label="Next card" :disabled="activeIndex >= cards.length - 1" @click="step(1)"><ChevronRight :size="15" /></button>
+          <button type="button" class="btn btn-icon" aria-label="Collapse suggestions" @click="comments.sheetOpen = false"><X :size="15" /></button>
+        </div>
+      </header>
+      <SuggestionCard :key="activeSuggestion.id" :suggestion="activeSuggestion" :can-comment="canReply" mobile />
+    </template>
     <CommentCard
+      v-else
       :key="comments.activeId ?? ''"
       :thread="isDraft ? undefined : inspecting"
       :focused="true"
@@ -65,12 +85,12 @@ function step(delta: number) {
     >
       <template #header="{ changeStatus, busy }">
         <header class="comment-panel-header">
-          <span v-if="!isDraft">Comment · {{ activeIndex + 1 }} of {{ comments.open.length }}</span>
+          <span v-if="!isDraft">Comment · {{ activeIndex + 1 }} of {{ cards.length }}</span>
           <span v-else>New comment</span>
           <div class="comment-inspector-actions">
             <div class="comment-stepper">
               <button type="button" class="btn btn-icon" aria-label="Previous comment" :disabled="isDraft || activeIndex <= 0" @click="step(-1)"><ChevronLeft :size="15" /></button>
-              <button type="button" class="btn btn-icon" aria-label="Next comment" :disabled="isDraft || activeIndex >= comments.open.length - 1" @click="step(1)"><ChevronRight :size="15" /></button>
+              <button type="button" class="btn btn-icon" aria-label="Next comment" :disabled="isDraft || activeIndex >= cards.length - 1" @click="step(1)"><ChevronRight :size="15" /></button>
             </div>
             <button v-if="!isDraft && canComment" type="button" class="btn" data-testid="resolve-comment" :disabled="busy" @click="changeStatus">Resolve</button>
             <button type="button" class="btn btn-icon" aria-label="Collapse comments" data-testid="collapse-comment-sheet" @click="comments.sheetOpen = false"><X :size="15" /></button>

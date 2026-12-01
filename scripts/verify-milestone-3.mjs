@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -12,7 +13,7 @@ import initParaphCore, {
   LoroText,
 } from "../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core.js";
 
-const REPO_ROOT = resolve(import.meta.dir, "..");
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
 
 const MSG_SYNC = 0x00;
@@ -56,13 +57,14 @@ function cleanup() {
       }
     }
   }
+  const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + 1500;
   while (Date.now() < deadline) {
     const alive = [...trackedChildren].some((c) => c.exitCode === null);
     if (!alive) {
       break;
     }
-    Bun.sleepSync(40);
+    Atomics.wait(sleepBuffer, 0, 0, 40);
   }
   for (const child of trackedChildren) {
     if (child.exitCode === null) {
@@ -109,7 +111,7 @@ async function pollUntil(label, fn, timeoutMs = 15_000, intervalMs = 50) {
     } catch (err) {
       lastError = err;
     }
-    await Bun.sleep(intervalMs);
+    await sleep(intervalMs);
   }
   const detail = lastError ? ` (${lastError.message ?? String(lastError)})` : "";
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}${detail}`);
@@ -1289,7 +1291,7 @@ async function main() {
       `expected ERR_READ_ONLY on forged View write, got ${JSON.stringify(forgeRes.errorAuth)}`,
     );
 
-    await Bun.sleep(200);
+    await sleep(200);
     const htmlAfterForgeA = await browserA.session.evaluate(`window.__PARAPH_TEST_HOOK__.getHtml()`);
     const htmlAfterForgeB = await browserB.session.evaluate(`window.__PARAPH_TEST_HOOK__.getHtml()`);
     assert(
