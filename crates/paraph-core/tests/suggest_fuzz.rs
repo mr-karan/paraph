@@ -1128,3 +1128,94 @@ fn malformed_unicode_format_label_returns_schema_error() {
     let error = extract_open_suggestions(&doc).unwrap_err();
     assert!(error.to_string().contains("suggestionFormat:fmt:é"));
 }
+
+#[test]
+#[ignore = "manual dev-profile performance measurements"]
+fn bench_server_core() {
+    use std::time::Instant;
+
+    fn measure(name: &str, count: usize, mut run: impl FnMut() -> std::time::Duration) {
+        let mut times: Vec<_> = (0..count).map(|_| run().as_secs_f64() * 1000.0).collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{name} p50={:.3} p95={:.3} max={:.3} ms",
+            times[count.div_ceil(2) - 1],
+            times[(count * 95).div_ceil(100) - 1],
+            times[count - 1]
+        );
+    }
+
+    let reviewer = actor("Bench");
+    for n in [50, 200] {
+        let doc = document(&[paragraph(&"a".repeat(10_000))]);
+        let cid = text(&doc, 0);
+        let peer = doc.fork();
+        configure_loro_styles(&peer);
+        for i in 0..n {
+            let pos = 2 * i;
+            build_suggest_text_edit(
+                &peer,
+                &cid,
+                pos..pos,
+                "x",
+                &reviewer,
+                &format!("bench_{i}"),
+                &SuggestCoalesceContext::fresh(i as i64),
+            )
+            .unwrap();
+        }
+        let delta = build_suggest_text_edit(
+            &peer.fork(),
+            &cid,
+            9999..9999,
+            "y",
+            &reviewer,
+            "bench_next",
+            &SuggestCoalesceContext::fresh(1000),
+        )
+        .unwrap();
+        measure(&format!("validate_suggest_update {n}"), 21, || {
+            let start = Instant::now();
+            let validated = validate_suggest_update(
+                &peer,
+                &mut None,
+                &delta.update_bytes,
+                &reviewer,
+                MAX_BYTES,
+            )
+            .unwrap();
+            let elapsed = start.elapsed();
+            assert!(validated.touched_suggestion_ids.contains(&delta.sug_id));
+            elapsed
+        });
+        measure(&format!("extract {n}"), 21, || {
+            let start = Instant::now();
+            assert_eq!(extract_open_suggestions(&peer).unwrap().len(), n);
+            start.elapsed()
+        });
+        measure(&format!("schema {n}"), 21, || {
+            let start = Instant::now();
+            validate_doc_schema(&peer).unwrap();
+            start.elapsed()
+        });
+        measure(&format!("markdown {n}"), 21, || {
+            let start = Instant::now();
+            assert_eq!(markdown(&peer).trim_end().len(), 10_000);
+            start.elapsed()
+        });
+        for (name, resolve) in [
+            ("accept", accept_all_suggestions as fn(&LoroDoc) -> _),
+            ("reject", reject_all_suggestions),
+        ] {
+            measure(&format!("{name} {n}"), 5, || {
+                let trial = peer.fork();
+                let start = Instant::now();
+                let result = resolve(&trial).unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!(result.resolutions.len(), n);
+                assert!(result.skipped.is_empty());
+                elapsed
+            });
+        }
+    }
+}

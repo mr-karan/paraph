@@ -378,10 +378,14 @@ pub fn extract_open_suggestions(doc: &LoroDoc) -> Result<Vec<SuggestionSummary>,
     validate_doc_schema(doc)?;
     let index = collect(doc);
     let children = child_index(&index);
-    let mut ordered: Vec<_> = index.iter().collect();
-    ordered.sort_unstable_by_key(|(_, open)| open.ordinal);
+    // register assigns consecutive ordinals in document order.
+    let mut ordered = vec![None; index.len()];
+    for (id, open) in &index {
+        ordered[open.ordinal] = Some((id, open));
+    }
     Ok(ordered
         .into_iter()
+        .flatten()
         .map(|(id, open)| {
             let (kind, summary_text, block_count) = open.description();
             let created_at = match &open.meta {
@@ -752,6 +756,71 @@ fn finish_resolution(doc: &LoroDoc) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn plan_bulk(
+    trial: &LoroDoc,
+    decision: Decision,
+    isolate_failures: bool,
+) -> Result<(Vec<String>, Vec<SkippedResolution>), CoreError> {
+    let mut index = collect(trial);
+    let mut skipped = Vec::new();
+    let mut applied = Vec::new();
+    let mut failed = BTreeSet::new();
+    loop {
+        let children = child_index(&index);
+        let next = index
+            .iter()
+            .filter(|(id, _)| !failed.contains(*id))
+            .filter(|(id, open)| match decision {
+                Decision::Accept => children
+                    .get(id.as_str())
+                    .is_none_or(|children| children.iter().all(|child| failed.contains(*child))),
+                Decision::Reject => open
+                    .parents
+                    .iter()
+                    .all(|parent| !index.contains_key(parent) || failed.contains(parent)),
+            })
+            .min_by_key(|(_, open)| open.ordinal);
+        let Some((id, _)) = next else {
+            for id in index.keys().filter(|id| !failed.contains(*id)) {
+                skipped.push(SkippedResolution {
+                    sug_id: id.clone(),
+                    reason: "suggestions have cyclic parent links".into(),
+                });
+            }
+            break;
+        };
+        let check = |candidate: &LoroDoc| {
+            resolve_one(candidate, &index, id, decision)?;
+            finish_resolution(candidate)
+        };
+        let result = if isolate_failures {
+            let candidate = trial.fork();
+            configure_loro_styles(&candidate);
+            check(&candidate)
+        } else {
+            check(trial)
+        };
+        match result {
+            Ok(()) => {
+                if isolate_failures {
+                    check(trial)?;
+                }
+                applied.push(id.clone());
+                index = collect(trial);
+            }
+            Err(error) if !isolate_failures => return Err(error),
+            Err(error) => {
+                failed.insert(id.clone());
+                skipped.push(SkippedResolution {
+                    sug_id: id.clone(),
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok((applied, skipped))
+}
+
 fn resolve(
     doc: &LoroDoc,
     id: Option<&str>,
@@ -768,60 +837,21 @@ fn resolve(
     }
     let trial = doc.fork();
     configure_loro_styles(&trial);
-    let mut index = collect(&trial);
-    let mut skipped = Vec::new();
-    let mut applied = Vec::new();
-    if let Some(id) = id {
-        resolve_one(&trial, &index, id, decision)?;
+    let (applied, skipped) = if let Some(id) = id {
+        resolve_one(&trial, &collect(&trial), id, decision)?;
         finish_resolution(&trial)?;
-        applied.push(id.to_owned());
+        (vec![id.to_owned()], Vec::new())
     } else {
-        let mut failed = BTreeSet::new();
-        loop {
-            let children = child_index(&index);
-            let next = index
-                .iter()
-                .filter(|(id, _)| !failed.contains(*id))
-                .filter(|(id, open)| match decision {
-                    Decision::Accept => children.get(id.as_str()).is_none_or(|children| {
-                        children.iter().all(|child| failed.contains(*child))
-                    }),
-                    Decision::Reject => open
-                        .parents
-                        .iter()
-                        .all(|parent| !index.contains_key(parent) || failed.contains(parent)),
-                })
-                .min_by_key(|(_, open)| open.ordinal);
-            let Some((id, _)) = next else {
-                for id in index.keys().filter(|id| !failed.contains(*id)) {
-                    skipped.push(SkippedResolution {
-                        sug_id: id.clone(),
-                        reason: "suggestions have cyclic parent links".into(),
-                    });
-                }
-                break;
-            };
-            let candidate = trial.fork();
-            configure_loro_styles(&candidate);
-            match resolve_one(&candidate, &index, id, decision)
-                .and_then(|_| finish_resolution(&candidate))
-            {
-                Ok(()) => {
-                    resolve_one(&trial, &index, id, decision)?;
-                    finish_resolution(&trial)?;
-                    applied.push(id.clone());
-                    index = collect(&trial);
-                }
-                Err(error) => {
-                    failed.insert(id.clone());
-                    skipped.push(SkippedResolution {
-                        sug_id: id.clone(),
-                        reason: error.to_string(),
-                    });
-                }
+        match plan_bulk(&trial, decision, false) {
+            Ok(plan) => plan,
+            Err(_) => {
+                // A failed edit can leave its trial partially changed. Retry from the original.
+                let retry = doc.fork();
+                configure_loro_styles(&retry);
+                plan_bulk(&retry, decision, true)?
             }
         }
-    }
+    };
     configure_loro_styles(doc);
     let mut resolutions = Vec::new();
     for id in applied {

@@ -1,5 +1,6 @@
 mod acl;
 mod approvals;
+mod assets;
 mod attachments;
 mod auth;
 mod comments;
@@ -14,13 +15,12 @@ use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use paraph_core::Role;
-use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 use sha2::{Digest, Sha256};
@@ -48,10 +48,6 @@ const AUTH_RATE_LIMIT_MAX_ATTEMPTS: usize = 10;
 const AUTH_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const AUTH_RATE_LIMIT_MAX_KEYS: usize = 4096;
 const OIDC_LOGIN_RATE_LIMIT_MAX_ATTEMPTS: usize = 30;
-
-#[derive(Embed)]
-#[folder = "../../web/dist"]
-struct WebAssets;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -151,6 +147,7 @@ pub fn build_app(config: Config, store: DbStore) -> (Router, RoomHub) {
 }
 
 pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> Router {
+    assets::initialize();
     let csp_header = build_csp_header(&config.app.public_url);
     let cookie_policy = CookiePolicy::from_public_url(&config.app.public_url);
     let trusted_proxies = Arc::new(
@@ -271,7 +268,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             post(export::import_markdown).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
-        .fallback(spa_static_handler)
+        .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             request_context_middleware,
@@ -1153,70 +1150,6 @@ async fn run_peer_ws_loop(
     }
 
     room.leave(conn_id).await;
-}
-
-async fn spa_static_handler(uri: Uri) -> Response {
-    let raw_path = uri.path().trim_start_matches('/');
-
-    if raw_path.starts_with("api/") || raw_path == "api" {
-        return error_response(
-            StatusCode::NOT_FOUND,
-            "NOT_FOUND",
-            format!("unknown API route '{}'", uri.path()),
-        );
-    }
-
-    let lookup = if raw_path.is_empty() {
-        "index.html"
-    } else {
-        raw_path
-    };
-
-    if let Some(asset) = WebAssets::get(lookup) {
-        let mime = content_type_for_path(lookup);
-        return (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, HeaderValue::from_static(mime))],
-            asset.data.into_owned(),
-        )
-            .into_response();
-    }
-
-    // SPA client-router fallback for extensionless paths such as /d/{slug}.
-    let last_segment = lookup.rsplit('/').next().unwrap_or(lookup);
-    if !last_segment.contains('.') {
-        if let Some(index) = WebAssets::get("index.html") {
-            return (
-                StatusCode::OK,
-                [(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("text/html; charset=utf-8"),
-                )],
-                index.data.into_owned(),
-            )
-                .into_response();
-        }
-    }
-
-    (StatusCode::NOT_FOUND, "404 Not Found").into_response()
-}
-
-fn content_type_for_path(path: &str) -> &'static str {
-    let ext = path.rsplit('.').next().unwrap_or("");
-    match ext {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "application/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "wasm" => "application/wasm",
-        "svg" => "image/svg+xml",
-        "json" | "map" => "application/json; charset=utf-8",
-        "woff2" => "font/woff2",
-        "woff" => "font/woff",
-        "png" => "image/png",
-        "ico" => "image/x-icon",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
 }
 
 fn deterministic_color_slot(name: &str) -> u8 {
