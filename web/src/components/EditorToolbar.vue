@@ -9,6 +9,7 @@ import {
   Heading1,
   Heading2,
   Italic,
+  ImagePlus,
   Link2,
   List,
   ListOrdered,
@@ -31,10 +32,14 @@ const props = defineProps<{
   editor: Editor | undefined;
   canAddComment: boolean;
   hasCommentSelection: boolean;
+  markdown: boolean;
+  canUploadImage: boolean;
 }>();
 
 const emit = defineEmits<{
   addComment: [];
+  selectSurface: [markdown: boolean];
+  addImage: [];
   selectMode: [mode: EditorInteractionMode];
   suggestBlock: [type: WasmBlockConversion, attrs: WasmNodeAttrs];
   suggestFormat: [markType: "bold" | "italic" | "strike" | "code"];
@@ -196,8 +201,8 @@ function setBlockStyle(event: Event): void {
 </script>
 
 <template>
-  <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
-    <div class="tool-group formatting-tools">
+  <div class="editor-toolbar" :class="{ 'source-toolbar': markdown }" role="toolbar" aria-label="Formatting">
+    <div v-if="!markdown" class="tool-group formatting-tools">
       <button
         v-if="canAddComment"
         type="button"
@@ -292,6 +297,15 @@ function setBlockStyle(event: Event): void {
       >
         <Code :size="13" />
       </button>
+      <button
+        type="button"
+        class="tool-btn"
+        aria-label="Insert image"
+        title="Insert image"
+        :disabled="!canUploadImage"
+        @mousedown.prevent
+        @click="emit('addImage')"
+      ><ImagePlus :size="15" /></button>
       <PopoverRoot :open="linkOpen" @update:open="openLinkEditor">
         <PopoverTrigger as-child>
           <button
@@ -398,7 +412,19 @@ function setBlockStyle(event: Event): void {
       </button>
     </div>
 
-    <div class="tool-group">
+    <div class="tool-group surface-tools">
+      <div class="seg-group surface-toggle" role="group" aria-label="Editor surface">
+        <button
+          v-for="surface in ['Rich', 'Markdown']"
+          :key="surface"
+          type="button"
+          class="seg-btn"
+          :class="{ active: markdown === (surface === 'Markdown') }"
+          :aria-pressed="markdown === (surface === 'Markdown')"
+          :disabled="!session.isHydrated || isDocLocked"
+          @click="emit('selectSurface', surface === 'Markdown')"
+        >{{ surface }}</button>
+      </div>
       <button
         v-if="session.mode === 'viewing' && suggestions.openSuggestions.length"
         type="button" class="btn btn-ghost btn-sm show-suggestions"

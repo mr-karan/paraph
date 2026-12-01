@@ -25,30 +25,25 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import type { ContainerID, LoroDoc, Subscription } from "loro-prosemirror/wasm";
+import type { LoroDoc, MarkdownWriteMode, ResolvedCommentSpan, Subscription, UndoManager } from "loro-prosemirror/wasm";
+import { suggestionId } from "../editor/editor-suggestions";
 import type { WasmVerifiedActor } from "../wasm/bridge";
 
 type Projection = ReturnType<LoroDoc["projectMarkdownWithBadges"]>;
 type LineBadge = Projection["lineBadges"][number];
-type ResolvedCommentSpan = {
-  commentId: string;
-  containerId: ContainerID;
-  startUtf16: number;
-  endUtf16: number;
-  authorName: string;
-  bodyPreview: string;
-};
-
 const props = defineProps<{
   loroDoc: LoroDoc;
   actor: WasmVerifiedActor;
-  comments?: readonly ResolvedCommentSpan[];
+  mode: "edit" | "suggest" | "readOnly";
+  comments: readonly ResolvedCommentSpan[];
+  undoManager?: UndoManager;
 }>();
 const emit = defineEmits<{ error: [error: unknown] }>();
 
 const host = ref<HTMLElement>();
 const critic = ref(false);
-const error = ref("");
+const dirty = ref(false);
+const saveError = ref("");
 const access = new Compartment();
 const remoteChange = Annotation.define<boolean>();
 const setBadges = StateEffect.define<RangeSet<GutterMarker>>();
@@ -67,12 +62,12 @@ let activeDoc: LoroDoc | undefined;
 let subscription: Subscription | undefined;
 let projected: Text;
 let overlay: ChangeSet;
-let dirty = false;
+let undoGroup: UndoManager | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let refreshQueued = false;
 
 function canEdit() {
-  return props.actor.role === "edit" || props.actor.role === "owner";
+  return props.mode !== "readOnly" && !critic.value;
 }
 
 class ReviewBadge extends GutterMarker {
@@ -197,11 +192,10 @@ function projectionChanges(old: Text, replacement: Text): ChangeSet {
 }
 
 function project(doc: LoroDoc): Projection {
-  return doc.projectMarkdownWithBadges(critic.value, JSON.stringify(props.comments ?? []));
+  return doc.projectMarkdownWithBadges(critic.value, JSON.stringify(props.comments));
 }
 
 function showError(cause: unknown) {
-  error.value = cause instanceof Error ? cause.message : String(cause);
   emit("error", cause);
 }
 
@@ -235,33 +229,77 @@ function queueRefresh() {
   });
 }
 
-function flush() {
+function flush(): boolean {
   clearTimeout(timer);
-  if (!dirty || !view || !activeDoc || !canEdit()) return;
+  if (!dirty.value) return true;
+  if (!view || !activeDoc || !canEdit()) return false;
   refresh();
   const source = view.state.doc;
   try {
-    activeDoc.applyRawMarkdownEdit(
-      source.toString(),
-      JSON.stringify({ type: "directEdit" }),
-      JSON.stringify(props.actor),
-    );
+    const mode: MarkdownWriteMode = props.mode === "suggest"
+      ? { type: "asSuggestion", sugId: suggestionId(), nowMs: Date.now() }
+      : { type: "directEdit" };
+    if (!undoGroup && props.undoManager) {
+      props.undoManager.startGroup();
+      undoGroup = props.undoManager;
+    }
+    activeDoc.applyRawMarkdownEdit(source.toString(), JSON.stringify(mode), JSON.stringify(props.actor));
+    dirty.value = false;
+    saveError.value = "";
+    if (mode.type === "asSuggestion") {
+      resetDraft();
+      return true;
+    }
     const result = project(activeDoc);
     projected = view.state.toText(result.markdown);
     // Keep syntax the user is still typing even when the parsed GFM canonicalizes it.
     overlay = projectionChanges(projected, source);
-    dirty = false;
-    error.value = "";
     view.dispatch({ effects: setBadges.of(createBadgeMarkers(result.lineBadges)) });
+    return true;
   } catch (cause) {
-    showError(cause);
+    if (dirty.value) saveError.value = cause instanceof Error ? cause.message : String(cause);
+    else showError(cause);
+    return false;
   }
 }
 
+function finishEditing(): boolean {
+  const saved = flush();
+  endUndoGroup();
+  return saved;
+}
+
+function endUndoGroup() {
+  undoGroup?.endGroup();
+  undoGroup = undefined;
+}
+
+function resetDraft() {
+  clearTimeout(timer);
+  saveError.value = "";
+  if (!view) return;
+  const changes = overlay.invert(projected);
+  overlay = ChangeSet.empty(projected.length);
+  dirty.value = false;
+  view.dispatch({
+    changes,
+    annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)],
+  });
+  queueRefresh();
+}
+
+function discardDraft() {
+  resetDraft();
+  endUndoGroup();
+  view?.focus();
+}
+
 function editAccess() {
-  const editable = canEdit() && !critic.value;
+  const editable = canEdit();
   return [EditorState.readOnly.of(!editable), EditorView.editable.of(editable)];
 }
+
+defineExpose({ dirty, finishEditing, dispose: destroy, focus: () => view?.focus() });
 
 function mount() {
   if (!host.value) return;
@@ -295,14 +333,18 @@ function mount() {
           EditorView.contentAttributes.of({ "aria-label": "Markdown source", spellcheck: "false" }),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           access.of(editAccess()),
-          EditorView.domEventHandlers({ blur: () => { queueMicrotask(flush); } }),
+          EditorView.domEventHandlers({
+            blur: () => {
+              if (props.mode === "edit") queueMicrotask(finishEditing);
+            },
+          }),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged ||
               update.transactions.every((transaction) => transaction.annotation(remoteChange) === true)) return;
             overlay = overlay.compose(update.changes);
-            dirty = true;
+            dirty.value = true;
             clearTimeout(timer);
-            timer = setTimeout(flush, 300);
+            if (props.mode === "edit") timer = setTimeout(flush, 300);
           }),
         ],
       }),
@@ -314,13 +356,15 @@ function mount() {
 }
 
 function destroy() {
-  flush();
+  clearTimeout(timer);
+  endUndoGroup();
+  saveError.value = "";
   subscription?.unsubscribe();
   subscription = undefined;
   view?.destroy();
   view = undefined;
   activeDoc = undefined;
-  dirty = false;
+  dirty.value = false;
 }
 
 onMounted(mount);
@@ -329,23 +373,17 @@ watch(() => props.loroDoc, () => {
   destroy();
   mount();
 });
-watch(() => props.comments, queueRefresh, { deep: true });
-watch([() => props.actor.role, critic], () => {
-  if (!view) return;
-  if (canEdit()) {
-    critic.value = false;
-  } else if (!overlay.empty) {
-    const changes = overlay.invert(projected);
-    overlay = ChangeSet.empty(projected.length);
-    if (dirty) showError(new Error("Editing access changed before the pending Markdown could be saved"));
-    dirty = false;
-    view.dispatch({
-      changes,
-      annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)],
-    });
-  }
-  view.dispatch({ effects: access.reconfigure(editAccess()) });
-  queueRefresh();
+watch(() => props.comments, queueRefresh);
+watch(() => props.mode, () => {
+  if (dirty.value) showError(new Error("Editing access changed before the pending Markdown could be saved"));
+  endUndoGroup();
+  resetDraft();
+  view?.dispatch({ effects: access.reconfigure(editAccess()) });
+});
+watch(critic, () => {
+  resetDraft();
+  view?.dispatch({ effects: access.reconfigure(editAccess()) });
+  refresh();
 });
 </script>
 
@@ -353,13 +391,18 @@ watch([() => props.actor.role, critic], () => {
   <section class="raw-markdown" aria-label="Raw Markdown">
     <header>
       <strong>Raw Markdown</strong>
-      <label v-if="!canEdit()">
-        <input v-model="critic" type="checkbox" />
+      <label>
+        <input v-model="critic" type="checkbox" :disabled="dirty" />
         CriticMarkup preview
       </label>
+      <button v-if="mode === 'suggest' && !critic" class="btn btn-sm" type="button" :disabled="!dirty" @mousedown.prevent @click="finishEditing">Suggest changes</button>
+      <div v-if="dirty" class="source-draft" :class="{ 'source-draft-error': saveError }">
+        <span v-if="saveError" role="alert">Could not save Markdown. {{ saveError }}</span>
+        <button type="button" class="btn btn-sm" data-testid="discard-markdown"
+          @mousedown.prevent @click="discardDraft">Discard changes</button>
+      </div>
       <span class="source-format">UTF-8 · GFM</span>
     </header>
-    <p v-if="error" class="source-error" role="alert">{{ error }}</p>
     <div ref="host" class="source-editor" />
   </section>
 </template>
@@ -412,5 +455,4 @@ watch([() => props.actor.role, critic], () => {
 }
 .source-editor :deep(.source-badge-comment) { color: var(--comment-fg); background: var(--comment-bg); }
 .source-editor :deep(.source-badge-suggestion) { color: var(--accent); background: var(--accent-tint); }
-.source-error { padding-inline: 16px; }
 </style>

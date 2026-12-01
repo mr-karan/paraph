@@ -206,7 +206,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   return {
     openSuggestions, byId, visible, activeId, hoveredId, showInViewing, toast, canReview, canWithdraw,
     authorColors, authorSlot, rememberPeers, canUndoDecision, undoDecision, dismissToast,
-    attach, refresh, reset, showError, step, anchor: (id: string) => anchorFor?.(id) ?? null,
+    attach, refresh, reset, notify, showError, step, anchor: (id: string) => anchorFor?.(id) ?? null,
     accept: (id: string) => decision("accept", id), reject: (id: string) => decision("reject", id),
     withdraw, acceptAll: () => decision("accept"), rejectAll: () => decision("reject"),
   };

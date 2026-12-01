@@ -1,3 +1,4 @@
+import { ParaphImage, type ImageUploadOptions } from "./image-upload";
 import { Extension, Mark as TiptapMark, mergeAttributes } from "@tiptap/core";
 import Blockquote from "@tiptap/extension-blockquote";
 import Bold from "@tiptap/extension-bold";
@@ -750,6 +751,7 @@ const SuggestionBlockAttributes = Extension.create<SuggestionColorOptions>({
 export function createParaphEditorExtensions(
   doc: LoroDocType,
   ephemeralStore: CursorEphemeralStore,
+  imageUpload: ImageUploadOptions,
   suggestController?: SuggestModeController,
   resolveAuthorSlot: (authorId: string) => string = authorSlotFromId,
 ) {
@@ -757,6 +759,7 @@ export function createParaphEditorExtensions(
     Document,
     Paragraph,
     Text,
+    ParaphImage.configure(imageUpload),
     Heading.configure({ levels: [1, 2, 3, 4, 5, 6] }),
     Bold,
     Italic,

@@ -7,9 +7,15 @@ import { useRoute } from "vue-router";
 import { ApiClientError, refreshCommentAnchor, type CommentAnchorUpdate } from "../api/client";
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
 import { useDocSessionStore } from "../stores/session";
+import { useSuggestionsStore } from "../stores/suggestions";
 
-export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined>>, canvas: ShallowRef<HTMLElement | null>) {
+export function useEditorComments(
+  editor: Readonly<ShallowRef<Editor | undefined>>,
+  canvas: ShallowRef<HTMLElement | null>,
+  prepareFocus: () => boolean,
+) {
   const comments = useCommentsStore();
+  const suggestions = useSuggestionsStore();
   const session = useDocSessionStore();
   const route = useRoute();
   const mobileQuery = matchMedia("(width < 768px)");
@@ -191,15 +197,21 @@ export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined
 
   function focusThread(id: string) {
     const thread = comments.threads.get(id);
-    if (!thread || thread.suggestionId != null) return;
-    activate(id);
-    if (thread.status === "resolved") comments.drawerOpen = true;
+    if (!thread) return false;
+    const suggestionId = thread.suggestionId;
+    if (suggestionId && !suggestions.byId.has(suggestionId)) return false;
+    if (!prepareFocus()) return false;
+    if (suggestionId && !suggestions.visible) suggestions.showInViewing = true;
+    const cardId = suggestionId ?? id;
+    activate(cardId);
+    if (!suggestionId && thread.status === "resolved") comments.drawerOpen = true;
     if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = requestAnimationFrame(() => {
         scrollFrame = null;
-        const span = canvas.value?.querySelector(`[data-comment-id="${CSS.escape(id)}"]`);
-        const card = document.querySelector(`[data-card-id="${CSS.escape(id)}"]`);
+        const anchor = suggestionId ? "data-suggestion-id" : "data-comment-id";
+        const span = canvas.value?.querySelector(`[${anchor}="${CSS.escape(cardId)}"]`);
+        const card = document.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`);
         (span ?? card)?.scrollIntoView({ block: "center" });
         for (const element of [span, card]) {
           if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -209,6 +221,7 @@ export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined
         }
       });
     });
+    return true;
   }
 
   function reset() {
@@ -241,13 +254,16 @@ export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined
 
   watch(() => [session.isHydrated, session.canEditRole], syncAnchorUpdates);
   watch(() => [editor.value, comments.highlights], updateDecorations, { flush: "post" });
-  watch(() => [route.hash, comments.threads, comments.ranges], () => {
+  watch(() => [route.hash, comments.threads, comments.ranges, suggestions.byId], () => {
     if (!route.hash) visitedHash = "";
     const id = route.hash.match(/^#thread-([\w-]+)$/)?.[1];
-    if (!id || visitedHash === id || !comments.threads.has(id)) return;
-    if (comments.threads.get(id)?.status === "open" && !comments.ranges.has(id)) return;
-    visitedHash = id;
-    focusThread(id);
+    if (!id || visitedHash === id) return;
+    const thread = comments.threads.get(id);
+    if (!thread) return;
+    if (thread.suggestionId) {
+      if (!suggestions.byId.has(thread.suggestionId)) return;
+    } else if (thread.status === "open" && !comments.ranges.has(id)) return;
+    if (focusThread(id)) visitedHash = id;
   }, { flush: "post" });
 
   onMounted(() => {

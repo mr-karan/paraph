@@ -329,7 +329,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
             Some(&json!({
                 "anchorOrphaned": false,
                 "startCursor": encode_cursor(2, Side::Right),
-                "endCursor": encode_cursor(10, Side::Left),
+                "endCursor": encode_cursor(9, Side::Left),
             })),
         )
         .await,

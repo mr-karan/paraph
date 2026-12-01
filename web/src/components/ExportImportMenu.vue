@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ArrowDownUp } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
 import type { DocRole } from "loro-prosemirror";
 import {
@@ -87,7 +88,10 @@ function focusTrigger(event: Event) {
 <template>
   <DropdownMenuRoot>
     <DropdownMenuTrigger as-child>
-      <button ref="trigger" type="button" class="btn btn-sm">Export / Import</button>
+      <button ref="trigger" type="button" class="btn btn-ghost btn-sm export-trigger" aria-label="Export or import document">
+        <ArrowDownUp :size="14" />
+        <span>Export / Import</span>
+      </button>
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
       <DropdownMenuContent

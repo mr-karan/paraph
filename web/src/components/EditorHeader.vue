@@ -4,10 +4,12 @@ import { Ellipsis, MessageSquare, LogOut, Moon, Share2, Sun, Wifi, WifiOff } fro
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { ApiClientError } from "../api/client";
+import { ApiClientError, type MarkdownDiffStats } from "../api/client";
 import { useCommentsStore } from "../stores/comments";
 import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
+import { paletteShortcut, usePaletteStore } from "../stores/palette";
+import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
 
 defineProps<{ mobile: boolean }>();
@@ -15,12 +17,14 @@ defineProps<{ mobile: boolean }>();
 const emit = defineEmits<{
   toggleOffline: [];
   openShare: [];
+  imported: [stats: MarkdownDiffStats];
 }>();
 
 const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
 const comments = useCommentsStore();
+const palette = usePaletteStore();
 
 const utilitiesOpen = ref(false);
 const signingOut = ref<boolean>(false);
@@ -151,6 +155,24 @@ const statusLabel = computed(() => {
         <span class="header-action-label">Comments</span>
         <span class="count-pill" aria-hidden="true">{{ comments.open.length }}</span>
       </button>
+
+      <button
+        v-if="palette.available"
+        type="button"
+        class="btn btn-ghost palette-trigger"
+        aria-label="Open command palette"
+        aria-keyshortcuts="Control+K Meta+K"
+        data-testid="open-command-palette"
+        @click="palette.show($event.currentTarget)"
+      ><kbd>{{ paletteShortcut }}</kbd></button>
+
+      <ExportImportMenu
+        v-if="session.docUuid && !session.docTrashed && !session.accessRevoked && !session.accessDenied"
+        :key="session.docUuid"
+        :doc-id="session.docUuid"
+        :role="session.role"
+        @imported="emit('imported', $event)"
+      />
 
       <PopoverRoot v-model:open="utilitiesOpen">
         <PopoverTrigger v-if="mobile" as-child>

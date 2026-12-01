@@ -1,7 +1,7 @@
 pub(crate) mod zip;
 
 use argon2::password_hash::Encoding;
-use loro::cursor::Cursor;
+use loro::cursor::{Cursor, Side};
 use loro::{Container, ContainerTrait, ExportMode, LoroDoc, LoroMap, LoroText, ValueOrContainer};
 use paraph_core::{
     configure_loro_styles, init_empty_doc, project_markdown, project_markdown_with_comments,
@@ -140,7 +140,12 @@ fn resolve_boundary(doc: &LoroDoc, encoded: Option<&str>) -> Option<(loro::Conta
         .decode(encoded?.trim_end_matches('='), &mut bytes)
         .ok()?;
     let cursor = Cursor::decode(bytes).ok()?;
-    let pos = doc.get_cursor_pos(&cursor).ok()?.current.pos;
+    let resolved = doc.get_cursor_pos(&cursor).ok()?;
+    // A live left-affine cursor references the character before the boundary.
+    let pos = resolved.current.pos
+        + usize::from(
+            resolved.update.is_none() && cursor.id.is_some() && cursor.side == Side::Left,
+        );
     Some((cursor.container, pos))
 }
 

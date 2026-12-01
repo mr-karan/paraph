@@ -548,3 +548,62 @@ pub fn build_suggest_block_attr(
     }
     .apply(doc, actor, sug_id, now_ms)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        import_prosemirror_json, project_markdown, validate_suggest_update, MarkdownExportMode,
+        Role,
+    };
+
+    #[test]
+    fn cross_block_replacement_round_trips_through_suggest_validation() {
+        let paragraph = |text: &str| {
+            json!({
+                "type": "paragraph", "content": [{"type": "text", "text": text}]
+            })
+        };
+        let before = LoroDoc::new();
+        let pm = json!({"type": "doc", "content": [
+            paragraph("Alpha bravo."),
+            paragraph("Charlie delta."),
+            paragraph("Echo foxtrot."),
+        ]});
+        import_prosemirror_json(&before, &serde_json::to_vec(&pm).unwrap()).unwrap();
+        let after = before.fork();
+        let list = node_children(&after.get_map(ROOT_DOC_KEY)).unwrap();
+        let actor = VerifiedActor {
+            actor_key: "user:bob".to_owned(),
+            display_name: "Bob".to_owned(),
+            role: Role::Suggest,
+        };
+        build_suggest_replace_blocks(
+            &after,
+            &list.id(),
+            0..2,
+            &[paragraph("Alpha new one"), paragraph("new two delta.")],
+            false,
+            &actor,
+            "replacement",
+            1,
+        )
+        .unwrap();
+        let update = after
+            .export(ExportMode::updates(&before.oplog_vv()))
+            .unwrap();
+        let validated =
+            validate_suggest_update(&before, &mut None, &update, &actor, 1_000_000).unwrap();
+        assert_eq!(validated.touched_suggestion_ids, ["replacement"]);
+        before.import(&update).unwrap();
+        let baseline = project_markdown(&before, MarkdownExportMode::AcceptedBaseline)
+            .unwrap()
+            .markdown;
+        assert_eq!(baseline, "Alpha bravo.\n\nCharlie delta.\n\nEcho foxtrot.");
+        crate::accept_suggestion(&before, "replacement").unwrap();
+        let accepted = project_markdown(&before, MarkdownExportMode::AcceptedBaseline)
+            .unwrap()
+            .markdown;
+        assert_eq!(accepted, "Alpha new one\n\nnew two delta.\n\nEcho foxtrot.");
+    }
+}

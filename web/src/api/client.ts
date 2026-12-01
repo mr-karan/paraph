@@ -39,6 +39,7 @@ const IDB_NAME = "paraph_offline_v1";
 const IDB_STORE = "doc_snapshots";
 const IDB_DEBOUNCE_MS = 500;
 const WS_CLOSE_ACCESS_REVOKED = 4401;
+const WS_CLOSE_WRITE_REJECTED = 4403;
 const WS_CLOSE_DOC_TRASHED = 4410;
 
 export interface HealthInfo {
@@ -1276,6 +1277,7 @@ export interface CollabClientCallbacks {
   ) => void;
   onDocEvent?: (event: DocEventMessage) => void;
   onAccessRevoked?: (reason?: string) => void;
+  onWriteRejected?: (reason: string) => void;
 }
 
 export interface ConnectSessionOptions {
@@ -1849,6 +1851,9 @@ export class DocCollabClient {
         }
         this.options.callbacks.onStatusChange("offline");
         return;
+      }
+      if (ev.code === WS_CLOSE_WRITE_REJECTED || ev.code === 1009) {
+        this.options.callbacks.onWriteRejected?.(ev.reason || "The server rejected a change");
       }
       if (this.simulateOffline) {
         this.options.callbacks.onStatusChange("offline");

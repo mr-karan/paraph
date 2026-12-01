@@ -12,6 +12,7 @@ import {
   Sun,
   Tag,
   Trash2,
+  Upload,
   X,
 } from "lucide-vue-next";
 import {
@@ -29,17 +30,20 @@ import {
   type DocStatusFilter,
   fetchHealth,
   type HealthInfo,
+  importMarkdownRevision,
   listDocs,
   restoreDoc,
   trashDoc,
   updateDocMeta,
 } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 
 const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
+const palette = usePaletteStore();
 const signingOut = ref<boolean>(false);
 
 const PAGE_SIZE = 50;
@@ -51,6 +55,7 @@ const availableTags = ref<string[]>([]);
 const loading = ref<boolean>(true);
 const loadingMore = ref<boolean>(false);
 const creating = ref<boolean>(false);
+const importInput = ref<HTMLInputElement>();
 const errorMessage = ref<string | null>(null);
 
 const statusFilter = ref<DocStatusFilter>("all");
@@ -306,6 +311,42 @@ async function handleCreateDoc(): Promise<void> {
     }
   } catch (err) {
     errorMessage.value = formatError(err);
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function handleImportDoc(event: Event): Promise<void> {
+  if (!(event.target instanceof HTMLInputElement)) return;
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file || creating.value) return;
+  creating.value = true;
+  errorMessage.value = null;
+  try {
+    if (!/\.(md|markdown)$/i.test(file.name)) throw new Error("Choose a Markdown file");
+    if (file.size > 2 * 1024 * 1024) throw new Error("Choose a Markdown file of at most 2 MiB");
+    const markdown = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    const heading = markdown.match(/^#[ \t]+(.+)$/m)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+    const filename = file.name.replace(/\.(md|markdown)$/i, "").trim();
+    const title = Array.from(heading || filename || "Untitled").slice(0, 200).join("");
+    if (!isMounted) return;
+    const created = await createDoc({ title });
+    try {
+      await importMarkdownRevision(created.id, markdown, "edit");
+    } catch (error) {
+      let message = `Could not import "${file.name}". ${formatError(error)}`;
+      try {
+        await trashDoc(created.id);
+      } catch (cleanupError) {
+        if (isMounted) await loadDocs();
+        message += ` Could not move "${created.title}" to Trash. ${formatError(cleanupError)}`;
+      }
+      throw new Error(message);
+    }
+    if (isMounted) await router.push({ name: "document", params: { slug: created.slug } });
+  } catch (error) {
+    if (isMounted) errorMessage.value = formatError(error);
   } finally {
     creating.value = false;
   }
@@ -609,6 +650,25 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="header-right">
+        <button
+          v-if="palette.available"
+          type="button"
+          class="btn btn-ghost palette-trigger"
+          aria-label="Open command palette"
+          aria-keyshortcuts="Control+K Meta+K"
+          data-testid="open-command-palette"
+          @click="palette.show($event.currentTarget)"
+        ><kbd>{{ paletteShortcut }}</kbd></button>
+
+        <button
+          type="button"
+          class="btn btn-ghost home-import-doc"
+          aria-label="Import .md"
+          :disabled="creating"
+          @click="importInput?.click()"
+        ><Upload :size="14" /><span>Import .md</span></button>
+        <input ref="importInput" type="file" accept=".md,.markdown,text/markdown" hidden @change="handleImportDoc" />
+
         <button
           type="button"
           class="btn btn-primary home-new-doc"

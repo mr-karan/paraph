@@ -9,7 +9,7 @@ export function isSafeImageSource(src: unknown): src is string {
 }
 
 export interface ImageUploadOptions {
-  docId: string;
+  docId: () => string;
   canUpload: () => boolean;
   onError: (error: unknown) => void;
 }
@@ -21,6 +21,7 @@ async function insertUploadedImages(
   position: number,
 ): Promise<void> {
   if (!editor.isEditable || !options.canUpload()) return;
+  const docId = options.docId();
   const mapPosition = ({ transaction }: { transaction: Transaction }) => {
     position = transaction.mapping.map(position);
   };
@@ -28,7 +29,7 @@ async function insertUploadedImages(
   editor.on("transaction", mapPosition);
   try {
     const results = await Promise.allSettled(files.map(async (file): Promise<JSONContent> => {
-      const attachment = await uploadAttachment(options.docId, file);
+      const attachment = await uploadAttachment(docId, file);
       if (!isSafeImageSource(attachment.url)) throw new Error("The server returned an invalid image URL");
       return { type: "image", attrs: { src: attachment.url, alt: "", title: null } };
     }));
@@ -73,7 +74,7 @@ export const ParaphImage = Node.create<ImageUploadOptions>({
   draggable: true,
   addOptions() {
     return {
-      docId: "",
+      docId: () => "",
       canUpload: () => false,
       onError: (error) => console.error(error),
     };

@@ -135,7 +135,7 @@ async fn exercise(db_url: &str) {
     let anchored = paragraph(&live, 0);
     let edited = paragraph(&live, 1);
     let start = anchored.get_cursor(6, Side::Right).unwrap();
-    let end = anchored.get_cursor(12, Side::Left).unwrap();
+    let end = anchored.get_cursor(11, Side::Left).unwrap();
     let start_cursor = base64(&start.encode());
     let end_cursor = base64(&end.encode());
     let body = format!(
@@ -185,7 +185,7 @@ async fn exercise(db_url: &str) {
     assert_eq!(paragraph(&live, 0).id(), anchored.id());
     assert_eq!(paragraph(&live, 1).id(), edited.id());
     let start_pos = live.get_cursor_pos(&start).unwrap().current.pos;
-    let end_pos = live.get_cursor_pos(&end).unwrap().current.pos;
+    let end_pos = live.get_cursor_pos(&end).unwrap().current.pos + 1;
     assert_eq!(anchored.slice(start_pos, end_pos).unwrap(), "anchor");
     assert_eq!(markdown(&live).trim(), revised.trim());
 

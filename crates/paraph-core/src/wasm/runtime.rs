@@ -777,6 +777,16 @@ impl UndoManager {
         self.inner.set_merge_interval(i64::from(interval_ms));
     }
 
+    #[wasm_bindgen(js_name = startGroup)]
+    pub fn start_group(&self) -> Result<(), JsValue> {
+        self.inner.group_start().map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = endGroup)]
+    pub fn end_group(&self) {
+        self.inner.group_end();
+    }
+
     #[wasm_bindgen(js_name = canUndo)]
     pub fn can_undo(&self) -> bool {
         self.inner.can_undo()

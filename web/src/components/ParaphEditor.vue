@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MessageSquare } from "lucide-vue-next";
+import { Check, CodeXml, Eye, Heading, History, MessageSquare, PenLine, Pencil, Share2, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -16,6 +16,8 @@ import {
   type WasmBlockConversion,
   type WasmNodeAttrs,
 } from "loro-prosemirror";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { LoroDoc } from "loro-prosemirror/wasm";
 import type { EditorState } from "prosemirror-state";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -23,6 +25,7 @@ import {
   ApiClientError,
   DocCollabClient,
   type DocEventMessage,
+  type MarkdownDiffStats,
   getDoc,
 } from "../api/client";
 import {
@@ -30,6 +33,9 @@ import {
   createParaphEditorExtensions,
 } from "../editor/extensions";
 import { suggestBlockStyle, suggestionId, suggestionRange, suggestionSelector, type SuggestModeController } from "../editor/editor-suggestions";
+import { openImagePicker } from "../editor/image-upload";
+import { resolveSourceComments } from "../editor/source-comments";
+import { usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useAuthStore } from "../stores/auth";
 import {
@@ -49,6 +55,7 @@ import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
+import RawMarkdownEditor from "./RawMarkdownEditor.vue";
 import ReviewBar from "./ReviewBar.vue";
 import ShareDialog from "./ShareDialog.vue";
 
@@ -96,14 +103,38 @@ const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
 const suggestions = useSuggestionsStore();
+const palette = usePaletteStore();
 const canReplyToSuggestion = computed(() => canComment.value &&
   (session.mode !== "viewing" || session.role === "comment"));
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
-const editorComments = useEditorComments(editorRef, editorCanvas);
+const markdown = ref(false);
+const editorComments = useEditorComments(editorRef, editorCanvas, showRichForNavigation);
 const { comments, canComment, coarse, mobile, selection } = editorComments;
 const shareDialogOpen = ref<boolean>(false);
+const source = ref<InstanceType<typeof RawMarkdownEditor>>();
+const sourceDoc = shallowRef<LoroDoc>();
+const outlineDoc = shallowRef<ProseMirrorNode>();
+const sourceActor = computed(() => ({
+  actor_key: session.actorKey, display_name: session.displayName, role: session.role,
+}));
+const sourceMode = computed(() => {
+  if (isSessionLocked() || !session.isHydrated || !session.actorKey) return "readOnly";
+  if (session.mode === "editing" && session.canEditRole) return "edit";
+  if (session.mode === "suggesting" && session.canSuggestRole) return "suggest";
+  return "readOnly";
+});
+const sourceComments = computed(() => {
+  // The rich editor remains attached and changes this node when Loro updates.
+  if (!markdown.value || !sourceDoc.value || !outlineDoc.value) return [];
+  return resolveSourceComments(sourceDoc.value, comments.threads.values());
+});
+const imageUpload = {
+  docId: () => session.docUuid,
+  canUpload: () => Boolean(session.docUuid && !markdown.value && sourceMode.value === "edit"),
+  onError: (error: unknown) => showOperationError("Could not insert image", error),
+};
 let collabClient: DocCollabClient | null = null;
 let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
@@ -158,7 +189,7 @@ function refreshUndoRedoFlags(ed: { state: EditorState }): void {
 
 function syncEditorEditable(): void {
   const nextEditable =
-    session.isHydrated && session.mode !== "viewing" && !isSessionLocked();
+    session.isHydrated && session.mode !== "viewing" && !markdown.value && !isSessionLocked();
   editorRef.value?.setEditable(nextEditable);
 }
 
@@ -202,7 +233,7 @@ async function mountDocumentSession(resetSeed?: {
   snapshotEpoch: number;
   restoreEpoch: number;
 }): Promise<void> {
-  teardownSession();
+  teardownSession(!resetSeed);
   const seq = ++mountSequence;
   shareDialogOpen.value = false;
 
@@ -376,11 +407,10 @@ async function mountDocumentSession(resetSeed?: {
             code: authMsg.errorCode,
             reason: authMsg.reason ?? "",
           };
-          console.error(
-            `Sync auth status error (${authMsg.errorCode}): ${authMsg.reason ?? ""}`,
-          );
+          suggestions.notify(authMsg.reason || "The server rejected a change");
         }
       },
+      onWriteRejected: (reason) => suggestions.notify(reason),
       onAccessRevoked: (reason) => {
         session.accessRevoked = true;
         session.accessRevokedReason = reason ?? "";
@@ -456,16 +486,20 @@ async function mountDocumentSession(resetSeed?: {
     extensions: createParaphEditorExtensions(
       client.doc,
       client.ephemeralStore,
+      imageUpload,
       suggestController,
       (authorId) => suggestions.authorSlot(authorId),
     ),
-    onTransaction: ({ editor: ed }) => {
+    onTransaction: ({ editor: ed, transaction }) => {
+      if (transaction.docChanged) outlineDoc.value = ed.state.doc;
       refreshUndoRedoFlags(ed);
       editorComments.onTransaction(ed);
     },
   });
 
   editorRef.value = editor;
+  sourceDoc.value = client.doc;
+  outlineDoc.value = editor.state.doc;
   suggestions.attach(client.doc, loroUndoPluginKey.getState(editor.state), (id) => {
     const range = suggestionRange(editor.state.doc, id);
     return range ? captureCommentAnchor(editor.state, range) : null;
@@ -557,7 +591,12 @@ async function mountDocumentSession(resetSeed?: {
   };
 }
 
-function teardownSession(): void {
+function teardownSession(saveSource = true): void {
+  if (saveSource && sourceMode.value === "edit") source.value?.finishEditing();
+  source.value?.dispose();
+  markdown.value = false;
+  sourceDoc.value = undefined;
+  outlineDoc.value = undefined;
   suggestions.reset();
   editorComments.reset();
   metadataRequestToken += 1;
@@ -599,6 +638,7 @@ function focusMarginCard(id: string, scroll = false) {
     editorComments.focusThread(id);
     return;
   }
+  if (!showRichForNavigation()) return;
   editorComments.activate(id);
   if (scroll) void nextTick(() => {
     editorCanvas.value?.querySelector(`[data-suggestion-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
@@ -660,7 +700,7 @@ function handleOpenShare(): void {
 }
 
 function handleSelectMode(nextMode: EditorInteractionMode): void {
-  if (isSessionLocked()) {
+  if (isSessionLocked() || nextMode === session.mode) {
     return;
   }
   if (nextMode === "editing" && !session.canEditRole) {
@@ -669,15 +709,110 @@ function handleSelectMode(nextMode: EditorInteractionMode): void {
   if (nextMode === "suggesting" && !session.canSuggestRole) {
     return;
   }
+  if (source.value?.finishEditing() === false) return;
   const clamped = clampModeForRole(nextMode, session.role);
   session.mode = clamped;
   collabClient?.setMode(clamped);
   syncEditorEditable();
 }
 
+function showOperationError(message: string, error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  suggestions.notify(detail ? `${message}. ${detail}` : message);
+}
+
+function notifyImported(stats: MarkdownDiffStats) {
+  suggestions.notify(`Imported Markdown · ${stats.blocksInserted} added · ${stats.blocksModified} changed · ${stats.blocksDeleted} removed`);
+}
+
+function handleAddImage() {
+  if (editorRef.value) openImagePicker(editorRef.value, imageUpload);
+}
+
+function selectSurface(next: boolean, focus = false) {
+  if (!sourceDoc.value || !session.isHydrated || isSessionLocked()) return false;
+  if (next === markdown.value) return true;
+  if (source.value?.finishEditing() === false) return false;
+  markdown.value = next;
+  syncEditorEditable();
+  if (focus) void nextTick(() => {
+    if (next) source.value?.focus();
+    else editorRef.value?.view.focus();
+  });
+  return true;
+}
+
+function showRichForNavigation() {
+  if (!markdown.value) return true;
+  if (sourceMode.value === "suggest" && source.value?.dirty) {
+    suggestions.notify("Submit or discard your Markdown draft first");
+    return false;
+  }
+  return selectSurface(false);
+}
+
+async function jumpToHeading(pos: number) {
+  if (!showRichForNavigation()) return;
+  await nextTick();
+  const editor = editorRef.value;
+  if (!editor || editor.state.doc.nodeAt(pos)?.type.name !== "heading") return;
+  editor.commands.setTextSelection(pos + 1);
+  editor.view.focus();
+  const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  const heading = editor.view.nodeDOM(pos);
+  if (heading instanceof HTMLElement) heading.scrollIntoView({ behavior, block: "center" });
+}
+
+const unregisterPalette = palette.registerActions(() => {
+  const actions: PaletteAction[] = [];
+  if (!session.isHydrated || isSessionLocked()) return actions;
+  outlineDoc.value?.descendants((node, pos) => {
+    const level: unknown = node.attrs.level;
+    if (node.type.name === "heading" && (level === 1 || level === 2 || level === 3) && node.textContent.trim()) {
+      actions.push({
+        id: `heading-${pos}`, label: node.textContent, group: "Jump to Heading", detail: `H${level}`,
+        icon: Heading, run: () => jumpToHeading(pos),
+      });
+    }
+  });
+  if (session.canEditRole && session.mode !== "editing") {
+    actions.push({ id: "editing", label: "Switch to Editing", icon: Pencil, run: () => handleSelectMode("editing") });
+  }
+  if (session.canSuggestRole && session.mode !== "suggesting") {
+    actions.push({ id: "suggesting", label: "Switch to Suggesting", icon: PenLine, run: () => handleSelectMode("suggesting") });
+  }
+  if (session.mode !== "viewing") {
+    actions.push({ id: "viewing", label: "Switch to Viewing", icon: Eye, run: () => handleSelectMode("viewing") });
+  }
+  actions.push({
+    id: "surface", label: "Toggle Rich / Markdown", icon: CodeXml,
+    run: () => { selectSurface(!markdown.value, true); },
+  });
+  if (suggestions.canReview && suggestions.openSuggestions.length > 0) {
+    actions.push(
+      { id: "accept-all", label: "Accept all suggestions", icon: Check, run: suggestions.acceptAll },
+      { id: "reject-all", label: "Reject all suggestions", icon: X, run: suggestions.rejectAll },
+    );
+  }
+  if (session.docUuid) {
+    actions.push({
+      id: "comment-history", label: "Toggle Comment History", icon: History,
+      run: () => { comments.drawerOpen = !comments.drawerOpen; },
+    });
+    if (session.canManageSharing) actions.push({ id: "share", label: "Open Share", icon: Share2, run: handleOpenShare });
+  }
+  return actions;
+});
+
 function handleEditorKeydown(event: KeyboardEvent): void {
   const target = event.target instanceof Element ? event.target : null;
-  if (session.mode === "editing" && suggestions.canUndoDecision &&
+  if (!event.defaultPrevented && !event.repeat && !event.isComposing &&
+      (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey &&
+      event.key.toLowerCase() === "m" && !target?.closest('dialog, [role="dialog"]')) {
+    if (selectSurface(!markdown.value, true)) event.preventDefault();
+    return;
+  }
+  if (!markdown.value && session.mode === "editing" && suggestions.canUndoDecision &&
       (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z" &&
       !target?.closest('input, textarea, select, [role="textbox"], dialog, [role="dialog"]')) {
     event.preventDefault();
@@ -686,7 +821,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
     return;
   }
   if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey &&
-      event.code === "KeyM" && editorComments.startDraft()) {
+      event.code === "KeyM" && !markdown.value && editorComments.startDraft()) {
     event.preventDefault();
     return;
   }
@@ -727,6 +862,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  unregisterPalette();
   isUnmounted = true;
   mountSequence += 1;
   window.removeEventListener("keydown", handleEditorKeydown, true);
@@ -740,6 +876,7 @@ onBeforeUnmount(() => {
       :mobile="mobile"
       @toggle-offline="handleToggleOffline"
       @open-share="handleOpenShare"
+      @imported="notifyImported"
     />
 
     <div
@@ -788,8 +925,12 @@ onBeforeUnmount(() => {
 
     <EditorToolbar
       :editor="editorRef"
-      :can-add-comment="canComment"
+      :markdown="markdown"
+      :can-upload-image="imageUpload.canUpload()"
+      :can-add-comment="canComment && !markdown"
       :has-comment-selection="selection !== null || comments.draftAnchor !== null"
+      @select-surface="selectSurface($event, true)"
+      @add-image="handleAddImage"
       @add-comment="editorComments.startDraft()"
       @select-mode="handleSelectMode"
       @suggest-format="handleSuggestFormat"
@@ -798,7 +939,17 @@ onBeforeUnmount(() => {
 
     <ReviewBar @focus="focusMarginCard($event, true)" @undo="undoReview" />
     <main class="editor-workspace" :class="{ 'with-drawer': comments.drawerOpen }">
-      <div class="workspace-split">
+      <RawMarkdownEditor
+        v-if="markdown && sourceDoc"
+        ref="source"
+        :loro-doc="sourceDoc"
+        :actor="sourceActor"
+        :mode="sourceMode"
+        :comments="sourceComments"
+        :undo-manager="editorRef && loroUndoPluginKey.getState(editorRef.state)?.undoManager"
+        @error="showOperationError('Could not save Markdown', $event)"
+      />
+      <div v-show="!markdown" class="workspace-split">
         <div class="document-sheet">
           <section class="reading-col">
             <div class="reading-measure">
@@ -831,7 +982,7 @@ onBeforeUnmount(() => {
     </main>
 
     <button
-      v-if="selection && canComment && !coarse"
+      v-if="!markdown && selection && canComment && !coarse"
       class="btn comment-selection-pill"
       type="button"
       data-testid="add-comment-selection"
