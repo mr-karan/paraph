@@ -260,6 +260,7 @@ class CdpPageSession {
     this.pending = new Map();
     this.consoleErrors = [];
     this.pageErrors = [];
+    this.allowCrashSseDisconnect = false;
   }
 
   async connect() {
@@ -339,7 +340,14 @@ class CdpPageSession {
         } else if (msg.method === "Log.entryAdded") {
           const entry = msg.params?.entry;
           if (entry?.level === "error") {
-            this.consoleErrors.push(`[Log.${entry.source}] ${entry.text}`);
+            const isExpectedCrashSse =
+              this.allowCrashSseDisconnect &&
+              entry.source === "network" &&
+              String(entry.url ?? "").includes("/api/v1/notifications/stream") &&
+              /ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED/.test(entry.text ?? "");
+            if (!isExpectedCrashSse) {
+              this.consoleErrors.push(`[Log.${entry.source}] ${entry.text}`);
+            }
           }
         }
       });
@@ -921,9 +929,16 @@ async function runVerification() {
     );
 
     console.log("[A4] Sending SIGKILL (kill -9) to SQLite paraph server and restarting...");
-    await sqliteServer1.killHard();
-    // Navigate away immediately so browsers do not reconnect to the dead port before restart.
-    await Promise.all([alice.navigate("about:blank"), bob.navigate("about:blank")]);
+    alice.allowCrashSseDisconnect = true;
+    bob.allowCrashSseDisconnect = true;
+    try {
+      await sqliteServer1.killHard();
+      // Navigate away immediately so browsers do not reconnect to the dead port before restart.
+      await Promise.all([alice.navigate("about:blank"), bob.navigate("about:blank")]);
+    } finally {
+      alice.allowCrashSseDisconnect = false;
+      bob.allowCrashSseDisconnect = false;
+    }
 
     const sqliteServer2 = await startParaphServer(sqliteUrl, "paraph-sqlite-2");
     console.log(`     Restarted SQLite server at ${sqliteServer2.baseUrl}`);
@@ -1162,8 +1177,15 @@ async function runVerification() {
     );
 
     console.log("[B4] Sending SIGKILL (kill -9) to PostgreSQL paraph server and restarting...");
-    await pgServer1.killHard();
-    await Promise.all([alice.navigate("about:blank"), bob.navigate("about:blank")]);
+    alice.allowCrashSseDisconnect = true;
+    bob.allowCrashSseDisconnect = true;
+    try {
+      await pgServer1.killHard();
+      await Promise.all([alice.navigate("about:blank"), bob.navigate("about:blank")]);
+    } finally {
+      alice.allowCrashSseDisconnect = false;
+      bob.allowCrashSseDisconnect = false;
+    }
 
     const pgServer2 = await startParaphServer(pgUrl, "paraph-pg-2");
     console.log(`     Restarted PostgreSQL server at ${pgServer2.baseUrl}`);
