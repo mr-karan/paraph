@@ -1,5 +1,6 @@
 import { Node, type Editor, type JSONContent } from "@tiptap/core";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
+import { apiFetch, isNativeMobile } from "../mobile/native";
 import { isUploadableImage, uploadAttachment } from "../api/client";
 
 const attachmentPath = /^\/api\/v1\/attachments\/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$/;
@@ -103,6 +104,45 @@ export const ParaphImage = Node.create<ImageUploadOptions>({
       alt: typeof alt === "string" ? alt : "",
       ...(typeof title === "string" ? { title } : {}),
     }];
+  },
+  addNodeView() {
+    if (!isNativeMobile()) return null;
+    return ({ node }) => {
+      const { src, alt, title } = node.attrs;
+      const label = typeof alt === "string" ? alt : "";
+      if (!isSafeImageSource(src)) {
+        const dom = document.createElement("span");
+        dom.textContent = label;
+        return { dom };
+      }
+
+      const dom = document.createElement("img");
+      dom.alt = label;
+      if (typeof title === "string") dom.title = title;
+      let destroyed = false;
+      let objectUrl: string | null = null;
+      void (async () => {
+        try {
+          const response = await apiFetch(src);
+          const blob = await response.blob();
+          if (!response.ok || !isUploadableImage(blob)) throw new Error("Unable to load document image");
+          if (!destroyed) {
+            objectUrl = URL.createObjectURL(blob);
+            dom.src = objectUrl;
+          }
+        } catch (error) {
+          if (!destroyed) console.error("Unable to load document image", error);
+        }
+      })();
+
+      return {
+        dom,
+        destroy() {
+          destroyed = true;
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+        },
+      };
+    };
   },
   addProseMirrorPlugins() {
     const options = this.options;

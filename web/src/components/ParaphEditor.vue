@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hapticLight } from "../mobile/native";
 import { Check, CodeXml, Eye, Heading, History, MessageSquare, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
@@ -825,6 +826,7 @@ function handleSelectMode(nextMode: EditorInteractionMode): void {
   const clamped = clampModeForRole(nextMode, session.role);
   session.mode = clamped;
   collabClient?.setMode(clamped);
+  hapticLight();
   syncEditorEditable();
 }
 

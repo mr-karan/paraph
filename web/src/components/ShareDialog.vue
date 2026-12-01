@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { isNativeMobile, nativeShare } from "../mobile/native";
 import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
 import {
   Check,
   Copy,
   Download,
+  Share2,
   Link2,
   Plus,
   RefreshCw,
@@ -514,6 +516,10 @@ async function handleCopyCreatedLink(): Promise<void> {
     return;
   }
   try {
+    if (isNativeMobile()) {
+      await nativeShare({ title: "Share Paraph document", url: createdLink.value.url });
+      return;
+    }
     await navigator.clipboard.writeText(createdLink.value.url);
     if (!isActiveForDoc(targetDocId, sessionSeq)) {
       return;
@@ -530,7 +536,7 @@ async function handleCopyCreatedLink(): Promise<void> {
     }, 2000);
   } catch {
     if (isActiveForDoc(targetDocId, sessionSeq)) {
-      errorMessage.value = "Unable to copy link to clipboard";
+      errorMessage.value = isNativeMobile() ? "Unable to share link" : "Unable to copy link to clipboard";
     }
   }
 }
@@ -967,9 +973,10 @@ onBeforeUnmount(() => {
                     data-testid="btn-copy-created-link"
                     @click="handleCopyCreatedLink"
                   >
-                    <Check v-if="copiedCreatedLink" :size="13" />
+                    <Share2 v-if="isNativeMobile()" :size="13" />
+                    <Check v-else-if="copiedCreatedLink" :size="13" />
                     <Copy v-else :size="13" />
-                    <span>{{ copiedCreatedLink ? "Copied" : "Copy link" }}</span>
+                    <span>{{ isNativeMobile() ? "Share link" : copiedCreatedLink ? "Copied" : "Copy link" }}</span>
                   </button>
                 </div>
               </div>

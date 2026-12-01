@@ -4335,3 +4335,87 @@ body,
     flex-wrap: wrap;
   }
 }
+
+/* === Mobile Capacitor iOS === */
+:root[data-native] {
+  --keyboard-height: 0px;
+  --native-toolbar-height: 89px;
+  --native-chrome: #F7F5F0;
+  --native-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--keyboard-height)));
+  background: var(--native-chrome);
+}
+
+[data-native] #app {
+  box-sizing: border-box;
+  height: calc(100dvh - var(--keyboard-height));
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    var(--native-bottom) env(safe-area-inset-left);
+  background: var(--native-chrome);
+}
+
+[data-native] .auth-stage {
+  align-items: safe center;
+}
+
+[data-native] .auth-input,
+[data-native] .mob-sheet input,
+[data-native] .mob-sheet textarea {
+  font-size: 16px;
+}
+
+[data-native] .native-switch {
+  min-height: 44px;
+}
+
+.native-connect .auth-card-head p {
+  margin: 4px 0 0;
+  color: var(--ink-secondary);
+}
+
+[data-native] .share-dialog,
+[data-native] .palette-dialog {
+  top: calc((100dvh + env(safe-area-inset-top) - var(--keyboard-height) - var(--native-bottom)) / 2);
+  max-height: calc(100dvh - env(safe-area-inset-top) - var(--keyboard-height) - var(--native-bottom) - 24px);
+}
+
+@media (width < 768px) {
+  [data-native] .home-header [data-testid="db-backend-badge"],
+  [data-native] .editor-header .palette-trigger {
+    display: none;
+  }
+
+  [data-native] .editor-toolbar:not(.source-toolbar) {
+    height: var(--native-toolbar-height);
+    flex-direction: column;
+    gap: 0;
+  }
+
+  [data-native] .editor-toolbar .formatting-tools {
+    width: 100%;
+  }
+
+  [data-native] .editor-toolbar .surface-tools {
+    margin-inline-start: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  :root[data-native]:has(.source-toolbar) {
+    --native-toolbar-height: 45px;
+  }
+
+  [data-native] .palette-dialog {
+    top: calc(env(safe-area-inset-top) + 12px);
+  }
+
+  [data-native] .mob-sheet {
+    inset-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    bottom: calc(var(--native-toolbar-height) + var(--keyboard-height) + var(--native-bottom));
+    max-height: min(54dvh, calc(100dvh - env(safe-area-inset-top) - var(--keyboard-height) - var(--native-toolbar-height) - 48px));
+  }
+
+  [data-native] .resolved-drawer {
+    top: calc(48px + env(safe-area-inset-top));
+    bottom: calc(var(--keyboard-height) + var(--native-bottom));
+  }
+}

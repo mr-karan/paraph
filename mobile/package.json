@@ -1,0 +1,26 @@
+{
+  "name": "paraph-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "cap:sync": "NODE_PATH=../web/node_modules cap sync",
+    "ios:open": "NODE_PATH=../web/node_modules cap open ios",
+    "ios:build": "env -u AR -u CC -u CXX -u LD -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET /usr/bin/xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build",
+    "build:ios": "(cd .. && just web-build) && bun run cap:sync ios && bun run ios:build"
+  },
+  "dependencies": {
+    "@capacitor/app": "7",
+    "@capacitor/browser": "7",
+    "@capacitor/core": "7",
+    "@capacitor/haptics": "7",
+    "@capacitor/ios": "7",
+    "@capacitor/keyboard": "7",
+    "@capacitor/network": "7",
+    "@capacitor/preferences": "7",
+    "@capacitor/share": "7",
+    "@capacitor/status-bar": "7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7"
+  }
+}

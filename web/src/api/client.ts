@@ -14,6 +14,7 @@ import type {
   EditorInteractionMode,
   LoroDocType,
 } from "loro-prosemirror";
+import { apiFetch, getServerUrl, openSocket, probeServer, resolveWsUrl } from "../mobile/native";
 import {
   clampModeForRole,
   type ConnectionStatus,
@@ -873,8 +874,7 @@ async function requestEnvelope<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
-      credentials: "same-origin",
+    response = await apiFetch(url, {
       ...init,
       headers,
     });
@@ -910,6 +910,51 @@ async function requestEnvelope<T>(
 
 export async function fetchHealth(): Promise<HealthInfo> {
   return requestEnvelope("/api/v1/health", { method: "GET" }, parseHealthInfo);
+}
+
+export async function checkNativeServer(base: string): Promise<HealthInfo> {
+  const [liveness, health] = await Promise.all([
+    probeServer(base, "/healthz"),
+    probeServer(base, "/api/v1/health"),
+  ]);
+  if (!liveness.ok || (await liveness.text()).trim() !== "ok") {
+    throw new Error("The server did not return a Paraph health check.");
+  }
+  const raw: unknown = await health.json();
+  if (!health.ok) throw parseApiError(raw, health.status);
+  if (!isRecord(raw)) throw new Error("The server returned an invalid health check.");
+  const status = parseHealthInfo(raw.data);
+  if (status.status !== "ok") throw new Error("The Paraph server is unavailable.");
+  return status;
+}
+
+export function startNativeOidc() {
+  return requestEnvelope("/api/v1/auth/mobile/oidc/start", { method: "POST" }, (raw) => {
+    const flow = responseRecord(raw, "mobile sign-in response");
+    return {
+      flowId: expectString(flow, "flowId", "mobile sign-in response"),
+      authorizeUrl: expectString(flow, "authorizeUrl", "mobile sign-in response"),
+    };
+  });
+}
+
+export function completeNativeOidc(flowId: string, code: string, state: string): Promise<UserRecord> {
+  return requestEnvelope("/api/v1/auth/mobile/oidc/complete", {
+    method: "POST",
+    body: JSON.stringify({ flowId, code, state }),
+  }, parseLocalLoginResponse);
+}
+
+export async function redeemNativeShare(path: string): Promise<string> {
+  const response = await apiFetch(path);
+  if (response.status === 303) {
+    const target = response.headers.get("location") ?? "";
+    if (/^\/d\/[a-zA-Z0-9_-]+$/.test(target) ||
+        target === "/link-password" || target === "/login?next=/s/resume&oidc=required") return target;
+    throw new Error("The server returned an invalid share link destination.");
+  }
+  const raw: unknown = await response.json().catch(() => null);
+  throw parseApiError(raw, response.status);
 }
 
 export interface ListDocsParams {
@@ -1571,7 +1616,8 @@ export class DocCollabClient {
   private effectiveRole: DocRole;
   private actorKey = "";
   private displayName: string;
-  private ws: WebSocket | null = null;
+  private ws: ReturnType<typeof openSocket> | null = null;
+  private readonly offlineScope = getServerUrl();
   private destroyed = false;
   private docTrashed = false;
   private accessRevoked = false;
@@ -1845,8 +1891,12 @@ export class DocCollabClient {
     return true;
   }
 
+  private offlineStorageKey(identity: string): string {
+    const scope = this.offlineScope ? `${encodeURIComponent(this.offlineScope)}:` : "";
+    return `paraph:doc:${scope}${this.options.docId}:${identity}`;
+  }
+
   private buildWsUrl(): string {
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const encodedDoc = encodeURIComponent(this.options.docId);
     if (this.options.devOpenAccess) {
       const params = new URLSearchParams({
@@ -1854,9 +1904,9 @@ export class DocCollabClient {
         role: this.options.role,
         color: String(this.options.colorIndex),
       });
-      return `${proto}//${window.location.host}/api/v1/docs/${encodedDoc}/ws?${params.toString()}`;
+      return resolveWsUrl(`/api/v1/docs/${encodedDoc}/ws?${params.toString()}`);
     }
-    return `${proto}//${window.location.host}/api/v1/docs/${encodedDoc}/ws`;
+    return resolveWsUrl(`/api/v1/docs/${encodedDoc}/ws`);
   }
 
   private connectWebSocket(): void {
@@ -1874,8 +1924,7 @@ export class DocCollabClient {
       this.reconnectAttempt > 0 ? "reconnecting" : "connecting",
     );
 
-    const socket = new WebSocket(this.buildWsUrl());
-    socket.binaryType = "arraybuffer";
+    const socket = openSocket(this.buildWsUrl());
     this.ws = socket;
     this.awaitingSync = true;
     this.serverSyncVersion = null;
@@ -2212,7 +2261,7 @@ export class DocCollabClient {
     this.offlinePersistenceSuppressed = true;
     const identity = this.actorKey || this.options.name;
     try {
-      await clearOfflineDocState(`paraph:doc:${this.options.docId}:${identity}`);
+      await clearOfflineDocState(this.offlineStorageKey(identity));
     } catch (err) {
       console.warn("Unable to clear offline document cache:", err);
     }
@@ -2356,7 +2405,7 @@ export class DocCollabClient {
     }
     this.idbDirty = false;
     const identitySegment = this.actorKey || this.options.name;
-    const key = `paraph:doc:${this.options.docId}:${identitySegment}`;
+    const key = this.offlineStorageKey(identitySegment);
     let snap: Uint8Array;
     try {
       snap = this.doc.exportSnapshot();
@@ -2520,7 +2569,7 @@ function responseRecord(raw: unknown, context: string): Record<string, unknown> 
 
 const imageMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
-export function isUploadableImage(file: File): boolean {
+export function isUploadableImage(file: Blob): boolean {
   return imageMimeTypes.has(file.type);
 }
 
@@ -2535,9 +2584,8 @@ export async function uploadAttachment(docId: string, file: File): Promise<Uploa
 
   let response: Response;
   try {
-    response = await fetch(docResource(docId, "attachments"), {
+    response = await apiFetch(docResource(docId, "attachments"), {
       method: "POST",
-      credentials: "same-origin",
       headers: {
         "Accept": "application/json",
         "Content-Type": file.type,

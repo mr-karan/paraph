@@ -3,6 +3,8 @@ import { KeyRound, Lock, Moon, Sun } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ApiClientError, loginLocal } from "../api/client";
+import { isNativeMobile } from "../mobile/native";
+import { signInWithNativeOidc } from "../mobile/navigation";
 import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 import { sanitizeSafeNextPath } from "../utils/redirect";
@@ -18,6 +20,7 @@ const LOGIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   invalid_state:
     "Your sign-in session expired or was invalid. Please try again.",
   auth_required: "Please sign in to continue.",
+  share_unavailable: "This share link is unavailable.",
 };
 
 const route = useRoute();
@@ -28,6 +31,7 @@ const session = useDocSessionStore();
 const email = ref<string>("");
 const password = ref<string>("");
 const submitting = ref<boolean>(false);
+const signingInWithSso = ref(false);
 const submitError = ref<string | null>(null);
 
 const nextPath = computed(() => sanitizeSafeNextPath(route.query["next"]));
@@ -39,6 +43,7 @@ const queryError = computed(() => {
     return null;
   }
   const code = raw.trim().toLowerCase();
+  if (code === "share_unavailable" && !isNativeMobile()) return null;
   return LOGIN_ERROR_MESSAGES[code] ?? null;
 });
 
@@ -47,7 +52,8 @@ const displayedError = computed(() => submitError.value ?? queryError.value);
 function navigateToTarget(target: string): void {
   const safe = sanitizeSafeNextPath(target);
   if (safe === "/s/resume") {
-    window.location.assign("/s/resume");
+    if (isNativeMobile()) void router.replace(safe);
+    else window.location.assign("/s/resume");
     return;
   }
   if (safe.startsWith("/s/") || safe.startsWith("/api/")) {
@@ -57,7 +63,20 @@ function navigateToTarget(target: string): void {
   void router.replace(safe);
 }
 
-function startOidcLogin(): void {
+async function startOidcLogin(): Promise<void> {
+  if (isNativeMobile()) {
+    if (signingInWithSso.value) return;
+    signingInWithSso.value = true;
+    submitError.value = null;
+    try {
+      await signInWithNativeOidc(router, nextPath.value);
+    } catch (error) {
+      submitError.value = error instanceof Error ? error.message : "Unable to sign in with SSO.";
+    } finally {
+      signingInWithSso.value = false;
+    }
+    return;
+  }
   const dest = `/api/v1/auth/oidc/login?next=${encodeURIComponent(nextPath.value)}`;
   window.location.assign(dest);
 }
@@ -117,6 +136,11 @@ onMounted(async () => {
         </span>
       </div>
       <div class="header-right">
+        <RouterLink
+          v-if="isNativeMobile()"
+          :to="{ name: 'connect', query: { next: nextPath } }"
+          class="btn btn-ghost native-switch"
+        >Switch server</RouterLink>
         <button
           type="button"
           class="btn btn-ghost btn-icon"
@@ -155,6 +179,7 @@ onMounted(async () => {
             type="button"
             class="btn btn-primary auth-btn-full"
             data-testid="btn-oidc-login"
+            :disabled="signingInWithSso"
             @click="startOidcLogin"
           >
             <KeyRound :size="14" />

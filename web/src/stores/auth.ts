@@ -107,6 +107,17 @@ export const useAuthStore = defineStore("auth", () => {
     return clearOfflineSnapshotsOnSignOut();
   }
 
+  function resetForServerChange(): void {
+    inFlightLoad = null;
+    applyAuthState({
+      authenticated: false, user: null, oidcEnabled: false,
+      localAuthEnabled: false, devOpenAccess: false,
+    });
+    loaded.value = false;
+    resumeOfflineSnapshotWrites();
+    useDocSessionStore().resetAll();
+  }
+
   async function signOut(): Promise<void> {
     await logout();
     channel?.postMessage("sign-out");
@@ -124,6 +135,7 @@ export const useAuthStore = defineStore("auth", () => {
     loadMe,
     invalidate,
     setAuthenticatedUser,
+    resetForServerChange,
     signOut,
   };
 });

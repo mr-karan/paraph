@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hapticSuccess } from "../mobile/native";
 import { Check, Pencil, Trash2 } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import {
@@ -84,7 +85,11 @@ async function changeThread(operation: (docId: string, id: string) => Promise<Co
 }
 function changeStatus() {
   const status = props.thread?.status === "open" ? "resolved" : "open";
-  return changeThread((docId, id) => setCommentStatus(docId, id, status));
+  return changeThread(async (docId, id) => {
+    const thread = await setCommentStatus(docId, id, status);
+    if (thread.status === "resolved") hapticSuccess();
+    return thread;
+  });
 }
 </script>
 
