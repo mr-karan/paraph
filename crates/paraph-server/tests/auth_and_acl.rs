@@ -2481,3 +2481,81 @@ async fn postgres_auth_oidc_share_links_acl_and_audit_logs() {
     let pg = EphemeralPostgres::start();
     run_full_auth_and_acl_suite(pg.url(), "postgres").await;
 }
+
+#[tokio::test]
+async fn mobile_oidc_handoff_requires_private_flow_id_and_consumes_it_once() {
+    use openidconnect::url::Url;
+
+    let (issuer_url, _) = start_mock_oidc_provider("paraph-client").await;
+    let issuer: SocketAddr = issuer_url.strip_prefix("http://").unwrap().parse().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = Config::default();
+    config.app.public_url = format!("http://{address}");
+    config.oidc = Some(OidcConfig {
+        issuer_url,
+        client_id: "paraph-client".to_owned(),
+        client_secret: Some("paraph-secret".to_owned()),
+        allowed_groups: vec!["paraph-users".to_owned()],
+        scopes: ["openid", "email", "profile", "groups"]
+            .map(str::to_owned)
+            .to_vec(),
+    });
+    let db = EphemeralSqlite::create();
+    let store = DbStore::connect(db.url()).await.unwrap();
+    let (app, _) = build_app(config, store);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let start = "/api/v1/auth/mobile/oidc/start";
+    let complete = "/api/v1/auth/mobile/oidc/complete";
+    let response = http_req(address, "POST", start, None, None).await;
+    assert_eq!(response.status, 200);
+    assert!(response.set_cookies().is_empty());
+    let flow = response.json();
+    let flow_id = flow["data"]["flowId"].as_str().unwrap();
+    let authorize_url = flow["data"]["authorizeUrl"].as_str().unwrap();
+    let authorize = http_req(
+        issuer,
+        "GET",
+        authorize_url
+            .strip_prefix(&format!("http://{issuer}"))
+            .unwrap(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(authorize.status, 302);
+    let callback_path = authorize
+        .header("location")
+        .unwrap()
+        .strip_prefix(&format!("http://{address}"))
+        .unwrap();
+    let browser = http_req(address, "GET", callback_path, None, None).await;
+    assert_eq!(browser.status, 303);
+    assert!(browser.set_cookies().is_empty());
+    let callback = Url::parse(browser.header("location").unwrap()).unwrap();
+    assert_eq!(callback.scheme(), "paraph");
+    assert_eq!(callback.host_str(), Some("auth"));
+    assert_eq!(callback.path(), "/callback");
+    let params = callback.query_pairs().collect::<HashMap<_, _>>();
+    assert_eq!(params.len(), 2);
+
+    let mut payload =
+        json!({ "flowId": "wrong", "code": params["code"], "state": params["state"] });
+    let rejected = http_req(address, "POST", complete, None, Some(&payload)).await;
+    assert_eq!(rejected.status, 401);
+    assert!(rejected.set_cookies().is_empty());
+
+    payload["flowId"] = json!(flow_id);
+    let mut jar = CookieJar::default();
+    let issued = http_req(address, "POST", complete, Some(&mut jar), Some(&payload)).await;
+    assert_eq!(issued.status, 200);
+    assert!(jar.get("__Host-paraph_session").is_some());
+    let me = http_req(address, "GET", "/api/v1/auth/me", Some(&mut jar), None).await;
+    assert_eq!(me.json()["data"]["authenticated"], true);
+
+    let replay = http_req(address, "POST", complete, None, Some(&payload)).await;
+    assert_eq!(replay.status, 401);
+    assert!(replay.set_cookies().is_empty());
+    server.abort();
+}

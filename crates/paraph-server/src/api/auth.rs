@@ -3,6 +3,7 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use openidconnect::url::form_urlencoded;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::{Duration as TimeDuration, OffsetDateTime};
@@ -14,7 +15,7 @@ use crate::auth::tokens::{
     generate_session_token, is_valid_share_link_token, sha256_bytes, validate_safe_next_path,
     verify_dummy_password_async, verify_password_async,
 };
-use crate::auth::RequestContext;
+use crate::auth::{oidc::OidcVerifiedUser, RequestContext};
 use crate::error::ServerError;
 use crate::store::{role_to_db_str, ShareLinkLookup, UserRecord, DEFAULT_OWNER_ID};
 
@@ -180,7 +181,7 @@ pub async fn oidc_login_handler(
         None => "/".to_owned(),
     };
 
-    let started = match oidc.start_login(next_path).await {
+    let started = match oidc.start_login(next_path, false).await {
         Ok(started) => started,
         Err(err) => return with_no_store(server_error_to_response(err)),
     };
@@ -244,6 +245,24 @@ pub async fn oidc_callback_handler(
         ));
     };
 
+    if let Some(callback_state) = query
+        .state
+        .as_deref()
+        .filter(|value| oidc.is_native_callback(value))
+    {
+        let mut params = form_urlencoded::Serializer::new(String::new());
+        params.append_pair("state", callback_state);
+        match query.code.as_deref().filter(|_| query.error.is_none()) {
+            Some(code) => {
+                params.append_pair("code", code);
+            }
+            None => {
+                params.append_pair("error", "oidc_provider_error");
+            }
+        }
+        return see_other(&format!("paraph://auth/callback?{}", params.finish()));
+    }
+
     if let Some(provider_err) = query.error {
         record_audit(
             &state.store,
@@ -298,7 +317,10 @@ pub async fn oidc_callback_handler(
         );
     };
 
-    let verified = match oidc.complete_callback(&flow_id, &code, &state_param).await {
+    let verified = match oidc
+        .complete_callback(&flow_id, &code, &state_param, false)
+        .await
+    {
         Ok(v) => v,
         Err(err) => {
             let safe_code = oidc_browser_error_code(&err);
@@ -321,8 +343,80 @@ pub async fn oidc_callback_handler(
         }
     };
 
+    let result = finish_oidc_login(&state, ctx, verified, false).await;
+    match result {
+        Ok(response) => attach_clear(response),
+        Err(err) => oidc_failure(oidc_browser_error_code(&err), server_error_to_response(err)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileOidcCompletion {
+    flow_id: String,
+    code: String,
+    state: String,
+}
+
+pub async fn mobile_oidc_start_handler(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+) -> Response {
+    let Some(oidc) = &state.oidc else {
+        return with_no_store(error_response(
+            StatusCode::NOT_FOUND,
+            "OIDC_NOT_CONFIGURED",
+            "OIDC authentication is not configured on this server",
+        ));
+    };
+    let ip_key = format!("oidc_login:{}", ctx.ip_addr.as_deref().unwrap_or("unknown"));
+    if !state.oidc_login_ip_limiter.check_and_record(&ip_key) {
+        return with_no_store(server_error_to_response(ServerError::RateLimited {
+            message: "too many OIDC sign-in requests; please wait and try again".to_owned(),
+        }));
+    }
+    with_no_store(match oidc.start_login("/".to_owned(), true).await {
+        Ok(flow) => Json(ApiEnvelope {
+            data: json!({
+                "flowId": flow.flow_id,
+                "authorizeUrl": flow.authorize_url,
+            }),
+        })
+        .into_response(),
+        Err(err) => server_error_to_response(err),
+    })
+}
+
+pub async fn mobile_oidc_complete_handler(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Json(body): Json<MobileOidcCompletion>,
+) -> Response {
+    let Some(oidc) = &state.oidc else {
+        return with_no_store(error_response(
+            StatusCode::NOT_FOUND,
+            "OIDC_NOT_CONFIGURED",
+            "OIDC authentication is not configured on this server",
+        ));
+    };
+    let result = match oidc
+        .complete_callback(&body.flow_id, &body.code, &body.state, true)
+        .await
+    {
+        Ok(verified) => finish_oidc_login(&state, ctx, verified, true).await,
+        Err(err) => Err(err),
+    };
+    with_no_store(result.unwrap_or_else(server_error_to_response))
+}
+
+async fn finish_oidc_login(
+    state: &AppState,
+    ctx: RequestContext,
+    verified: OidcVerifiedUser,
+    native: bool,
+) -> Result<Response, ServerError> {
     let color_index = deterministic_color_index(&verified.email);
-    let user = match state
+    let user = state
         .store
         .upsert_oidc_user(
             &verified.issuer,
@@ -332,14 +426,7 @@ pub async fn oidc_callback_handler(
             verified.avatar_url.as_deref(),
             color_index,
         )
-        .await
-    {
-        Ok(u) => u,
-        Err(err) => {
-            let safe_code = oidc_browser_error_code(&err);
-            return oidc_failure(safe_code, server_error_to_response(err));
-        }
-    };
+        .await?;
 
     if let Some(cfg) = &state.config.oidc {
         if !cfg.admin_groups.is_empty() {
@@ -383,7 +470,7 @@ pub async fn oidc_callback_handler(
         )
         .await
     {
-        return attach_clear(server_error_to_response(err));
+        return Ok(server_error_to_response(err));
     }
 
     record_audit(
@@ -403,7 +490,14 @@ pub async fn oidc_callback_handler(
     .await;
 
     let next_path = validate_safe_next_path(&verified.next_path).unwrap_or_else(|| "/".to_owned());
-    let mut res = see_other(&next_path);
+    let mut res = if native {
+        Json(ApiEnvelope {
+            data: json!({ "user": user }),
+        })
+        .into_response()
+    } else {
+        see_other(&next_path)
+    };
     res.headers_mut().append(
         header::SET_COOKIE,
         state.cookie_policy.build_set_cookie(
@@ -412,9 +506,7 @@ pub async fn oidc_callback_handler(
             ttl_days * 86_400,
         ),
     );
-    res.headers_mut()
-        .append(header::SET_COOKIE, clear_oidc_cookie);
-    res
+    Ok(res)
 }
 
 pub async fn local_login_handler(

@@ -229,6 +229,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
 
 fn rest_routes(state: &AppState) -> Router<AppState> {
     Router::new()
+        .route("/healthz", get(|| async { "ok" }))
         .route("/api/v1/health", get(health_handler))
         // Auth routes
         .route("/api/v1/auth/me", get(auth::auth_me_handler))
@@ -236,6 +237,14 @@ fn rest_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/api/v1/auth/oidc/callback",
             get(auth::oidc_callback_handler),
+        )
+        .route(
+            "/api/v1/auth/mobile/oidc/start",
+            post(auth::mobile_oidc_start_handler),
+        )
+        .route(
+            "/api/v1/auth/mobile/oidc/complete",
+            post(auth::mobile_oidc_complete_handler),
         )
         .route("/api/v1/auth/local/login", post(auth::local_login_handler))
         .route("/api/v1/auth/logout", post(auth::logout_handler))
