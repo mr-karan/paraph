@@ -563,10 +563,17 @@ function commonSuggestionMarkAttributes(idDataAttr: string) {
   };
 }
 
-export const SuggestionInsertMark = TiptapMark.create({
+export interface SuggestionColorOptions {
+  resolveAuthorSlot: (authorId: string) => string;
+}
+
+export const SuggestionInsertMark = TiptapMark.create<SuggestionColorOptions>({
   name: "suggestionInsert",
   inclusive: false,
   excludes: "",
+  addOptions() {
+    return { resolveAuthorSlot: authorSlotFromId };
+  },
   addAttributes() {
     return commonSuggestionMarkAttributes("data-suggestion-insert");
   },
@@ -574,7 +581,11 @@ export const SuggestionInsertMark = TiptapMark.create({
     return [{ tag: "span[data-suggestion-insert]" }];
   },
   renderHTML({ HTMLAttributes }) {
-    const slot = authorSlotFromId(HTMLAttributes["data-author-id"]);
+    const authorId =
+      typeof HTMLAttributes["data-author-id"] === "string"
+        ? HTMLAttributes["data-author-id"]
+        : "";
+    const slot = this.options.resolveAuthorSlot(authorId);
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
@@ -586,10 +597,13 @@ export const SuggestionInsertMark = TiptapMark.create({
   },
 });
 
-export const SuggestionDeleteMark = TiptapMark.create({
+export const SuggestionDeleteMark = TiptapMark.create<SuggestionColorOptions>({
   name: "suggestionDelete",
   inclusive: false,
   excludes: "",
+  addOptions() {
+    return { resolveAuthorSlot: authorSlotFromId };
+  },
   addAttributes() {
     return commonSuggestionMarkAttributes("data-suggestion-delete");
   },
@@ -597,7 +611,11 @@ export const SuggestionDeleteMark = TiptapMark.create({
     return [{ tag: "span[data-suggestion-delete]" }];
   },
   renderHTML({ HTMLAttributes }) {
-    const slot = authorSlotFromId(HTMLAttributes["data-author-id"]);
+    const authorId =
+      typeof HTMLAttributes["data-author-id"] === "string"
+        ? HTMLAttributes["data-author-id"]
+        : "";
+    const slot = this.options.resolveAuthorSlot(authorId);
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
@@ -609,10 +627,13 @@ export const SuggestionDeleteMark = TiptapMark.create({
   },
 });
 
-export const SuggestionFormatMark = TiptapMark.create({
+export const SuggestionFormatMark = TiptapMark.create<SuggestionColorOptions>({
   name: "suggestionFormat",
   inclusive: false,
   excludes: "",
+  addOptions() {
+    return { resolveAuthorSlot: authorSlotFromId };
+  },
   addAttributes() {
     return {
       ...commonSuggestionMarkAttributes("data-suggestion-format"),
@@ -658,7 +679,11 @@ export const SuggestionFormatMark = TiptapMark.create({
     return [{ tag: "span[data-suggestion-format]" }];
   },
   renderHTML({ HTMLAttributes }) {
-    const slot = authorSlotFromId(HTMLAttributes["data-author-id"]);
+    const authorId =
+      typeof HTMLAttributes["data-author-id"] === "string"
+        ? HTMLAttributes["data-author-id"]
+        : "";
+    const slot = this.options.resolveAuthorSlot(authorId);
     return [
       "span",
       mergeAttributes(HTMLAttributes, {
@@ -699,9 +724,13 @@ export function createLoroCollabExtension(
   });
 }
 
-const SuggestionBlockAttributes = Extension.create({
+const SuggestionBlockAttributes = Extension.create<SuggestionColorOptions>({
   name: "suggestionBlockAttributes",
+  addOptions() {
+    return { resolveAuthorSlot: authorSlotFromId };
+  },
   addGlobalAttributes() {
+    const resolveAuthorSlot = this.options.resolveAuthorSlot;
     return [{
       types: ["paragraph", "heading", "blockquote", "bulletList", "orderedList", "taskList",
         "listItem", "taskItem", "codeBlock", "table", "tableRow", "tableCell", "tableHeader",
@@ -711,7 +740,7 @@ const SuggestionBlockAttributes = Extension.create({
           default: null,
           keepOnSplit: false,
           parseHTML: () => null,
-          renderHTML: (attrs) => renderSuggestionBlock(attrs.suggestionBlock),
+          renderHTML: (attrs) => renderSuggestionBlock(attrs.suggestionBlock, resolveAuthorSlot),
         },
       },
     }];
@@ -722,6 +751,7 @@ export function createParaphEditorExtensions(
   doc: LoroDocType,
   ephemeralStore: CursorEphemeralStore,
   suggestController?: SuggestModeController,
+  resolveAuthorSlot: (authorId: string) => string = authorSlotFromId,
 ) {
   return [
     Document,
@@ -738,7 +768,7 @@ export function createParaphEditorExtensions(
         return ({ node }) => {
           const dom = document.createElement("div");
           function renderBlock(current: typeof node) {
-            const attrs = renderSuggestionBlock(current.attrs.suggestionBlock);
+            const attrs = renderSuggestionBlock(current.attrs.suggestionBlock, resolveAuthorSlot);
             dom.className = ["doc-codeblock", attrs.class].filter(Boolean).join(" ");
             for (const name of ["data-suggestion-id", "data-suggestion-block", "data-author-id"] as const) {
               const value = attrs[name];
@@ -789,10 +819,10 @@ export function createParaphEditorExtensions(
       openOnClick: false,
       autolink: true,
     }),
-    SuggestionBlockAttributes,
-    SuggestionInsertMark,
-    SuggestionDeleteMark,
-    SuggestionFormatMark,
+    SuggestionBlockAttributes.configure({ resolveAuthorSlot }),
+    SuggestionInsertMark.configure({ resolveAuthorSlot }),
+    SuggestionDeleteMark.configure({ resolveAuthorSlot }),
+    SuggestionFormatMark.configure({ resolveAuthorSlot }),
     createLoroCollabExtension(doc, ephemeralStore, suggestController),
   ];
 }

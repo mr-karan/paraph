@@ -457,6 +457,7 @@ async function mountDocumentSession(resetSeed?: {
       client.doc,
       client.ephemeralStore,
       suggestController,
+      (authorId) => suggestions.authorSlot(authorId),
     ),
     onTransaction: ({ editor: ed }) => {
       refreshUndoRedoFlags(ed);

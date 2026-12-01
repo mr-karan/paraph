@@ -38,13 +38,16 @@ export function suggestionId() {
   return `sug_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function renderSuggestionBlock(value: unknown) {
+export function renderSuggestionBlock(
+  value: unknown,
+  resolveAuthorSlot: (authorId: string) => string = authorSlotFromId,
+) {
   const marker = getSuggestionBlock(value);
   return marker ? {
     "data-suggestion-id": marker.id,
     "data-suggestion-block": marker.op,
     "data-author-id": marker.authorId,
-    class: `sug-block ${authorSlotFromId(marker.authorId)}`,
+    class: `sug-block ${resolveAuthorSlot(marker.authorId)}`,
   } : {};
 }
 
