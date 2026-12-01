@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { FileText, Moon, Plus, Search, Sun } from "lucide-vue-next";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { createDoc, listDocs, type DocRecord } from "../api/client";
 import { paletteShortcut, usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 
 const palette = usePaletteStore();
 const session = useDocSessionStore();
-const route = useRoute();
 const router = useRouter();
 
 const query = ref("");
@@ -94,7 +93,7 @@ watch([() => palette.open, () => query.value.trim(), () => palette.canSearch], (
     current = false;
     clearTimeout(timer);
   });
-});
+}, { immediate: true });
 
 watch(query, () => { activeIndex.value = 0; });
 watch(rows, (next, previous) => {
@@ -106,7 +105,6 @@ watch(activeRow, (row) => {
   if (row) document.getElementById(rowId(row.id))?.scrollIntoView({ block: "nearest" });
 }, { flush: "post" });
 
-watch([() => route.fullPath, () => palette.available], () => { palette.open = false; });
 watch(() => palette.open, (open) => {
   if (open) {
     query.value = "";
@@ -114,15 +112,6 @@ watch(() => palette.open, (open) => {
     actionError.value = "";
   }
 });
-
-function shortcut(event: KeyboardEvent) {
-  if (!palette.available || event.defaultPrevented || event.repeat || event.isComposing ||
-      !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
-  if (!palette.open && event.target instanceof Element && event.target.closest('dialog, [role="dialog"]')) return;
-  event.preventDefault();
-  if (palette.open) palette.open = false;
-  else palette.show();
-}
 
 function choose(row: PaletteAction) {
   pendingAction = row.run;
@@ -155,8 +144,6 @@ async function closeFocus(event: Event) {
   }
 }
 
-onMounted(() => window.addEventListener("keydown", shortcut));
-onBeforeUnmount(() => window.removeEventListener("keydown", shortcut));
 </script>
 
 <template>

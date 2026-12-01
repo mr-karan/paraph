@@ -37,11 +37,10 @@ export {
   type EditorInteractionMode,
 } from "./cursor/common";
 export {
-  CursorEphemeralStore,
   LoroEphemeralCursorPlugin,
   loroEphemeralCursorPluginKey,
-  type ParaphPresencePayload,
 } from "./cursor/ephemeral";
+export { CursorEphemeralStore, type ParaphPresencePayload } from "./cursor/ephemeral-store";
 export { LoroUndoPlugin, undo, redo, canUndo, canRedo } from "./undo-plugin";
 export {
   loroUndoPluginKey,

@@ -19,7 +19,7 @@ import {
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { LoroDoc } from "loro-prosemirror/wasm";
 import type { EditorState } from "prosemirror-state";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   ApiClientError,
@@ -53,16 +53,13 @@ import {
 import { useEditorComments } from "../editor/editor-comments";
 import CommentInspector from "./CommentInspector.vue";
 import CommentRail from "./CommentRail.vue";
+import { defineLazyTool } from "../utils/chunk-load";
 import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import OfflineRescueBanner from "./OfflineRescueBanner.vue";
-import RawMarkdownEditor from "./RawMarkdownEditor.vue";
 import ReviewBar from "./ReviewBar.vue";
-import ReviewSignOffPanel from "./ReviewSignOffPanel.vue";
-import ShareDialog from "./ShareDialog.vue";
-import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 
 export interface ParaphTestHook {
   readonly editor: Editor;
@@ -128,9 +125,35 @@ const canReplyToSuggestion = computed(() => canComment.value &&
 const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
 const markdown = ref(false);
+const focusMarkdown = ref(false);
 const editorComments = useEditorComments(editorRef, editorCanvas, showRichForNavigation);
 const { comments, canComment, coarse, mobile, selection } = editorComments;
-const shareDialogOpen = ref<boolean>(false);
+const shareDialogOpen = ref(false);
+const shareDialogRequested = ref(false);
+watch(shareDialogOpen, (open) => { if (open) shareDialogRequested.value = true; });
+
+const RawMarkdownEditor = defineLazyTool(() => import("./RawMarkdownEditor.vue"), {
+  name: "the Markdown editor",
+  open: markdown,
+  onFailure: (wasOpen) => {
+    if (!wasOpen) return;
+    syncEditorEditable();
+    if (focusMarkdown.value) void nextTick(() => editorRef.value?.view.focus());
+  },
+});
+const ReviewSignOffPanel = defineLazyTool(() => import("./ReviewSignOffPanel.vue"), {
+  name: "review sign-off",
+  open: toRef(approvals, "open"),
+});
+const ShareDialog = defineLazyTool(() => import("./ShareDialog.vue"), {
+  name: "sharing settings",
+  open: shareDialogOpen,
+  onFailure: () => { shareDialogRequested.value = false; },
+});
+const VersionHistoryDrawer = defineLazyTool(() => import("./VersionHistoryDrawer.vue"), {
+  name: "version history",
+  open: toRef(versions, "open"),
+});
 const source = ref<InstanceType<typeof RawMarkdownEditor>>();
 const sourceDoc = shallowRef<LoroDoc>();
 const outlineDoc = shallowRef<ProseMirrorNode>();
@@ -156,6 +179,7 @@ const imageUpload = {
 let collabClient: DocCollabClient | null = null;
 let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
+let metadataInFlightToken: number | null = null;
 let mountSequence = 0;
 let isUnmounted = false;
 let approvalRefreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -223,6 +247,8 @@ function syncEditorEditable(): void {
 }
 
 async function loadDocMetadata(slug: string, token: number): Promise<void> {
+  if (metadataInFlightToken === token) return;
+  metadataInFlightToken = token;
   try {
     const record = await getDoc(slug);
     if (token !== metadataRequestToken || isUnmounted) {
@@ -240,6 +266,7 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
     }
     if (err instanceof ApiClientError) {
       if (err.status === 401) {
+        auth.invalidate();
         void router.replace({
           name: "login",
           query: { next: route.fullPath },
@@ -254,6 +281,8 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
       }
     }
     console.warn(`Unable to load document metadata for '${slug}':`, err);
+  } finally {
+    if (metadataInFlightToken === token) metadataInFlightToken = null;
   }
 }
 
@@ -275,13 +304,20 @@ async function mountDocumentSession(resetSeed?: {
   session.resetDocMetadata(slug);
   document.title = `${slug} · Paraph`;
   session.isHydrated = false;
+  session.wasmReady = false;
   session.simulateOffline = false;
   session.syncError = null;
 
-  try {
-    await auth.loadMe();
-  } catch {
-    // Continue with current auth state if auth/me is transiently unreachable.
+  const wasm = ensureParaphCoreWasm().then(
+    (): { ready: true } => ({ ready: true }),
+    (error: unknown): { ready: false; error: unknown } => ({ ready: false, error }),
+  );
+  if (!auth.loaded) {
+    try {
+      await auth.loadMe();
+    } catch {
+      // Continue with current auth state if auth/me is transiently unreachable.
+    }
   }
   if (seq !== mountSequence || isUnmounted) {
     return;
@@ -330,6 +366,7 @@ async function mountDocumentSession(resetSeed?: {
       }
       if (err instanceof ApiClientError) {
         if (err.status === 401) {
+          auth.invalidate();
           void router.replace({
             name: "login",
             query: { next: route.fullPath },
@@ -362,16 +399,13 @@ async function mountDocumentSession(resetSeed?: {
     }
   }
 
-  try {
-    await ensureParaphCoreWasm();
-  } catch (err) {
-    if (seq === mountSequence && !isUnmounted) {
-      session.connectionStatus = "offline";
-      console.error("Failed to initialize paraph-core WASM:", err);
-    }
+  const wasmResult = await wasm;
+  if (seq !== mountSequence || isUnmounted) {
     return;
   }
-  if (seq !== mountSequence || isUnmounted) {
+  if (!wasmResult.ready) {
+    session.connectionStatus = "offline";
+    console.error("Failed to initialize paraph-core WASM:", wasmResult.error);
     return;
   }
 
@@ -565,7 +599,7 @@ async function mountDocumentSession(resetSeed?: {
     getPeerId: () => client.peerId,
     getWsUrl: () => client.getWsUrl(),
     getActorKey: () => session.actorKey,
-    getOpenSuggestionCount: () => session.docSummary.openSuggestionCount,
+    getOpenSuggestionCount: suggestions.getOpenCount,
     exportSnapshot: () => Array.from(client.exportSnapshot()),
     getConnectionStatus: () => session.connectionStatus,
     isHydrated: () => session.isHydrated,
@@ -725,19 +759,29 @@ function undoReview() {
   if (suggestions.undoDecision()) editorRef.value?.view.focus();
 }
 
-watch(() => [suggestions.activeId, suggestions.hoveredId, suggestions.visible, suggestions.openSuggestions, suggestions.authorColors], () => {
+watch(() => suggestions.authorColors, () => {
   for (const span of editorCanvas.value?.querySelectorAll<HTMLElement>(suggestionSelector) ?? []) {
-    const id = span.dataset.suggestionId;
     const author = span.dataset.authorId;
-    if (author) {
-      const slot = suggestions.authorSlot(author);
-      for (const cssClass of span.classList) {
-        if (/^a[1-8]$/.test(cssClass) && cssClass !== slot) span.classList.replace(cssClass, slot);
-      }
+    if (!author) continue;
+    const slot = suggestions.authorSlot(author);
+    for (const cssClass of span.classList) {
+      if (/^a[1-8]$/.test(cssClass) && cssClass !== slot) span.classList.replace(cssClass, slot);
     }
-    span.classList.toggle("suggestion-highlighted", suggestions.visible && (id === suggestions.activeId || id === suggestions.hoveredId));
   }
 }, { flush: "post" });
+
+watch(
+  [() => suggestions.activeId, () => suggestions.hoveredId, () => suggestions.visible, outlineDoc],
+  ([active, hovered, visible], [previousActive, previousHovered]) => {
+    for (const id of new Set([active, hovered, previousActive, previousHovered])) {
+      if (!id) continue;
+      for (const span of editorCanvas.value?.querySelectorAll(`[data-suggestion-id="${CSS.escape(id)}"]`) ?? []) {
+        span.classList.toggle("suggestion-highlighted", visible && (id === active || id === hovered));
+      }
+    }
+  },
+  { flush: "post" },
+);
 
 watch(() => session.mode, () => {
   suggestions.showInViewing = false;
@@ -801,12 +845,10 @@ function selectSurface(next: boolean, focus = false) {
   if (!sourceDoc.value || !session.isHydrated || isSessionLocked()) return false;
   if (next === markdown.value) return true;
   if (source.value?.finishEditing() === false) return false;
+  focusMarkdown.value = next && focus;
   markdown.value = next;
   syncEditorEditable();
-  if (focus) void nextTick(() => {
-    if (next) source.value?.focus();
-    else editorRef.value?.view.focus();
-  });
+  if (!next && focus) void nextTick(() => editorRef.value?.view.focus());
   return true;
 }
 
@@ -1041,6 +1083,7 @@ onBeforeUnmount(() => {
         v-if="markdown && sourceDoc"
         ref="source"
         :loro-doc="sourceDoc"
+        :focus-on-mount="focusMarkdown"
         :actor="sourceActor"
         :mode="sourceMode"
         :comments="sourceComments"
@@ -1090,6 +1133,7 @@ onBeforeUnmount(() => {
     ><MessageSquare :size="13" /> Comment</button>
     <p v-if="comments.error" class="comment-service-error" role="alert">{{ comments.error }}</p>
     <ShareDialog
+      v-if="shareDialogRequested"
       v-model:open="shareDialogOpen"
       :doc-id="session.docUuid"
       :doc-title="session.docTitle || session.docId"

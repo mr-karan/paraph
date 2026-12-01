@@ -1,9 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
-import DocsHome from "./components/DocsHome.vue";
-import LinkPasswordView from "./components/LinkPasswordView.vue";
-import LoginView from "./components/LoginView.vue";
-import ParaphEditor from "./components/ParaphEditor.vue";
 import { useAuthStore } from "./stores/auth";
+import { reportChunkLoadFailure } from "./utils/chunk-load";
+import { ensureParaphCoreWasm } from "./wasm/bridge";
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -11,33 +9,47 @@ export const router = createRouter({
     {
       path: "/",
       name: "home",
-      component: DocsHome,
+      component: () => import("./components/DocsHome.vue"),
     },
     {
       path: "/login",
       name: "login",
-      component: LoginView,
+      component: () => import("./components/LoginView.vue"),
     },
     {
       path: "/link-password",
       name: "link-password",
-      component: LinkPasswordView,
+      component: () => import("./components/LinkPasswordView.vue"),
     },
     {
       path: "/d/:slug",
       name: "document",
-      component: ParaphEditor,
+      component: () => {
+        const auth = useAuthStore();
+        if (auth.authenticated || auth.devOpenAccess) {
+          // Start compiling while the route loads. The editor handles initialization failures.
+          void ensureParaphCoreWasm().catch(() => undefined);
+        }
+        return import("./components/ParaphEditor.vue");
+      },
     },
   ],
 });
 
 router.beforeEach(async (to) => {
   const authStore = useAuthStore();
-  try {
-    await authStore.loadMe();
-  } catch {
-    // Allow navigation to render its own error or retry if auth/me is transiently unreachable.
-    return true;
+  if (!authStore.loaded) {
+    if (to.name === "document") {
+      // The editor joins this request while its modules load.
+      void authStore.loadMe().catch(() => undefined);
+      return true;
+    }
+    try {
+      await authStore.loadMe();
+    } catch {
+      // Allow navigation to render its own error or retry if auth/me is transiently unreachable.
+      return true;
+    }
   }
 
   if (
@@ -52,4 +64,8 @@ router.beforeEach(async (to) => {
   }
 
   return true;
+});
+
+router.onError((_error, to) => {
+  reportChunkLoadFailure("Could not open this page.", router.resolve(to).href);
 });

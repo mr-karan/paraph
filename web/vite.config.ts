@@ -9,5 +9,14 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (/\/node_modules\/(?:@tiptap\/[^/]+|prosemirror-[^/]+)\//.test(id)) return "prosemirror";
+          if (/\/node_modules\/(?:@codemirror\/[^/]+|@lezer\/[^/]+)\//.test(id)) return "codemirror";
+        },
+      },
+    },
   },
 });

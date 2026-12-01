@@ -78,6 +78,11 @@ export const useAuthStore = defineStore("auth", () => {
     return request;
   }
 
+  function invalidate() {
+    inFlightLoad = null;
+    loaded.value = false;
+  }
+
   function setAuthenticatedUser(nextUser: UserRecord): void {
     inFlightLoad = null;
     resumeOfflineSnapshotWrites();
@@ -109,6 +114,7 @@ export const useAuthStore = defineStore("auth", () => {
     localAuthEnabled,
     devOpenAccess,
     loadMe,
+    invalidate,
     setAuthenticatedUser,
     signOut,
   };

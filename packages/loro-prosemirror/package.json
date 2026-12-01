@@ -12,6 +12,7 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./presence": "./src/cursor/ephemeral-store.ts",
     "./wasm": "./src/wasm/index.ts"
   },
   "sideEffects": false,

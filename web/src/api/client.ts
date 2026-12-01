@@ -6,13 +6,13 @@ import {
   type WasmDocSummary,
   type WasmSuggestOpResult,
 } from "loro-prosemirror/wasm";
-import {
-  CursorEphemeralStore,
-  type CommentAnchor,
-  type CursorUser,
-  type DocRole,
-  type EditorInteractionMode,
-  type LoroDocType,
+import { CursorEphemeralStore } from "loro-prosemirror/presence";
+import type {
+  CommentAnchor,
+  CursorUser,
+  DocRole,
+  EditorInteractionMode,
+  LoroDocType,
 } from "loro-prosemirror";
 import {
   clampModeForRole,
@@ -38,6 +38,7 @@ const SYNC_FULL_RESET = 0x03;
 const IDB_NAME = "paraph_offline_v1";
 const IDB_STORE = "doc_snapshots";
 const IDB_DEBOUNCE_MS = 500;
+const WASM_INSPECTION_DEBOUNCE_MS = 200;
 const WS_CLOSE_ACCESS_REVOKED = 4401;
 const WS_CLOSE_WRITE_REJECTED = 4403;
 const WS_CLOSE_DOC_TRASHED = 4410;
@@ -1611,7 +1612,6 @@ export class DocCollabClient {
       }
       this.sendOrQueueUpdate(bytes);
       this.schedulePersistOfflineState();
-      this.scheduleWasmInspection();
     });
 
     this.unsubDocSummary = this.doc.subscribe(() => {
@@ -1640,9 +1640,8 @@ export class DocCollabClient {
       window.addEventListener("pagehide", this.handlePageHide);
     }
 
-    this.scheduleWasmInspection();
-
     if (this.hydrated) {
+      this.inspectWasm();
       this.options.callbacks.onHydrationChange(true);
     }
 
@@ -1657,6 +1656,7 @@ export class DocCollabClient {
   private markHydrated(): void {
     if (!this.hydrated) {
       this.hydrated = true;
+      this.inspectWasm();
       this.options.callbacks.onHydrationChange(true);
     }
   }
@@ -2206,7 +2206,6 @@ export class DocCollabClient {
       this.isImportingRemote = false;
     }
     this.schedulePersistOfflineState();
-    this.scheduleWasmInspection();
   }
 
   setMode(mode: EditorInteractionMode): void {
@@ -2360,28 +2359,22 @@ export class DocCollabClient {
   }
 
   private scheduleWasmInspection(): void {
-    if (this.destroyed) {
-      return;
-    }
-    if (this.wasmSummaryTimer !== null) {
-      return;
-    }
+    if (this.destroyed || !this.hydrated) return;
+    if (this.wasmSummaryTimer !== null) clearTimeout(this.wasmSummaryTimer);
     this.wasmSummaryTimer = setTimeout(() => {
       this.wasmSummaryTimer = null;
-      if (this.destroyed) {
-        return;
-      }
-      const rootMap = this.doc.getMap("doc");
-      if (rootMap.size === 0) {
-        return;
-      }
-      try {
-        const summary = this.doc.summarize();
-        this.options.callbacks.onWasmSummary(true, summary, this.wasmVersion);
-      } catch {
-        // Ignore transient mid-initialization snapshot states.
-      }
-    }, 60);
+      this.inspectWasm();
+    }, WASM_INSPECTION_DEBOUNCE_MS);
+  }
+
+  private inspectWasm(): void {
+    if (this.doc.getMap("doc").size === 0) return;
+    try {
+      const summary = this.doc.summarize();
+      this.options.callbacks.onWasmSummary(true, summary, this.wasmVersion);
+    } catch {
+      // Ignore transient mid-initialization snapshot states.
+    }
   }
 
   private scheduleReconnect(): void {

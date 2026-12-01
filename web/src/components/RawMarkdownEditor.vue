@@ -33,6 +33,7 @@ type Projection = ReturnType<LoroDoc["projectMarkdownWithBadges"]>;
 type LineBadge = Projection["lineBadges"][number];
 const props = defineProps<{
   loroDoc: LoroDoc;
+  focusOnMount: boolean;
   actor: WasmVerifiedActor;
   mode: "edit" | "suggest" | "readOnly";
   comments: readonly ResolvedCommentSpan[];
@@ -299,7 +300,7 @@ function editAccess() {
   return [EditorState.readOnly.of(!editable), EditorView.editable.of(editable)];
 }
 
-defineExpose({ dirty, finishEditing, dispose: destroy, focus: () => view?.focus() });
+defineExpose({ dirty, finishEditing, dispose: destroy });
 
 function mount() {
   if (!host.value) return;
@@ -367,7 +368,10 @@ function destroy() {
   dirty.value = false;
 }
 
-onMounted(mount);
+onMounted(() => {
+  mount();
+  if (props.focusOnMount) view?.focus();
+});
 onBeforeUnmount(destroy);
 watch(() => props.loroDoc, () => {
   destroy();

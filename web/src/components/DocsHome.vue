@@ -183,6 +183,7 @@ async function loadDocs(): Promise<void> {
       return;
     }
     if (err instanceof ApiClientError && err.status === 401) {
+      auth.invalidate();
       await router.replace({ name: "login", query: { next: "/" } });
       return;
     }
@@ -222,6 +223,7 @@ async function loadMoreDocs(): Promise<void> {
       return;
     }
     if (err instanceof ApiClientError && err.status === 401) {
+      auth.invalidate();
       await router.replace({ name: "login", query: { next: "/" } });
       return;
     }

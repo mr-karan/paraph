@@ -25,6 +25,7 @@ const orphans = computed(() => comments.open.filter((thread) => comments.ranges.
 const anchored = computed(() => comments.open.filter((thread) => comments.ranges.get(thread.id)?.kind === "range"));
 let frame: number | null = null;
 let observer: ResizeObserver | undefined;
+let observed = new Set<Element>();
 
 function layout() {
   frame = null;
@@ -73,7 +74,11 @@ function layout() {
     cluster.desiredTop = Math.max(minTop, focusedSpan.getBoundingClientRect().top - railTop - childOffset - 10);
   }
   const cards = alignMarginCards(measured, focusedRoot?.id ?? comments.activeId, minTop);
-  for (const card of cards) elements.get(card.id)?.style.setProperty("top", `${card.top}px`);
+  for (const card of cards) {
+    const element = elements.get(card.id);
+    const top = `${card.top}px`;
+    if (element && element.style.top !== top) element.style.top = top;
+  }
   const last = cards.at(-1);
   const height = last ? Math.ceil(last.top + last.height + 32) : 0;
   if (rail.value.style.minHeight !== `${height}px`) rail.value.style.minHeight = `${height}px`;
@@ -89,18 +94,26 @@ function schedule() {
 }
 
 function observe() {
-  observer?.disconnect();
-  if (props.canvas) observer?.observe(props.canvas);
-  if (unanchored.value) observer?.observe(unanchored.value);
-  for (const card of layer.value?.children ?? []) observer?.observe(card);
+  if (!observer) return;
+  const next = new Set<Element>(layer.value?.children);
+  if (props.canvas) next.add(props.canvas);
+  if (unanchored.value) next.add(unanchored.value);
+  for (const element of observed) {
+    if (!next.has(element)) observer.unobserve(element);
+  }
+  for (const element of next) {
+    if (!observed.has(element)) observer.observe(element);
+  }
+  observed = next;
   schedule();
 }
 
-watch(() => [comments.ranges, comments.activeId, comments.drawerOpen], layoutNow, { flush: "post" });
+watch(() => comments.ranges, layoutNow, { flush: "post" });
+watch(() => [comments.activeId, comments.draftAnchor, comments.drawerOpen], layoutNow, { flush: "post" });
 watch(() => [props.canvas, props.mobile, comments.open, comments.draftAnchor, anchored.value, orphans.value, roots.value], observe, { flush: "post" });
 
 onMounted(() => {
-  observer = new ResizeObserver(layoutNow);
+  observer = new ResizeObserver(schedule);
   observe();
   window.addEventListener("resize", schedule);
   document.fonts.addEventListener("loadingdone", schedule);

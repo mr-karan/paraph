@@ -7,6 +7,8 @@ import { authorSlotFromId, slotClass } from "../utils/presentation";
 import { useCommentsStore } from "./comments";
 import { useDocSessionStore } from "./session";
 
+const SUGGESTION_REFRESH_INTERVAL_MS = 64;
+
 export const useSuggestionsStore = defineStore("suggestions", () => {
   const session = useDocSessionStore();
   const comments = useCommentsStore();
@@ -31,6 +33,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   let doc: LoroDoc | undefined;
   let subscription: Subscription | undefined;
   let history: LoroUndoPluginState | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let anchorFor: ((id: string) => CommentAnchor | null) | undefined;
 
@@ -48,9 +51,13 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   });
 
   function rememberPeers() {
-    const colors = new Map(presenceColors.value);
-    for (const peer of session.peers) colors.set(peer.userId, peer.colorIndex);
-    presenceColors.value = colors;
+    let colors: Map<string, number> | undefined;
+    for (const peer of session.peers) {
+      if (presenceColors.value.get(peer.userId) === peer.colorIndex) continue;
+      colors ??= new Map(presenceColors.value);
+      colors.set(peer.userId, peer.colorIndex);
+    }
+    if (colors) presenceColors.value = colors;
   }
 
   function authorSlot(id: string) {
@@ -59,9 +66,11 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   }
 
   function refresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     if (!doc || !session.isHydrated) return;
     const previous = activeId.value;
-    openSuggestions.value = doc.extractOpenSuggestions().map((suggestion) => {
+    const next = doc.extractOpenSuggestions().map((suggestion) => {
       if (suggestion.kind !== "block_attr") return suggestion;
       const siblings = doc?.getContainerById(suggestion.anchorContainerId)?.parent();
       if (!(siblings instanceof LoroList)) return suggestion;
@@ -86,6 +95,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
       }
       return suggestion;
     });
+    if (JSON.stringify(next) !== JSON.stringify(openSuggestions.value)) openSuggestions.value = next;
     if (previous && !byId.value.has(previous)) {
       comments.activeId = null;
       comments.sheetOpen = false;
@@ -99,12 +109,23 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
     anchorFor = getAnchor;
     subscription = doc.subscribe((event) => {
       if (event.by === "local" && toast.value?.undo) dismissToast();
-      refresh();
+      if (event.by === "local" && (event.origin === "loroSyncPlugin" || event.origin === "sys:suggest")) {
+        refreshTimer ??= setTimeout(refresh, SUGGESTION_REFRESH_INTERVAL_MS);
+      } else {
+        refresh();
+      }
     });
     refresh();
   }
 
+  function getOpenCount() {
+    if (refreshTimer !== undefined) refresh();
+    return openSuggestions.value.length;
+  }
+
   function reset() {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     subscription?.unsubscribe();
     subscription = undefined;
     doc = undefined;
@@ -206,7 +227,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   return {
     openSuggestions, byId, visible, activeId, hoveredId, showInViewing, toast, canReview, canWithdraw,
     authorColors, authorSlot, rememberPeers, canUndoDecision, undoDecision, dismissToast,
-    attach, refresh, reset, notify, showError, step, anchor: (id: string) => anchorFor?.(id) ?? null,
+    attach, refresh, getOpenCount, reset, notify, showError, step, anchor: (id: string) => anchorFor?.(id) ?? null,
     accept: (id: string) => decision("accept", id), reject: (id: string) => decision("reject", id),
     withdraw, acceptAll: () => decision("accept"), rejectAll: () => decision("reject"),
   };
