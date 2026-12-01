@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { initialsFor, slotClass } from "../utils/presentation";
-import { Ellipsis, MessageSquare, LogOut, Moon, Share2, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { Clock3, Ellipsis, MessageSquare, LogOut, Moon, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { ApiClientError, type MarkdownDiffStats } from "../api/client";
 import { useCommentsStore } from "../stores/comments";
 import { useAuthStore } from "../stores/auth";
+import { useApprovalsStore } from "../stores/approvals";
 import { useDocSessionStore } from "../stores/session";
 import { paletteShortcut, usePaletteStore } from "../stores/palette";
+import { useVersionsStore } from "../stores/versions";
 import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
 
@@ -25,6 +27,12 @@ const auth = useAuthStore();
 const session = useDocSessionStore();
 const comments = useCommentsStore();
 const palette = usePaletteStore();
+const approvals = useApprovalsStore();
+const history = useVersionsStore();
+const canReadHistory = computed(() =>
+  session.docUuid && !session.docTrashed && !session.accessRevoked && !session.accessDenied &&
+  !["ERR_EPOCH_STALE", "ERR_RESTORE_EPOCH", "ERR_WRITE_REVOKED"].includes(session.syncError?.code ?? ""),
+);
 
 const utilitiesOpen = ref(false);
 const signingOut = ref<boolean>(false);
@@ -119,6 +127,25 @@ const statusLabel = computed(() => {
         <span class="header-connection-label">{{ statusLabel }}</span>
       </span>
 
+      <button
+        v-if="canReadHistory && approvals.report"
+        type="button"
+        class="badge signoff-pill"
+        :class="{
+          'badge-ok': approvals.reviewStatus === 'approved',
+          'badge-review': approvals.reviewStatus === 'in_review' || approvals.reviewStatus === 'approved_outdated',
+          'badge-danger': approvals.reviewStatus === 'changes_requested',
+        }"
+        data-testid="review-status-pill"
+        :aria-expanded="approvals.open"
+        :aria-label="approvals.label"
+        :title="approvals.label"
+        @click="approvals.open = true"
+      >
+        <ShieldCheck :size="14" />
+        <span>{{ approvals.label }}</span>
+      </button>
+
       <span
         v-if="signOutError"
         class="title-error badge badge-danger"
@@ -141,6 +168,19 @@ const statusLabel = computed(() => {
           {{ initialsFor(peer.name) }}
         </div>
       </div>
+
+      <button
+        v-if="canReadHistory"
+        type="button"
+        class="btn btn-ghost header-action"
+        data-testid="open-version-history"
+        :aria-expanded="history.open"
+        aria-label="History"
+        @click="history.open = true"
+      >
+        <Clock3 :size="14" />
+        <span class="header-action-label">History</span>
+      </button>
 
       <button
         v-if="session.docUuid && !session.accessDenied && !session.accessRevoked"
@@ -167,7 +207,7 @@ const statusLabel = computed(() => {
       ><kbd>{{ paletteShortcut }}</kbd></button>
 
       <ExportImportMenu
-        v-if="session.docUuid && !session.docTrashed && !session.accessRevoked && !session.accessDenied"
+        v-if="canReadHistory"
         :key="session.docUuid"
         :doc-id="session.docUuid"
         :role="session.role"

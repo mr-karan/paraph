@@ -196,8 +196,8 @@ impl VersionContent {
                 let editor = block
                     .new_index
                     .and_then(|index| by_block.get(&index).copied())
-                    .or(created_by)
-                    .or(last_editor);
+                    .or(last_editor)
+                    .or(created_by);
                 for segment in block
                     .segments
                     .iter_mut()

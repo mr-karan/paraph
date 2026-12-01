@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, CodeXml, Eye, Heading, History, MessageSquare, PenLine, Pencil, Share2, X } from "lucide-vue-next";
+import { Check, CodeXml, Eye, Heading, History, MessageSquare, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -24,7 +24,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   ApiClientError,
   DocCollabClient,
-  type DocEventMessage,
+  type EpochConflict,
   type MarkdownDiffStats,
   getDoc,
 } from "../api/client";
@@ -38,6 +38,8 @@ import { resolveSourceComments } from "../editor/source-comments";
 import { usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useAuthStore } from "../stores/auth";
+import { useApprovalsStore } from "../stores/approvals";
+import { useVersionsStore } from "../stores/versions";
 import {
   clampModeForRole,
   type SyncErrorInfo,
@@ -55,9 +57,12 @@ import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
+import OfflineRescueBanner from "./OfflineRescueBanner.vue";
 import RawMarkdownEditor from "./RawMarkdownEditor.vue";
 import ReviewBar from "./ReviewBar.vue";
+import ReviewSignOffPanel from "./ReviewSignOffPanel.vue";
 import ShareDialog from "./ShareDialog.vue";
+import VersionHistoryDrawer from "./VersionHistoryDrawer.vue";
 
 export interface ParaphTestHook {
   readonly editor: Editor;
@@ -104,6 +109,19 @@ const auth = useAuthStore();
 const session = useDocSessionStore();
 const suggestions = useSuggestionsStore();
 const palette = usePaletteStore();
+const versions = useVersionsStore();
+const approvals = useApprovalsStore();
+const epochConflict = shallowRef<EpochConflict | null>(null);
+const canWriteHistory = computed(() =>
+  session.canEditRole && session.isHydrated && session.connectionStatus === "connected" && !isSessionLocked(),
+);
+const canDecideReview = computed(() =>
+  auth.user !== null && session.role !== "view" && session.connectionStatus === "connected" && !isSessionLocked(),
+);
+const reviewRequested = computed(() => canDecideReview.value && approvals.reviewers.some(reviewer =>
+  reviewer.reviewerId === auth.user?.id &&
+  (reviewer.status === "pending" || (reviewer.status === "approved" && approvals.report?.freshness?.status === "outdated")),
+));
 const canReplyToSuggestion = computed(() => canComment.value &&
   (session.mode !== "viewing" || session.role === "comment"));
 
@@ -140,6 +158,17 @@ let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
 let mountSequence = 0;
 let isUnmounted = false;
+let approvalRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleApprovalRefresh() {
+  if (!session.docUuid || session.connectionStatus !== "connected" || approvals.reviewStatus !== "approved_outdated") return;
+  clearTimeout(approvalRefreshTimer);
+  approvalRefreshTimer = setTimeout(() => {
+    if (session.connectionStatus === "connected" && approvals.reviewStatus === "approved_outdated" && !isSessionLocked()) {
+      void approvals.refresh(session.docUuid);
+    }
+  }, 2500);
+}
 
 function parseRole(raw: unknown): DocRole {
   if (
@@ -179,7 +208,7 @@ function parseColorIndex(raw: unknown, fallbackName: string): number {
 }
 
 function isSessionLocked(): boolean {
-  return session.docTrashed || session.accessRevoked || session.accessDenied;
+  return session.docTrashed || session.accessRevoked || session.accessDenied || epochConflict.value !== null;
 }
 
 function refreshUndoRedoFlags(ed: { state: EditorState }): void {
@@ -430,11 +459,22 @@ async function mountDocumentSession(resetSeed?: {
         session.wasmVersion = version;
         session.schemaValid = valid;
         session.docSummary = summary;
+        scheduleApprovalRefresh();
       },
       onFullReset: (snapshotBytes, snapshotEpoch, restoreEpoch) => {
         void mountDocumentSession({ snapshotBytes, snapshotEpoch, restoreEpoch });
       },
-      onDocEvent: (event: DocEventMessage) => {
+      onEpochConflict: (conflict) => {
+        epochConflict.value = conflict;
+        session.isHydrated = false;
+        session.syncError = { code: conflict.errorCode, reason: conflict.reason ?? "" };
+        markdown.value = false;
+        versions.open = false;
+        approvals.open = false;
+        shareDialogOpen.value = false;
+        syncEditorEditable();
+      },
+      onDocEvent: (event) => {
         if (event.type === "doc.updated") {
           session.applyDocRecord(event.data);
           document.title = `${event.data.title} · Paraph`;
@@ -449,6 +489,17 @@ async function mountDocumentSession(resetSeed?: {
             shareDialogOpen.value = false;
             collabClient?.markDocTrashed();
             syncEditorEditable();
+          }
+        } else if (event.type === "version.created" || event.type === "approval.updated") {
+          if (session.docUuid === event.data.id) {
+            versions.onVersionCreated(event.data.id);
+            if (event.type === "version.created") {
+              scheduleApprovalRefresh();
+            } else {
+              clearTimeout(approvalRefreshTimer);
+              approvals.onApprovalUpdated(event.data.id);
+              if (approvals.open) void versions.load(event.data.id);
+            }
           }
         } else {
           comments.upsert(event.data.comment);
@@ -592,6 +643,10 @@ async function mountDocumentSession(resetSeed?: {
 }
 
 function teardownSession(saveSource = true): void {
+  clearTimeout(approvalRefreshTimer);
+  versions.reset();
+  approvals.reset();
+  epochConflict.value = null;
   if (saveSource && sourceMode.value === "edit") source.value?.finishEditing();
   source.value?.dispose();
   markdown.value = false;
@@ -609,6 +664,19 @@ function teardownSession(saveSource = true): void {
   collabClient?.destroy();
   collabClient = null;
 }
+
+async function recoverOfflineCopy(slug?: string): Promise<void> {
+  await collabClient?.discardLocalStateAndResync(async () => {
+    if (slug) await router.push({ name: "document", params: { slug } });
+    else await mountDocumentSession();
+  });
+}
+
+watch(() => [session.docUuid, session.connectionStatus], () => {
+  if (session.docUuid && session.connectionStatus === "connected") {
+    void approvals.refresh(session.docUuid);
+  }
+});
 
 function handleSuggestFormat(
   markType: "bold" | "italic" | "strike" | "code",
@@ -799,6 +867,16 @@ const unregisterPalette = palette.registerActions(() => {
       id: "comment-history", label: "Toggle Comment History", icon: History,
       run: () => { comments.drawerOpen = !comments.drawerOpen; },
     });
+    actions.push({
+      id: "open-history", label: "Open version history", icon: History,
+      run: () => { versions.open = true; },
+    });
+    if (approvals.report !== null) {
+      actions.push({
+        id: "open-review", label: "Open review & sign-off", icon: ShieldCheck,
+        run: () => { approvals.open = true; },
+      });
+    }
     if (session.canManageSharing) actions.push({ id: "share", label: "Open Share", icon: Share2, run: handleOpenShare });
   }
   return actions;
@@ -879,6 +957,21 @@ onBeforeUnmount(() => {
       @imported="notifyImported"
     />
 
+    <OfflineRescueBanner
+      v-if="epochConflict"
+      :conflict="epochConflict"
+      :title="session.docTitle"
+      :discard="recoverOfflineCopy"
+      :open-copy="recoverOfflineCopy"
+    />
+
+    <VersionHistoryDrawer v-if="versions.open" :can-write="canWriteHistory" />
+    <ReviewSignOffPanel
+      v-if="approvals.open"
+      :can-request="canWriteHistory && auth.user !== null"
+      :can-decide="canDecideReview"
+    />
+
     <div
       v-if="session.docTrashed"
       class="doc-trashed-banner"
@@ -924,6 +1017,7 @@ onBeforeUnmount(() => {
     <span hidden data-testid="wasm-status">{{ session.wasmReady ? `v${session.wasmVersion}` : "loading" }}</span>
 
     <EditorToolbar
+      v-if="!epochConflict"
       :editor="editorRef"
       :markdown="markdown"
       :can-upload-image="imageUpload.canUpload()"
@@ -937,7 +1031,11 @@ onBeforeUnmount(() => {
       @suggest-block="handleSuggestBlock"
     />
 
-    <ReviewBar @focus="focusMarginCard($event, true)" @undo="undoReview" />
+    <div v-if="reviewRequested" class="signoff-banner" role="status">
+      <strong>Your review is requested</strong>
+      <button type="button" class="btn" @click="approvals.open = true">Review document</button>
+    </div>
+    <ReviewBar v-if="!epochConflict" @focus="focusMarginCard($event, true)" @undo="undoReview" />
     <main class="editor-workspace" :class="{ 'with-drawer': comments.drawerOpen }">
       <RawMarkdownEditor
         v-if="markdown && sourceDoc"

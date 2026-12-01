@@ -947,13 +947,14 @@ async fn exercise_preserving_restore(
     expect_version(&mut editor_ws).await;
     let without_block = request(
         addr,
-        editor_jar,
+        owner_jar,
         "POST",
         &versions,
         Some(json!({"label":"Without the first block"})),
         201,
     )
     .await;
+    assert_eq!(without_block["createdBy"], owner.to_string());
     let compare_to = without_block["id"].as_str().unwrap();
     let diff = request(
         addr,
