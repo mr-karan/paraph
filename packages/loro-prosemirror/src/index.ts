@@ -18,10 +18,7 @@ export {
   type LoroNodeMapping,
   type LoroDocType,
   type LoroChildrenListType,
-  type LoroNodeContainerType,
   type LoroNode,
-  type LoroContainer,
-  type LoroType,
 } from "./lib";
 export { configLoroTextStyle } from "./text-style";
 export {

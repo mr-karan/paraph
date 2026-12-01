@@ -1,5 +1,4 @@
 import {
-  type Container,
   type ContainerID,
   type Delta,
   isContainer,
@@ -8,9 +7,8 @@ import {
   LoroList,
   LoroMap,
   LoroText,
-  LoroTree,
   type Value,
-} from "loro-crdt";
+} from "./wasm";
 import { type Attrs, Mark, Node, Schema } from "prosemirror-model";
 import { type EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -21,29 +19,9 @@ export const ATTRIBUTES_KEY = "attributes";
 export const CHILDREN_KEY = "children";
 export const NODE_NAME_KEY = "nodeName";
 
-export type LoroChildrenListType = LoroList<
-  LoroMap<LoroNodeContainerType> | LoroText
->;
-
-export type LoroNodeContainerType = {
-  [CHILDREN_KEY]: LoroChildrenListType;
-  [ATTRIBUTES_KEY]: LoroMap<Record<string, Value>>;
-  [NODE_NAME_KEY]: string;
-};
-
-export type LoroDocType = LoroDoc<{
-  doc: LoroMap<LoroNodeContainerType>;
-}>;
-
-export type LoroNode = LoroMap<LoroNodeContainerType>;
-
-export type LoroContainer =
-  | LoroChildrenListType
-  | LoroMap<LoroNodeContainerType>
-  | LoroText
-  | LoroTree;
-
-export type LoroType = LoroContainer | Value;
+export type LoroChildrenListType = LoroList;
+export type LoroDocType = LoroDoc;
+export type LoroNode = LoroMap;
 
 export type LoroNodeMapping = Map<ContainerID, Node | Node[]>;
 
@@ -198,16 +176,16 @@ export function updateLoroToPmState(
 
   let isInit = false;
   if (map.get(NODE_NAME_KEY) == null) {
-    doc.commit({ origin: "sys:init" });
+    doc.commit("sys:init");
     isInit = true;
     map.set(NODE_NAME_KEY, node.type.name);
   }
 
   updateLoroMap(map, node, mapping);
   if (isInit) {
-    doc.commit({ origin: "sys:init" });
+    doc.commit("sys:init");
   } else {
-    doc.commit({ origin: "loroSyncPlugin" });
+    doc.commit("loroSyncPlugin");
   }
 }
 
@@ -261,7 +239,7 @@ export function createNodeFromLoroObj(
     }
 
     try {
-      const rawAttrs = attributes.toJSON() as Record<string, unknown>;
+      const rawAttrs = attributes.toJSON();
       retval = schema.node(nodeName, rawAttrs, mappedChildren);
       WEAK_NODE_TO_LORO_CONTAINER_MAPPING.set(retval, obj.id);
     } catch (err) {
@@ -319,18 +297,14 @@ export function createLoroText(
   nodes: Node[],
   mapping: LoroNodeMapping,
 ): LoroText {
-  const inserted = parentList.insertContainer(
-    pos ?? parentList.length,
-    new LoroText(),
-  );
-  const obj = inserted.getAttached() ?? inserted;
+  const obj = parentList.insertText(pos ?? parentList.length);
 
   const delta: Delta<string>[] = nodes.map((node) => ({
     insert: node.text ?? "",
     attributes: nodeMarksToAttributes(node.marks),
   }));
   if (delta.length > 0) {
-    obj.applyDelta(delta);
+    obj.applyDeltaJson(JSON.stringify(delta));
   }
 
   mapping.set(obj.id, nodes);
@@ -361,7 +335,7 @@ export function updateLoroText(
 
   const styles = diffTextStyles(obj.toDelta(), content);
   if (styles != null) {
-    obj.applyDelta(styles);
+    obj.applyDeltaJson(JSON.stringify(styles));
   }
 }
 
@@ -392,7 +366,7 @@ function diffTextStyles(
     );
     if (length > 0) {
       const patch = attributesPatch(
-        (currentRun.attributes ?? {}) as Record<string, Value>,
+        currentRun.attributes ?? {},
         contentRun.attributes,
       );
       styles.push(
@@ -490,7 +464,7 @@ function eqLoroTextNodes(obj: LoroText, nodes: Node[]): boolean {
     if (!d || !n || d.insert !== n.text) {
       return false;
     }
-    const rawAttrs = (d.attributes ?? {}) as Record<string, Value>;
+    const rawAttrs = d.attributes ?? {};
     const activeKeys = Object.keys(rawAttrs).filter(
       (k) => rawAttrs[k] !== null && rawAttrs[k] !== false && rawAttrs[k] !== undefined,
     );
@@ -522,7 +496,7 @@ function eqLoroObjNode(obj: unknown, node: Node | Node[]): boolean {
     if (!isLegacyEmptyTextblock && loroChildren.length !== normalizedContent.length) {
       return false;
     }
-    const rawAttrs = getLoroMapAttributes(obj).toJSON() as Record<string, unknown>;
+    const rawAttrs = getLoroMapAttributes(obj).toJSON();
     if (!eqAttrs(rawAttrs, node.attrs)) {
       return false;
     }
@@ -693,10 +667,7 @@ export function createLoroMap(
   node: Node,
   mapping: LoroNodeMapping,
 ): LoroNode {
-  const obj = parentList.insertContainer(
-    pos ?? parentList.length,
-    new LoroMap<LoroNodeContainerType>(),
-  );
+  const obj = parentList.insertMap(pos ?? parentList.length);
 
   obj.set(NODE_NAME_KEY, node.type.name);
 
@@ -735,8 +706,8 @@ export function updateLoroMap(
 
 export function getLoroMapAttributes(
   obj: LoroNode,
-): LoroMap<Record<string, Value>> {
-  return obj.getOrCreateContainer(ATTRIBUTES_KEY, new LoroMap());
+): LoroMap {
+  return obj.getOrCreateMap(ATTRIBUTES_KEY);
 }
 
 export function updateLoroMapAttributes(obj: LoroNode, node: Node): void {
@@ -761,7 +732,7 @@ export function updateLoroMapAttributes(obj: LoroNode, node: Node): void {
 }
 
 export function getLoroMapChildren(obj: LoroNode): LoroChildrenListType {
-  return obj.getOrCreateContainer(CHILDREN_KEY, new LoroList());
+  return obj.getOrCreateList(CHILDREN_KEY);
 }
 
 export function updateLoroMapChildren(
@@ -991,22 +962,11 @@ export function clearChangedNodes(
 ): void {
   let sawListDeletion = false;
   for (const e of event.events) {
-    if (
-      e.diff.type === "list" &&
-      e.diff.diff.some((item) => "delete" in item && item.delete != null)
-    ) {
+    if (e.listDeletion) {
       sawListDeletion = true;
     }
-    const obj: Container | undefined = doc.getContainerById(e.target);
-    if (!obj) {
-      continue;
-    }
-    mapping.delete(obj.id);
-
-    let parentObj: Container | undefined = obj.parent();
-    while (parentObj) {
-      mapping.delete(parentObj.id);
-      parentObj = parentObj.parent();
+    for (const id of e.path) {
+      mapping.delete(id);
     }
   }
 

@@ -1,4 +1,4 @@
-import { Cursor, EphemeralStore } from "loro-crdt";
+import { Cursor, EphemeralStore, type Value } from "../wasm";
 import { PluginKey } from "prosemirror-state";
 
 import {
@@ -22,8 +22,6 @@ export type ParaphPresencePayload = {
   activeThreadId: string | null;
 };
 
-type PresenceStateMap = Record<string, ParaphPresencePayload>;
-
 function decodeCursorSafe(bytes: unknown): Cursor | undefined {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
     return undefined;
@@ -35,7 +33,24 @@ function decodeCursorSafe(bytes: unknown): Cursor | undefined {
   }
 }
 
-export class CursorEphemeralStore extends EphemeralStore<PresenceStateMap> {
+function isValueMap(value: Value | undefined): value is Record<string, Value> {
+  return value != null && typeof value === "object" &&
+    !Array.isArray(value) && !(value instanceof Uint8Array);
+}
+
+function decodeRole(value: Value | undefined): DocRole {
+  switch (value) {
+    case "view":
+    case "comment":
+    case "suggest":
+    case "owner":
+      return value;
+    default:
+      return "edit";
+  }
+}
+
+export class CursorEphemeralStore extends EphemeralStore {
   private localKey: string;
   private user: CursorUser;
   private role: DocRole;
@@ -125,7 +140,7 @@ export class CursorEphemeralStore extends EphemeralStore<PresenceStateMap> {
 
   private publishLocal(): void {
     this.set(this.localKey, {
-      user: this.user,
+      user: { ...this.user },
       role: this.role,
       mode: this.mode,
       cursor: {
@@ -159,26 +174,27 @@ export class CursorEphemeralStore extends EphemeralStore<PresenceStateMap> {
   }
 
   private decodePayload(
-    raw: ParaphPresencePayload,
+    raw: Value,
   ): CursorPresenceState | undefined {
-    if (!raw.user || typeof raw.user.name !== "string") {
+    if (!isValueMap(raw)) {
+      return undefined;
+    }
+    const { user, role, mode, cursor, activeThreadId } = raw;
+    if (!isValueMap(user) || typeof user.name !== "string") {
       return undefined;
     }
     return {
       user: {
-        id: typeof raw.user.id === "string" ? raw.user.id : "anon",
-        name: raw.user.name,
-        colorIndex:
-          typeof raw.user.colorIndex === "number" ? raw.user.colorIndex : 0,
-        avatarUrl:
-          typeof raw.user.avatarUrl === "string" ? raw.user.avatarUrl : null,
+        id: typeof user.id === "string" ? user.id : "anon",
+        name: user.name,
+        colorIndex: typeof user.colorIndex === "number" ? user.colorIndex : 0,
+        avatarUrl: typeof user.avatarUrl === "string" ? user.avatarUrl : null,
       },
-      role: raw.role ?? "edit",
-      mode: raw.mode ?? "editing",
-      activeThreadId:
-        typeof raw.activeThreadId === "string" ? raw.activeThreadId : null,
-      anchor: decodeCursorSafe(raw.cursor?.anchor),
-      focus: decodeCursorSafe(raw.cursor?.focus),
+      role: decodeRole(role),
+      mode: mode === "suggesting" || mode === "viewing" ? mode : "editing",
+      activeThreadId: typeof activeThreadId === "string" ? activeThreadId : null,
+      anchor: isValueMap(cursor) ? decodeCursorSafe(cursor.anchor) : undefined,
+      focus: isValueMap(cursor) ? decodeCursorSafe(cursor.focus) : undefined,
     };
   }
 

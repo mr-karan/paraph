@@ -1,4 +1,4 @@
-import type { ContainerID, LoroDoc, Subscription } from "loro-crdt";
+import type { ContainerID, LoroDoc, Subscription } from "./wasm";
 import { PluginKey } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import type { LoroDocType, LoroNodeMapping } from "./lib";

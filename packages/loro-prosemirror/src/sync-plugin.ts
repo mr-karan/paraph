@@ -1,4 +1,4 @@
-import { type Cursor, type LoroEventBatch, LoroMap } from "loro-crdt";
+import { type Cursor, type LoroEventBatch, LoroMap } from "./wasm";
 import { Fragment, Slice } from "prosemirror-model";
 import { type EditorState, Plugin, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -31,7 +31,7 @@ function getRootLoroMap(state: LoroSyncPluginState): LoroNode {
   if (state.containerId) {
     const found = state.doc.getContainerById(state.containerId);
     if (found instanceof LoroMap) {
-      return found as LoroNode;
+      return found;
     }
     throw new Error(`Container ${state.containerId} is not a LoroMap`);
   }
@@ -141,17 +141,11 @@ function initSyncView(view: EditorView): (() => void) | undefined {
     return undefined;
   }
 
-  state.docSubscription?.();
-
-  const docSubscription = state.containerId
-    ? state.doc.getContainerById(state.containerId)?.subscribe((event) => {
-        updateNodeOnLoroEvent(view, event);
-      })
-    : state.doc.subscribe((event) => {
-        updateNodeOnLoroEvent(view, event);
-      });
+  state.docSubscription?.unsubscribe();
 
   const innerDoc = getRootLoroMap(state);
+  const onChange = (event: LoroEventBatch) => updateNodeOnLoroEvent(view, event);
+  const docSubscription = state.doc.subscribe(onChange, state.containerId);
   const mapping: LoroNodeMapping = new Map();
 
   if (innerDoc.size === 0) {
@@ -181,7 +175,7 @@ function initSyncView(view: EditorView): (() => void) | undefined {
   }
 
   return () => {
-    docSubscription?.();
+    docSubscription?.unsubscribe();
   };
 }
 

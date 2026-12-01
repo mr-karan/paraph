@@ -1,8 +1,19 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { LoroDoc, LoroList, LoroMap, LoroText } from "../web/node_modules/loro-crdt/nodejs/index.js";
+import initParaphCore, {
+  LoroDoc,
+  LoroList,
+  LoroMap,
+  LoroText,
+} from "../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core.js";
+
+await initParaphCore({
+  module_or_path: readFileSync(
+    new URL("../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core_bg.wasm", import.meta.url),
+  ),
+});
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
@@ -523,24 +534,9 @@ function getFirstLoroText(doc) {
   return text;
 }
 
-function configureClientStyles(doc) {
-  doc.configTextStyle({
-    bold: { expand: "after" },
-    italic: { expand: "after" },
-    strike: { expand: "after" },
-    code: { expand: "none" },
-    link: { expand: "none" },
-    suggestionInsert: { expand: "none" },
-    suggestionDelete: { expand: "none" },
-    suggestionFormat: { expand: "none" },
-  });
-  doc.configDefaultTextStyle({ expand: "none" });
-}
-
 async function injectForgedSuggestAttack(wsUrl, attackName, buildForgedUpdate) {
   return await new Promise((resolvePromise, rejectPromise) => {
     const doc = new LoroDoc();
-    configureClientStyles(doc);
 
     let auth = null;
     let synced = false;
@@ -1057,7 +1053,7 @@ async function runVerification() {
       const vv = doc.oplogVersion();
       getFirstLoroText(doc).delete(0, 7);
       doc.commit();
-      return doc.export({ mode: "update", from: vv });
+      return doc.exportUpdates(vv);
     });
 
     // Attack 2: Unmarked insertion.
@@ -1065,7 +1061,7 @@ async function runVerification() {
       const vv = doc.oplogVersion();
       getFirstLoroText(doc).insert(0, "INJECTED ");
       doc.commit();
-      return doc.export({ mode: "update", from: vv });
+      return doc.exportUpdates(vv);
     });
 
     // Attack 3: Spoofed authorId (claiming Alice's actorKey).
@@ -1073,7 +1069,7 @@ async function runVerification() {
       const vv = doc.oplogVersion();
       const text = getFirstLoroText(doc);
       text.insert(0, "Spoof ");
-      text.mark({ start: 0, end: 6 }, "suggestionInsert:sug_spoof_ws", {
+      text.mark(0, 6, "suggestionInsert:sug_spoof_ws", {
         id: "sug_spoof_ws",
         authorId: aliceInfo.actorKey,
         authorName: "Alice",
@@ -1081,7 +1077,7 @@ async function runVerification() {
         parentId: null,
       });
       doc.commit();
-      return doc.export({ mode: "update", from: vv });
+      return doc.exportUpdates(vv);
     });
 
     // Attack 4: Retroactive suggestionInsert on pre-existing baseline text.
@@ -1091,7 +1087,7 @@ async function runVerification() {
       (doc, auth) => {
         const vv = doc.oplogVersion();
         const text = getFirstLoroText(doc);
-        text.mark({ start: 0, end: 7 }, "suggestionInsert:sug_retro_ws", {
+        text.mark(0, 7, "suggestionInsert:sug_retro_ws", {
           id: "sug_retro_ws",
           authorId: auth.actorKey,
           authorName: auth.displayName ?? "Rogue",
@@ -1099,7 +1095,7 @@ async function runVerification() {
           parentId: null,
         });
         doc.commit();
-        return doc.export({ mode: "update", from: vv });
+        return doc.exportUpdates(vv);
       },
     );
 
@@ -1113,9 +1109,9 @@ async function runVerification() {
         const full = text.toString();
         const idx = full.indexOf(" (RFC)");
         assert(idx !== -1, "could not find Alice's ' (RFC)' span in synced rogue doc");
-        text.unmark({ start: idx, end: idx + 6 }, `suggestionInsert:${aliceSugId}`);
+        text.unmark(idx, idx + 6, `suggestionInsert:${aliceSugId}`);
         doc.commit();
-        return doc.export({ mode: "update", from: vv });
+        return doc.exportUpdates(vv);
       },
     );
 

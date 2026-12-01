@@ -1,4 +1,11 @@
-import { LoroDoc, VersionVector } from "loro-crdt";
+import {
+  LoroDoc,
+  paraphCoreVersion,
+  VersionVector,
+  type Subscription,
+  type WasmDocSummary,
+  type WasmSuggestOpResult,
+} from "loro-prosemirror/wasm";
 import {
   CursorEphemeralStore,
   type CursorUser,
@@ -10,16 +17,10 @@ import {
   clampModeForRole,
   type ConnectionStatus,
   type PeerPresenceItem,
-  type WasmDocSummary,
 } from "../stores/session";
 import {
-  createWasmSuggestBridge,
-  ensureParaphCoreWasm,
-  inspectLoroSnapshotViaWasm,
-  type ParaphSuggestBridge,
   type WasmSuggestFormatMarkType,
   type WasmSuggestFormatOp,
-  type WasmSuggestOpResult,
   type WasmVerifiedActor,
 } from "../wasm/bridge";
 
@@ -1331,8 +1332,7 @@ export class DocCollabClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private wasmSummaryTimer: ReturnType<typeof setTimeout> | null = null;
-  private wasmVersion = "";
-  private suggestBridge: ParaphSuggestBridge | null = null;
+  private readonly wasmVersion = paraphCoreVersion();
   private activeSugId: string | null = null;
   private activeSugUpdatedAtMs: number | null = null;
 
@@ -1344,8 +1344,8 @@ export class DocCollabClient {
     this.flushOfflineState();
   };
 
-  private unsubLocalDoc: (() => void) | null = null;
-  private unsubDocSummary: (() => void) | null = null;
+  private readonly unsubLocalDoc: Subscription;
+  private readonly unsubDocSummary: Subscription;
   private unsubEphemeral: (() => void) | null = null;
 
   constructor(options: ConnectSessionOptions) {
@@ -1356,11 +1356,9 @@ export class DocCollabClient {
     this.snapshotEpoch = options.initialSnapshotEpoch ?? 0;
     this.restoreEpoch = options.initialRestoreEpoch ?? 0;
 
-    const rawDoc = new LoroDoc();
-    const csprngPeer = generateCsprngPeerId();
-    rawDoc.setPeerId(csprngPeer);
-    this.peerId = rawDoc.peerIdStr;
-    this.doc = rawDoc as LoroDocType;
+    this.doc = new LoroDoc();
+    this.doc.setPeerId(generateCsprngPeerId());
+    this.peerId = this.doc.peerIdStr;
 
     if (options.initialSnapshot && options.initialSnapshot.byteLength > 0) {
       this.isImportingRemote = true;
@@ -1396,7 +1394,6 @@ export class DocCollabClient {
       if (!canRoleMutate(this.effectiveRole)) {
         return;
       }
-      this.mirrorBytesToSuggestEngine(bytes);
       this.sendOrQueueUpdate(bytes);
       this.schedulePersistOfflineState();
       this.scheduleWasmInspection();
@@ -1428,14 +1425,7 @@ export class DocCollabClient {
       window.addEventListener("pagehide", this.handlePageHide);
     }
 
-    void ensureParaphCoreWasm().then((version) => {
-      if (this.destroyed) {
-        return;
-      }
-      this.wasmVersion = version;
-      this.initSuggestEngine();
-      this.scheduleWasmInspection();
-    });
+    this.scheduleWasmInspection();
 
     if (this.hydrated) {
       this.options.callbacks.onHydrationChange(true);
@@ -1461,39 +1451,7 @@ export class DocCollabClient {
   }
 
   exportSnapshot(): Uint8Array {
-    return this.doc.export({ mode: "snapshot" });
-  }
-
-  private initSuggestEngine(): void {
-    if (this.destroyed || this.suggestBridge !== null) {
-      return;
-    }
-    let wasmPeerId = generateCsprngPeerId();
-    while (wasmPeerId === this.peerId) {
-      wasmPeerId = generateCsprngPeerId();
-    }
-    const bridge = createWasmSuggestBridge(wasmPeerId);
-    try {
-      const snap = this.doc.export({ mode: "snapshot" });
-      if (snap.byteLength > 0) {
-        bridge.importBytes(snap);
-      }
-      this.suggestBridge = bridge;
-    } catch (err) {
-      bridge.free();
-      console.error("Failed to initialize WasmSuggestEngine:", err);
-    }
-  }
-
-  private mirrorBytesToSuggestEngine(bytes: Uint8Array): void {
-    if (!this.suggestBridge || bytes.byteLength === 0) {
-      return;
-    }
-    try {
-      this.suggestBridge.importBytes(bytes);
-    } catch (err) {
-      console.error("Failed to mirror Loro bytes into WasmSuggestEngine:", err);
-    }
+    return this.doc.exportSnapshot();
   }
 
   private sendOrQueueUpdate(bytes: Uint8Array): void {
@@ -1527,28 +1485,13 @@ export class DocCollabClient {
     };
   }
 
-  private applyWasmProducedUpdate(updateBytes: Uint8Array): void {
-    if (updateBytes.byteLength === 0) {
-      return;
-    }
-    this.isImportingRemote = true;
-    try {
-      this.doc.import(updateBytes);
-    } finally {
-      this.isImportingRemote = false;
-    }
-    this.sendOrQueueUpdate(updateBytes);
-    this.schedulePersistOfflineState();
-    this.scheduleWasmInspection();
-  }
-
   applyWasmSuggestTextEdit(
     containerId: string,
     startUtf16: number,
     endUtf16: number,
     insertText: string,
   ): WasmSuggestOpResult | null {
-    if (this.destroyed || !this.hydrated || !this.suggestBridge) {
+    if (this.destroyed || !this.hydrated) {
       return null;
     }
     const actor = this.currentVerifiedActor();
@@ -1559,19 +1502,19 @@ export class DocCollabClient {
     const newSugId = `sug_${crypto.randomUUID().replace(/-/g, "")}`;
     let result: WasmSuggestOpResult;
     try {
-      result = this.suggestBridge.suggestTextEdit(
+      result = this.doc.suggestTextEdit(
         containerId,
         startUtf16,
         endUtf16,
         insertText,
-        actor,
+        JSON.stringify(actor),
         newSugId,
-        {
+        JSON.stringify({
           activeSugId: this.activeSugId,
           activeSugUpdatedAtMs: this.activeSugUpdatedAtMs,
           nowMs,
           coalesceWindowMs: 5_000,
-        },
+        }),
       );
     } catch (err) {
       console.warn("WASM suggestTextEdit rejected:", err);
@@ -1584,7 +1527,6 @@ export class DocCollabClient {
       this.activeSugId = result.sugId;
       this.activeSugUpdatedAtMs = nowMs;
     }
-    this.applyWasmProducedUpdate(result.updateBytes);
     return result;
   }
 
@@ -1596,7 +1538,7 @@ export class DocCollabClient {
     op: WasmSuggestFormatOp,
     markAttrs: Record<string, unknown> | null = null,
   ): WasmSuggestOpResult | null {
-    if (this.destroyed || !this.hydrated || !this.suggestBridge) {
+    if (this.destroyed || !this.hydrated) {
       return null;
     }
     const actor = this.currentVerifiedActor();
@@ -1607,14 +1549,14 @@ export class DocCollabClient {
     const newSugId = `sug_${crypto.randomUUID().replace(/-/g, "")}`;
     let result: WasmSuggestOpResult;
     try {
-      result = this.suggestBridge.suggestFormatEdit(
+      result = this.doc.suggestFormatEdit(
         containerId,
         startUtf16,
         endUtf16,
         markType,
-        markAttrs,
+        markAttrs === null ? undefined : JSON.stringify(markAttrs),
         op,
-        actor,
+        JSON.stringify(actor),
         newSugId,
         nowMs,
       );
@@ -1624,21 +1566,19 @@ export class DocCollabClient {
     }
     this.activeSugId = null;
     this.activeSugUpdatedAtMs = null;
-    this.applyWasmProducedUpdate(result.updateBytes);
     return result;
   }
 
   withdrawOwnSuggestion(sugId: string): boolean {
-    if (this.destroyed || !this.hydrated || !this.suggestBridge) {
+    if (this.destroyed || !this.hydrated) {
       return false;
     }
     const actor = this.currentVerifiedActor();
     if (!actor) {
       return false;
     }
-    let updateBytes: Uint8Array;
     try {
-      updateBytes = this.suggestBridge.withdrawOwnSuggestion(sugId, actor);
+      this.doc.withdrawOwnSuggestion(sugId, JSON.stringify(actor));
     } catch (err) {
       console.warn("WASM withdrawOwnSuggestion rejected:", err);
       return false;
@@ -1647,7 +1587,6 @@ export class DocCollabClient {
       this.activeSugId = null;
       this.activeSugUpdatedAtMs = null;
     }
-    this.applyWasmProducedUpdate(updateBytes);
     return true;
   }
 
@@ -1691,7 +1630,9 @@ export class DocCollabClient {
       this.reconnectAttempt = 0;
       this.options.callbacks.onStatusChange("connected");
 
-      const vvBytes = this.doc.oplogVersion().encode();
+      const version = this.doc.oplogVersion();
+      const vvBytes = version.encode();
+      version.free();
       socket.send(
         encodeSyncStep1(
           this.snapshotEpoch,
@@ -1808,11 +1749,11 @@ export class DocCollabClient {
         }
 
         const localVv = this.doc.oplogVersion();
-        const cmp = localVv.length() > 0 ? localVv.compare(serverVv) : 0;
-        // Skip export when local oplog has zero operations absent from serverVv
-        // (loro-crdt export returns a 22-byte empty envelope even for no-op diffs).
-        if (localVv.length() > 0 && cmp !== 0 && cmp !== -1) {
-          const diffBytes = this.doc.export({ mode: "update", from: serverVv });
+        const hasLocalUpdates = !serverVv.includes(localVv);
+        localVv.free();
+        const diffBytes = hasLocalUpdates ? this.doc.exportUpdates(serverVv) : null;
+        serverVv.free();
+        if (diffBytes !== null) {
           if (
             diffBytes.byteLength > 0 &&
             this.ws?.readyState === WebSocket.OPEN
@@ -1982,7 +1923,6 @@ export class DocCollabClient {
     } finally {
       this.isImportingRemote = false;
     }
-    this.mirrorBytesToSuggestEngine(loroBytes);
     this.schedulePersistOfflineState();
     this.scheduleWasmInspection();
   }
@@ -2099,7 +2039,7 @@ export class DocCollabClient {
     const key = `paraph:doc:${this.options.docId}:${identitySegment}`;
     let snap: Uint8Array;
     try {
-      snap = this.doc.export({ mode: "snapshot" });
+      snap = this.doc.exportSnapshot();
     } catch {
       if (closeDbAfter) {
         const pendingDb = this.idbPromise;
@@ -2138,7 +2078,7 @@ export class DocCollabClient {
   }
 
   private scheduleWasmInspection(): void {
-    if (!this.wasmVersion || this.destroyed) {
+    if (this.destroyed) {
       return;
     }
     if (this.wasmSummaryTimer !== null) {
@@ -2146,7 +2086,7 @@ export class DocCollabClient {
     }
     this.wasmSummaryTimer = setTimeout(() => {
       this.wasmSummaryTimer = null;
-      if (this.destroyed || !this.wasmVersion) {
+      if (this.destroyed) {
         return;
       }
       const rootMap = this.doc.getMap("doc");
@@ -2154,9 +2094,8 @@ export class DocCollabClient {
         return;
       }
       try {
-        const snapshot = this.doc.export({ mode: "snapshot" });
-        const { valid, summary } = inspectLoroSnapshotViaWasm(snapshot);
-        this.options.callbacks.onWasmSummary(valid, summary, this.wasmVersion);
+        const summary = this.doc.summarize();
+        this.options.callbacks.onWasmSummary(true, summary, this.wasmVersion);
       } catch {
         // Ignore transient mid-initialization snapshot states.
       }
@@ -2229,11 +2168,11 @@ export class DocCollabClient {
     if (typeof window !== "undefined") {
       window.removeEventListener("pagehide", this.handlePageHide);
     }
-    this.unsubLocalDoc?.();
-    this.unsubDocSummary?.();
+    this.unsubLocalDoc.unsubscribe();
+    this.unsubDocSummary.unsubscribe();
     this.unsubEphemeral?.();
-    this.suggestBridge?.free();
-    this.suggestBridge = null;
+    this.ephemeralStore.destroy();
+    this.doc.free();
     if (this.ws) {
       this.ws.close(1000, "component-unmounted");
       this.ws = null;

@@ -1,4 +1,4 @@
-import type { LoroDoc, UndoManager } from "loro-crdt";
+import type { LoroDoc, UndoManager } from "./wasm";
 import { PluginKey } from "prosemirror-state";
 
 export const loroUndoPluginKey = new PluginKey<LoroUndoPluginState>(

@@ -21,7 +21,7 @@ import TableRow from "@tiptap/extension-table-row";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import Text from "@tiptap/extension-text";
-import { type ContainerID, LoroList, LoroMap, LoroText } from "loro-crdt";
+import { type ContainerID, LoroList, LoroMap, LoroText } from "loro-prosemirror/wasm";
 import {
   CHILDREN_KEY,
   type CursorEphemeralStore,

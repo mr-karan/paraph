@@ -29,3 +29,11 @@ time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 openidconnect = { version = "4.1", default-features = false, features = ["reqwest", "rustls-tls"] }
 argon2 = "0.5"
 rand = "0.9"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

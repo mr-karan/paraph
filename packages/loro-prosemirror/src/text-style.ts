@@ -1,4 +1,4 @@
-import type { LoroDoc } from "loro-crdt";
+import type { LoroDoc } from "./wasm";
 import type { Schema } from "prosemirror-model";
 
 const LORO_TEXT_STYLE_CACHE = new WeakSet<LoroDoc>();
@@ -15,25 +15,23 @@ const NON_EXPANDING_MARKS = new Set<string>([
 
 function getLoroTextStyle(
   schema: Schema,
-): Record<string, { expand: ExpandMode }> {
-  const styles: Record<string, { expand: ExpandMode }> = {
-    bold: { expand: "after" },
-    italic: { expand: "after" },
-    strike: { expand: "after" },
-    code: { expand: "none" },
-    link: { expand: "none" },
-    suggestionInsert: { expand: "none" },
-    suggestionDelete: { expand: "none" },
-    suggestionFormat: { expand: "none" },
+): Record<string, ExpandMode> {
+  const styles: Record<string, ExpandMode> = {
+    bold: "after",
+    italic: "after",
+    strike: "after",
+    code: "none",
+    link: "none",
+    suggestionInsert: "none",
+    suggestionDelete: "none",
+    suggestionFormat: "none",
   };
 
   for (const [markName, markType] of Object.entries(schema.marks)) {
     if (NON_EXPANDING_MARKS.has(markName)) {
-      styles[markName] = { expand: "none" };
+      styles[markName] = "none";
     } else if (!(markName in styles)) {
-      styles[markName] = {
-        expand: markType.spec.inclusive !== false ? "after" : "none",
-      };
+      styles[markName] = markType.spec.inclusive !== false ? "after" : "none";
     }
   }
 
@@ -46,8 +44,5 @@ export function configLoroTextStyle(doc: LoroDoc, schema: Schema): void {
   }
   LORO_TEXT_STYLE_CACHE.add(doc);
 
-  doc.configTextStyle(getLoroTextStyle(schema));
-  if (typeof doc.configDefaultTextStyle === "function") {
-    doc.configDefaultTextStyle({ expand: "none" });
-  }
+  doc.configTextStyles(JSON.stringify(getLoroTextStyle(schema)));
 }

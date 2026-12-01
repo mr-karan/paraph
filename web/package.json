@@ -34,7 +34,6 @@
     "@tiptap/extension-text": "^3.35.0",
     "@tiptap/pm": "^3.35.0",
     "@tiptap/vue-3": "^3.35.0",
-    "loro-crdt": "1.18.0",
     "loro-prosemirror": "workspace:*",
     "lucide-vue-next": "^0.475.0",
     "pinia": "^3.0.1",

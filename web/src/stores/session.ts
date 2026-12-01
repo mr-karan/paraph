@@ -1,3 +1,4 @@
+import type { WasmDocSummary } from "loro-prosemirror/wasm";
 import type { DocRole, EditorInteractionMode } from "loro-prosemirror";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
@@ -42,18 +43,6 @@ export interface PeerPresenceItem {
   role: DocRole;
   mode: EditorInteractionMode;
   isSelf: boolean;
-}
-
-export interface WasmDocSummary {
-  blockCount: number;
-  charCount: number;
-  wordCount: number;
-  headingCount: number;
-  taskCount: number;
-  checkedTaskCount: number;
-  codeBlockCount: number;
-  tableCount: number;
-  openSuggestionCount: number;
 }
 
 export interface SyncErrorInfo {

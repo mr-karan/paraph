@@ -31,9 +31,10 @@ import {
   type SyncErrorInfo,
   useDocSessionStore,
 } from "../stores/session";
-import type {
-  WasmSuggestFormatMarkType,
-  WasmSuggestFormatOp,
+import {
+  ensureParaphCoreWasm,
+  type WasmSuggestFormatMarkType,
+  type WasmSuggestFormatOp,
 } from "../wasm/bridge";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
@@ -281,6 +282,19 @@ async function mountDocumentSession(resetSeed?: {
       syncEditorEditable();
       return;
     }
+  }
+
+  try {
+    await ensureParaphCoreWasm();
+  } catch (err) {
+    if (seq === mountSequence && !isUnmounted) {
+      session.connectionStatus = "offline";
+      console.error("Failed to initialize paraph-core WASM:", err);
+    }
+    return;
+  }
+  if (seq !== mountSequence || isUnmounted) {
+    return;
   }
 
   session.displayName = userName;

@@ -1,11 +1,22 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
 import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
-import { LoroDoc, LoroList, LoroMap, LoroText } from "../web/node_modules/loro-crdt/nodejs/index.js";
+import initParaphCore, {
+  LoroDoc,
+  LoroList,
+  LoroMap,
+  LoroText,
+} from "../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core.js";
+
+await initParaphCore({
+  module_or_path: readFileSync(
+    new URL("../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core_bg.wasm", import.meta.url),
+  ),
+});
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
@@ -895,24 +906,9 @@ function getFirstLoroText(doc) {
   return text;
 }
 
-function configureClientStyles(doc) {
-  doc.configTextStyle({
-    bold: { expand: "after" },
-    italic: { expand: "after" },
-    strike: { expand: "after" },
-    code: { expand: "none" },
-    link: { expand: "none" },
-    suggestionInsert: { expand: "none" },
-    suggestionDelete: { expand: "none" },
-    suggestionFormat: { expand: "none" },
-  });
-  doc.configDefaultTextStyle({ expand: "none" });
-}
-
 async function sendForgedReadOnlyWrite(wsUrl, cookieHeader) {
   return await new Promise((resolvePromise, rejectPromise) => {
     const doc = new LoroDoc();
-    configureClientStyles(doc);
 
     let initialAuth = null;
     let synced = false;
@@ -974,7 +970,7 @@ async function sendForgedReadOnlyWrite(wsUrl, cookieHeader) {
           const text = getFirstLoroText(doc);
           text.insert(text.length, " FORGED_VIEW_WRITE");
           doc.commit();
-          const updateBytes = doc.export({ mode: "update", from: beforeVv });
+          const updateBytes = doc.exportUpdates(beforeVv);
           ws.send(encodeSyncUpdate(updateBytes));
         } catch (err) {
           clearTimeout(timer);

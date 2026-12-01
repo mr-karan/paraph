@@ -2,7 +2,7 @@
 /node_modules/
 /web/node_modules/
 /web/dist/
-/web/src/wasm/paraph-core/
+/packages/loro-prosemirror/src/wasm/paraph-core/
 /packages/loro-prosemirror/node_modules/
 /packages/loro-prosemirror/dist/
 /result

@@ -1,11 +1,11 @@
 import {
-  type Container,
+  isContainer,
   type ContainerID,
   Cursor,
   LoroList,
   LoroMap,
   LoroText,
-} from "loro-crdt";
+} from "../wasm";
 import { Node } from "prosemirror-model";
 import {
   EditorState,
@@ -402,7 +402,7 @@ export function absolutePositionToCursor(
   if (!(container instanceof LoroMap)) {
     return undefined;
   }
-  const loroMap = container as LoroNode;
+  const loroMap = container;
   const children = loroMap.get(CHILDREN_KEY);
   if (!(children instanceof LoroList)) {
     return undefined;
@@ -454,7 +454,9 @@ export function cursorToAbsolutePosition(
   if (containerId.endsWith("List")) {
     let posResult: { offset: number; update?: Cursor } | undefined;
     try {
-      posResult = doc.getCursorPos(cursor);
+      const position = doc.getCursorPos(cursor);
+      posResult = { offset: position.offset, update: position.update };
+      position.free();
     } catch {
       return [null, undefined];
     }
@@ -477,10 +479,10 @@ export function cursorToAbsolutePosition(
     let childSum = 0;
     for (let i = 0; i < limit; i += 1) {
       const item = listItems[i];
-      if (item == null || typeof item !== "object" || !("id" in item)) {
+      if (!isContainer(item)) {
         continue;
       }
-      const mapped = mapping.get((item as Container).id);
+      const mapped = mapping.get(item.id);
       if (Array.isArray(mapped)) {
         for (const textNode of mapped) {
           childSum += textNode.nodeSize;
@@ -494,12 +496,14 @@ export function cursorToAbsolutePosition(
 
     targetChildId = parentNode.id;
     const grandParent = parentNode.parent()?.parent();
-    loroNode = grandParent instanceof LoroMap ? (grandParent as LoroNode) : undefined;
+    loroNode = grandParent instanceof LoroMap ? grandParent : undefined;
     index = childSum;
   } else {
     let posResult: { offset: number; update?: Cursor } | undefined;
     try {
-      posResult = doc.getCursorPos(cursor);
+      const position = doc.getCursorPos(cursor);
+      posResult = { offset: position.offset, update: position.update };
+      position.free();
     } catch {
       return [null, undefined];
     }
@@ -514,7 +518,7 @@ export function cursorToAbsolutePosition(
     index += posResult.offset;
     targetChildId = loroText.id;
     const grandParent = loroText.parent()?.parent();
-    loroNode = grandParent instanceof LoroMap ? (grandParent as LoroNode) : undefined;
+    loroNode = grandParent instanceof LoroMap ? grandParent : undefined;
   }
 
   while (loroNode != null) {
@@ -525,10 +529,10 @@ export function cursorToAbsolutePosition(
 
     let foundChild = false;
     for (const item of children.toArray()) {
-      if (item == null || typeof item !== "object" || !("id" in item)) {
+      if (!isContainer(item)) {
         continue;
       }
-      const childContainer = item as Container;
+      const childContainer = item;
       if (childContainer.id === targetChildId) {
         foundChild = true;
         break;
@@ -552,7 +556,7 @@ export function cursorToAbsolutePosition(
 
     targetChildId = loroNode.id;
     const nextParent = loroNode.parent()?.parent();
-    loroNode = nextParent instanceof LoroMap ? (nextParent as LoroNode) : undefined;
+    loroNode = nextParent instanceof LoroMap ? nextParent : undefined;
     index += 1;
   }
 
@@ -595,7 +599,7 @@ export function resolvePmRangeToLoroText(
   if (!(container instanceof LoroMap)) {
     return null;
   }
-  const children = (container as LoroNode).get(CHILDREN_KEY);
+  const children = container.get(CHILDREN_KEY);
   if (!(children instanceof LoroList)) {
     return null;
   }
@@ -649,12 +653,5 @@ export function cursorEq(a?: Cursor | null, b?: Cursor | null): boolean {
     return false;
   }
 
-  const aPos = a.pos();
-  const bPos = b.pos();
-  return (
-    aPos?.peer === bPos?.peer &&
-    aPos?.counter === bPos?.counter &&
-    a.containerId() === b.containerId() &&
-    a.side() === b.side()
-  );
+  return a.equals(b);
 }

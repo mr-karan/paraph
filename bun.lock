@@ -9,7 +9,6 @@
       "name": "loro-prosemirror",
       "version": "0.4.4-paraph",
       "dependencies": {
-        "loro-crdt": "1.18.0",
         "prosemirror-model": "^1.24.0",
         "prosemirror-state": "^1.4.3",
         "prosemirror-view": "^1.38.0",
@@ -47,7 +46,6 @@
         "@tiptap/extension-text": "^3.35.0",
         "@tiptap/pm": "^3.35.0",
         "@tiptap/vue-3": "^3.35.0",
-        "loro-crdt": "1.18.0",
         "loro-prosemirror": "workspace:*",
         "lucide-vue-next": "^0.475.0",
         "pinia": "^3.0.1",
@@ -408,8 +406,6 @@
     "lightningcss-win32-x64-msvc": ["lightningcss-win32-x64-msvc@1.33.0", "", { "os": "win32", "cpu": "x64" }, "sha512-OlEICDx/Xl0FqSp4bry8zFnCvGpig3Gl4gCquvYwHuqJKEC1+n9NgDniFvqHGmMv1ZkqDJrDqKKSykTDX+ehuA=="],
 
     "linkifyjs": ["linkifyjs@4.4.0", "", {}, "sha512-InTexvtbai+2c+dEVGcc6O6P2DMVIiwD9a/i4zFroazOIYLOS6FSVmAJ7kFeumnCMx6/gQqNAkbUvgMubV4+MA=="],
-
-    "loro-crdt": ["loro-crdt@1.18.0", "", {}, "sha512-e/96j7B6MUMVc+AilrY6c/Q4+0uNGhBIqhRosadqeEM1d9+IMpxYKy2mL22NIj6ILuZfP0fF5cYTkipxgbddHg=="],
 
     "loro-prosemirror": ["loro-prosemirror@workspace:packages/loro-prosemirror"],
 

@@ -1,5 +1,5 @@
-import type { Cursor } from "loro-crdt";
-import { UndoManager } from "loro-crdt";
+import type { Cursor } from "./wasm";
+import { UndoManager } from "./wasm";
 import { type Command, EditorState, Plugin } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { convertPmSelectionToCursors } from "./cursor/common";
@@ -19,10 +19,7 @@ export const LoroUndoPlugin = (
 ): Plugin<LoroUndoPluginState> => {
   const undoManager =
     props.undoManager ??
-    new UndoManager(props.doc, {
-      mergeInterval: 500,
-      excludeOriginPrefixes: ["remote:", "sys:"],
-    });
+    new UndoManager(props.doc, 500);
 
   let lastSelection: SelectionCursors = {
     anchor: null,
@@ -69,10 +66,10 @@ export const LoroUndoPlugin = (
       undoManager.setOnPush((isUndo) => {
         const loroState = loroSyncPluginKey.getState(view.state);
         if (loroState?.doc == null) {
-          return { value: null, cursors: [] };
+          return [];
         }
 
-        const cursors: Cursor[] = [];
+        const cursors: Uint8Array[] = [];
         let selection: SelectionCursors = { ...lastSelection };
         if (!isUndo) {
           const current = convertPmSelectionToCursors(
@@ -87,23 +84,23 @@ export const LoroUndoPlugin = (
         }
 
         if (selection.anchor) {
-          cursors.push(selection.anchor);
+          cursors.push(selection.anchor.encode());
         }
         if (selection.focus) {
-          cursors.push(selection.focus);
+          cursors.push(selection.focus.encode());
         }
 
-        return { value: null, cursors };
+        return cursors;
       });
 
-      undoManager.setOnPop((_isUndo, meta) => {
+      undoManager.setOnPop((cursors) => {
         const loroState = loroSyncPluginKey.getState(view.state);
         if (loroState?.doc == null) {
           return;
         }
 
-        const anchor = meta.cursors[0];
-        const focus = meta.cursors[1];
+        const anchor = cursors[0];
+        const focus = cursors[1];
         if (anchor == null) {
           return;
         }
@@ -116,6 +113,9 @@ export const LoroUndoPlugin = (
         destroy: () => {
           undoManager.setOnPop();
           undoManager.setOnPush();
+          if (!props.undoManager) {
+            undoManager.free();
+          }
         },
       };
     },
