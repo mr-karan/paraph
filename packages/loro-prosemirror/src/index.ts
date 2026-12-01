@@ -7,6 +7,8 @@ export {
 export {
   createNodeFromLoroObj,
   updateLoroToPmState,
+  resolvePmRangeToLoroText,
+  type ResolvedLoroTextRange,
   pmMarkToLoroKey,
   loroKeyToPmMark,
   safeSetSelection,
@@ -26,14 +28,12 @@ export {
   convertPmSelectionToCursors,
   cursorEq,
   cursorToAbsolutePosition,
-  resolvePmRangeToLoroText,
   type CursorPluginOptions,
   type CursorPresenceState,
   type CursorPresenceStore,
   type CursorUser,
   type DocRole,
   type EditorInteractionMode,
-  type ResolvedLoroTextRange,
 } from "./cursor/common";
 export {
   CursorEphemeralStore,
@@ -47,3 +47,11 @@ export {
   type LoroUndoPluginProps,
   type LoroUndoPluginState,
 } from "./undo-plugin-key";
+export {
+  captureCommentAnchor,
+  commentPluginKey,
+  CommentHighlightPlugin,
+  type CommentAnchor,
+  type CommentHighlights,
+  type CommentRange,
+} from "./comment-plugin";

@@ -11,7 +11,6 @@ use paraph_core::{
     validate_suggest_update_with_size_hint, MarkdownExportMode, Role, SuggestViolation,
     VerifiedActor,
 };
-use serde_json::Value as JsonValue;
 use time::OffsetDateTime;
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::{mpsc, oneshot};
@@ -23,7 +22,7 @@ use crate::error::ServerError;
 use crate::rooms::protocol::{
     decode_inbound_frame, encode_auth_status, encode_doc_event, encode_ephemeral,
     encode_full_reset, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
-    InboundWireFrame,
+    DocEvent, InboundWireFrame,
 };
 use crate::store::{role_to_db_str, CompactionInput, DbStore, NewAuditLog, PendingWalUpdate};
 
@@ -85,7 +84,7 @@ enum RoomCommand {
         ephemeral_key: String,
     },
     BroadcastDocEvent {
-        event_json: JsonValue,
+        frame: Vec<u8>,
     },
     RefreshAcl,
     RevokeSession {
@@ -210,16 +209,18 @@ impl RoomHub {
     }
 
     /// Broadcasts a `MsgDocEvent` JSON payload to any currently loaded peers for `doc_id`.
-    pub async fn broadcast_doc_event(&self, doc_id: Uuid, event_json: JsonValue) {
+    pub async fn broadcast_doc_event(&self, doc_id: Uuid, event: DocEvent<'_>) {
         let handle = {
             let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
             guard.get(&doc_id).cloned()
         };
         if let Some(room) = handle {
-            let _ = room
-                .tx
-                .send(RoomCommand::BroadcastDocEvent { event_json })
-                .await;
+            match encode_doc_event(&event) {
+                Ok(frame) => {
+                    let _ = room.tx.send(RoomCommand::BroadcastDocEvent { frame }).await;
+                }
+                Err(err) => error!(%doc_id, %err, "failed to encode document event"),
+            }
         }
     }
 
@@ -643,11 +644,9 @@ impl DocRoomActor {
                 self.sweep_expired_peers().await;
                 self.delete_and_broadcast_ephemeral(&ephemeral_key);
             }
-            RoomCommand::BroadcastDocEvent { event_json } => {
+            RoomCommand::BroadcastDocEvent { frame } => {
                 self.sweep_expired_peers().await;
-                if let Ok(frame) = encode_doc_event(&event_json) {
-                    self.broadcast_all(&frame);
-                }
+                self.broadcast_all(&frame);
             }
             RoomCommand::RefreshAcl => {
                 self.handle_refresh_acl().await;
@@ -657,11 +656,7 @@ impl DocRoomActor {
             }
             RoomCommand::NotifyTrashed => {
                 self.trashed = true;
-                let event_json = serde_json::json!({
-                    "type": "doc.trashed",
-                    "data": { "id": self.doc_id }
-                });
-                if let Ok(frame) = encode_doc_event(&event_json) {
+                if let Ok(frame) = encode_doc_event(&DocEvent::Trashed { id: self.doc_id }) {
                     self.broadcast_all(&frame);
                 }
                 let conn_ids: Vec<u64> = self.peers.keys().copied().collect();

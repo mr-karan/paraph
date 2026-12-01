@@ -10,7 +10,7 @@ import {
   type Value,
 } from "./wasm";
 import { type Attrs, Mark, Node, Schema } from "prosemirror-model";
-import { type EditorState, TextSelection } from "prosemirror-state";
+import { type EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { equalityDeep, simpleDiff } from "./diff";
 
@@ -156,11 +156,148 @@ export function loroKeyToPmMark(
   return markType.create(attrs ?? undefined);
 }
 
+export function getContainerIdByNode(
+  map: Map<ContainerID, Node | Node[]>,
+  searchValue: Node,
+): ContainerID | undefined {
+  for (const [key, value] of map.entries()) {
+    if (value === searchValue) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+export interface ResolvedLoroTextRange {
+  containerId: ContainerID;
+  startUtf16: number;
+  endUtf16: number;
+  textStartPmPos: number;
+}
+
+export function resolvePmRangeToLoroText(
+  doc: LoroDocType,
+  mapping: LoroNodeMapping,
+  pmDoc: Node,
+  rawFrom: number,
+  rawTo: number,
+): ResolvedLoroTextRange | null {
+  const docSize = pmDoc.content.size;
+  const from = Math.max(0, Math.min(docSize, Math.min(rawFrom, rawTo)));
+  const to = Math.max(0, Math.min(docSize, Math.max(rawFrom, rawTo)));
+
+  const $from = pmDoc.resolve(from);
+  const $to = pmDoc.resolve(to);
+  if (!$from.parent.isTextblock || !$from.sameParent($to)) {
+    return null;
+  }
+
+  const parentNode = $from.parent;
+  const loroId =
+    WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get(parentNode) ??
+    getContainerIdByNode(mapping, parentNode);
+  if (!loroId) {
+    return null;
+  }
+
+  const container = doc.getContainerById(loroId);
+  if (!(container instanceof LoroMap)) {
+    return null;
+  }
+  const children = container.get(CHILDREN_KEY);
+  if (!(children instanceof LoroList)) {
+    return null;
+  }
+
+  const fromOffset = $from.parentOffset;
+  const toOffset = $to.parentOffset;
+  const blockContentStart = $from.start();
+
+  if (children.length === 0) {
+    // Defense-in-depth for empty textblocks lacking an initial LoroText child (e.g., older peers):
+    // return the textblock's LoroMap ContainerID so paraph-core can lazily push a LoroText child.
+    if (fromOffset === 0 && toOffset === 0) {
+      return {
+        containerId: loroId,
+        startUtf16: 0,
+        endUtf16: 0,
+        textStartPmPos: blockContentStart,
+      };
+    }
+    return null;
+  }
+
+  let childPmOffset = 0;
+  for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
+    const child = children.get(childIndex);
+    if (child instanceof LoroText) {
+      const segStart = childPmOffset;
+      const segEnd = childPmOffset + child.length;
+      if (fromOffset >= segStart && toOffset <= segEnd) {
+        return {
+          containerId: child.id,
+          startUtf16: fromOffset - segStart,
+          endUtf16: toOffset - segStart,
+          textStartPmPos: blockContentStart + segStart,
+        };
+      }
+      childPmOffset = segEnd;
+    } else {
+      childPmOffset += 1;
+    }
+  }
+
+  return null;
+}
+
+function applyTextStep(
+  doc: LoroDocType,
+  mapping: LoroNodeMapping,
+  tr: Transaction,
+  index: number,
+  before: Node,
+  after: Node,
+) {
+  const changes: { oldFrom: number; oldTo: number; newFrom: number; newTo: number }[] = [];
+  tr.steps[index]?.getMap().forEach((oldFrom, oldTo, newFrom, newTo) => {
+    changes.push({ oldFrom, oldTo, newFrom, newTo });
+  });
+  const change = changes[0];
+  if (!change || changes.length !== 1) return false;
+  const { oldFrom, oldTo, newFrom, newTo } = change;
+  const $newFrom = after.resolve(newFrom);
+  if (!$newFrom.parent.isTextblock || !$newFrom.sameParent(after.resolve(newTo))) return false;
+  const insert = after.textBetween(newFrom, newTo);
+  if (insert.length !== newTo - newFrom) return false;
+
+  const target = resolvePmRangeToLoroText(doc, mapping, before, oldFrom, oldTo);
+  if (!target) return false;
+  const text = doc.getContainerById(target.containerId);
+  if (!(text instanceof LoroText)) return false;
+  const removed = target.endUtf16 - target.startUtf16;
+  if (text.toString().slice(target.startUtf16, target.endUtf16) !== insert) {
+    if (removed > 0) text.delete(target.startUtf16, removed);
+    if (insert) text.insert(target.startUtf16, insert);
+  }
+
+  // A replace confined to one top-level textblock leaves its siblings intact.
+  const $oldFrom = before.resolve(oldFrom);
+  if (tr.steps[index]?.toJSON().stepType !== "replace" ||
+      $oldFrom.depth !== 1 || $newFrom.depth !== 1 ||
+      !$oldFrom.parent.sameMarkup($newFrom.parent)) return false;
+  const blockId = WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get($oldFrom.parent);
+  const block = blockId && doc.getContainerById(blockId);
+  if (!(block instanceof LoroMap)) return false;
+  updateLoroMap(block, $newFrom.parent, mapping);
+  return true;
+}
+
 export function updateLoroToPmState(
   doc: LoroDocType,
   mapping: LoroNodeMapping,
   editorState: EditorState,
   containerId?: ContainerID,
+  transactions: readonly Transaction[] = [],
 ): void {
   const node = editorState.doc;
   let map: LoroNode;
@@ -181,7 +318,19 @@ export function updateLoroToPmState(
     map.set(NODE_NAME_KEY, node.type.name);
   }
 
-  updateLoroMap(map, node, mapping);
+  // Replay text steps at their exact offsets so equal substrings and disjoint
+  // replacements preserve the identities of untouched characters.
+  if (!isInit) {
+    for (const tr of transactions) {
+      tr.docs.forEach((before, index) => {
+        const after = tr.docs[index + 1] ?? tr.doc;
+        if (!applyTextStep(doc, mapping, tr, index, before, after)) {
+          updateLoroMap(map, after, mapping);
+        }
+      });
+    }
+  }
+  if (mapping.get(map.id) !== node) updateLoroMap(map, node, mapping);
   if (isInit) {
     doc.commit("sys:init");
   } else {

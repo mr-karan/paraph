@@ -1,12 +1,13 @@
-import { type Cursor, type LoroEventBatch, LoroMap } from "./wasm";
-import { Fragment, Slice } from "prosemirror-model";
-import { type EditorState, Plugin, TextSelection } from "prosemirror-state";
+import { type Cursor, type LoroEventBatch, LoroList, LoroMap, LoroText, type ContainerID } from "./wasm";
+import { Fragment, Slice, type Node } from "prosemirror-model";
+import { type EditorState, Plugin, TextSelection, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import {
   convertPmSelectionToCursors,
   cursorToAbsolutePosition,
 } from "./cursor/common";
 import {
+  CHILDREN_KEY,
   clearChangedNodes,
   createNodeFromLoroObj,
   type LoroNode,
@@ -14,17 +15,19 @@ import {
   ROOT_DOC_KEY,
   safeSetSelection,
   updateLoroToPmState,
+  WEAK_NODE_TO_LORO_CONTAINER_MAPPING,
 } from "./lib";
 import {
   loroSyncPluginKey,
   type LoroSyncPluginProps,
   type LoroSyncPluginState,
+  type MountedText,
 } from "./sync-plugin-key";
 import { configLoroTextStyle } from "./text-style";
 
 type PluginTransactionType =
-  | { type: "doc-changed" }
-  | { type: "non-local-updates"; changedBy: "local" | "import" | "checkout" }
+  | { type: "doc-changed"; transactions: readonly Transaction[] }
+  | { type: "non-local-updates"; changedBy: "local" | "import" | "checkout"; undoRestoredText: boolean }
   | { type: "update-state"; state: Partial<LoroSyncPluginState> };
 
 function getRootLoroMap(state: LoroSyncPluginState): LoroNode {
@@ -36,6 +39,31 @@ function getRootLoroMap(state: LoroSyncPluginState): LoroNode {
     throw new Error(`Container ${state.containerId} is not a LoroMap`);
   }
   return state.doc.getMap(ROOT_DOC_KEY);
+}
+
+function mountedTextblocks(doc: Node, sync: LoroSyncPluginState): Map<ContainerID, MountedText> {
+  const offsets = new Map<ContainerID, MountedText>();
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const id = WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get(node);
+    const block = id && sync.doc.getContainerById(id);
+    const children = block instanceof LoroMap ? block.get(CHILDREN_KEY) : null;
+    if (!(children instanceof LoroList)) return false;
+    let from = pos + 1;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children.get(i);
+      if (child instanceof LoroText) {
+        const to = from + child.length;
+        offsets.set(child.id, { from, to, text: child });
+        from = to;
+      } else if (child instanceof LoroMap) {
+        const mapped = sync.mapping.get(child.id);
+        if (mapped && !Array.isArray(mapped)) from += mapped.nodeSize;
+      }
+    }
+    return false;
+  });
+  return offsets;
 }
 
 export const LoroSyncPlugin = (
@@ -63,6 +91,8 @@ export const LoroSyncPlugin = (
           doc: props.doc,
           mapping: props.mapping ?? new Map(),
           changedBy: "local",
+          textblocks: new Map(),
+          undoRestoredText: false,
           containerId: props.containerId,
         };
       },
@@ -73,6 +103,7 @@ export const LoroSyncPlugin = (
 
         let nextState: LoroSyncPluginState = {
           ...pluginState,
+          undoRestoredText: meta?.type === "non-local-updates" && meta.undoRestoredText,
           changedBy:
             meta?.type === "non-local-updates" ? meta.changedBy : "local",
         };
@@ -84,6 +115,7 @@ export const LoroSyncPlugin = (
               nextState.mapping,
               newEditorState,
               props.containerId,
+              meta.transactions,
             );
             break;
           case "update-state":
@@ -92,11 +124,15 @@ export const LoroSyncPlugin = (
           default:
             break;
         }
+        // Local edits are synchronized by the appended transaction.
+        if (meta?.type === "doc-changed" || (meta && tr.docChanged)) {
+          nextState.textblocks = mountedTextblocks(tr.doc, nextState);
+        }
         return nextState;
       },
     },
     appendTransaction: (transactions, _oldEditorState, newEditorState) => {
-      const hasLocalDocMutation = transactions.some((tr) => {
+      const localChanges = transactions.filter((tr) => {
         if (!tr.docChanged) {
           return false;
         }
@@ -107,9 +143,10 @@ export const LoroSyncPlugin = (
           meta?.type !== "non-local-updates" && meta?.type !== "update-state"
         );
       });
-      if (hasLocalDocMutation) {
+      if (localChanges.length) {
         return newEditorState.tr.setMeta(loroSyncPluginKey, {
           type: "doc-changed",
+          transactions: localChanges,
         } satisfies PluginTransactionType);
       }
       return null;
@@ -241,6 +278,7 @@ function updateNodeOnLoroEvent(view: EditorView, event: LoroEventBatch): void {
   tr.setMeta(loroSyncPluginKey, {
     type: "non-local-updates",
     changedBy: event.by,
+    undoRestoredText: event.by === "local" && event.origin === "undo",
   } satisfies PluginTransactionType);
   view.dispatch(tr);
 }

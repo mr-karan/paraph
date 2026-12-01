@@ -19,6 +19,7 @@ use super::value::{from_js, js_error, object, parse_json, to_js};
 const TYPES: &str = r#"
 export type ContainerID = string & { readonly __containerId: unique symbol };
 export type Container = LoroMap | LoroList | LoroText;
+export type CursorSide = -1 | 0 | 1;
 export type Value = null | boolean | number | string | Uint8Array | Value[] | { [key: string]: Value };
 export type Delta<T> = (
     { insert: T; retain?: never; delete?: never } |
@@ -240,6 +241,18 @@ impl LoroDoc {
             .map_or(JsValue::UNDEFINED, container_to_js))
     }
 
+    #[wasm_bindgen(js_name = isContainerReachable)]
+    pub fn is_container_reachable(&self, id: &str) -> bool {
+        let Ok(id) = ContainerID::try_from(id) else {
+            return false;
+        };
+        let root = self.inner.get_map("doc").id();
+        self.inner
+            .get_path_to_container(&id)
+            .and_then(|path| path.into_iter().next())
+            .is_some_and(|(ancestor, _)| ancestor == root)
+    }
+
     #[wasm_bindgen(js_name = import)]
     pub fn import(&self, bytes: &[u8]) -> Result<(), JsValue> {
         self.with_events(|doc| doc.import(bytes))
@@ -307,16 +320,29 @@ impl LoroDoc {
         let result = self
             .with_events(|doc| doc.get_cursor_pos(&cursor.0))
             .map_err(js_error)?;
-        let offset = match self.inner.get_container(cursor.0.container.clone()) {
-            Some(InnerContainer::Text(text)) => text
-                .convert_pos(result.current.pos, PosType::Unicode, PosType::Utf16)
-                .ok_or_else(|| js_error("Invalid text cursor position"))?,
-            _ => result.current.pos,
-        };
-        Ok(CursorPosition {
-            offset,
+        let mut position = CursorPosition {
+            offset: result.current.pos,
+            side: result.current.side,
             update: result.update.map(Cursor),
-        })
+        };
+        if let Some(InnerContainer::Text(text)) =
+            self.inner.get_container(cursor.0.container.clone())
+        {
+            let mut index = text
+                .convert_pos(position.offset, PosType::Event, PosType::Unicode)
+                .ok_or_else(|| js_error("Invalid text cursor position"))?;
+            if position.update.is_none() && cursor.0.id.is_some() && cursor.0.side == Side::Left {
+                index += 1;
+            }
+            position.offset = text
+                .convert_pos(index, PosType::Unicode, PosType::Utf16)
+                .ok_or_else(|| js_error("Invalid text cursor position"))?;
+            if position.update.is_some() {
+                position.update = text_boundary_cursor(&text, index, cursor.0.side);
+                position.side = cursor.0.side;
+            }
+        }
+        Ok(position)
     }
 }
 
@@ -530,12 +556,42 @@ impl LoroText {
     }
 
     #[wasm_bindgen(js_name = getCursor)]
-    pub fn get_cursor(&self, index: usize) -> Option<Cursor> {
-        let index = self
+    pub fn get_cursor(
+        &self,
+        index: usize,
+        #[wasm_bindgen(unchecked_optional_param_type = "CursorSide")] side: Option<i32>,
+    ) -> Option<Cursor> {
+        let side = Side::from_i32(side.unwrap_or_default())?;
+        let unicode = self
             .0
             .convert_pos(index, PosType::Utf16, PosType::Unicode)?;
-        self.0.get_cursor(index, Side::Middle).map(Cursor)
+        if self
+            .0
+            .convert_pos(unicode, PosType::Unicode, PosType::Utf16)?
+            != index
+        {
+            return None;
+        }
+        text_boundary_cursor(&self.0, unicode, side)
     }
+}
+
+fn text_boundary_cursor(text: &InnerText, unicode: usize, side: Side) -> Option<Cursor> {
+    // Loro returns the character at the index regardless of side. A left-affine
+    // boundary references the previous character, including at the end of the text.
+    let index = if side == Side::Left {
+        match unicode.checked_sub(1) {
+            Some(index) => index,
+            None if text.is_attached() => {
+                return Some(Cursor(InnerCursor::new(None, text.id(), side, 0)))
+            }
+            None => return None,
+        }
+    } else {
+        unicode
+    };
+    let index = text.convert_pos(index, PosType::Unicode, PosType::Event)?;
+    text.get_cursor(index, side).map(Cursor)
 }
 
 #[wasm_bindgen]
@@ -566,11 +622,17 @@ impl Cursor {
 #[wasm_bindgen]
 pub struct CursorPosition {
     pub offset: usize,
+    side: Side,
     update: Option<Cursor>,
 }
 
 #[wasm_bindgen]
 impl CursorPosition {
+    #[wasm_bindgen(getter, unchecked_return_type = "CursorSide")]
+    pub fn side(&self) -> i32 {
+        self.side.to_i32()
+    }
+
     #[wasm_bindgen(getter)]
     pub fn update(&self) -> Option<Cursor> {
         self.update.as_ref().map(|cursor| Cursor(cursor.0.clone()))

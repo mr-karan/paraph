@@ -36,6 +36,9 @@ import {
   type WasmSuggestFormatMarkType,
   type WasmSuggestFormatOp,
 } from "../wasm/bridge";
+import { useEditorComments } from "../editor/editor-comments";
+import CommentInspector from "./CommentInspector.vue";
+import CommentRail from "./CommentRail.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import ShareDialog from "./ShareDialog.vue";
@@ -85,6 +88,9 @@ const auth = useAuthStore();
 const session = useDocSessionStore();
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
+const editorCanvas = shallowRef<HTMLElement | null>(null);
+const editorComments = useEditorComments(editorRef, editorCanvas);
+const { comments, canComment, coarse, mobile, selection } = editorComments;
 const shareDialogOpen = ref<boolean>(false);
 let collabClient: DocCollabClient | null = null;
 let activeSuggestController: SuggestModeController | null = null;
@@ -400,6 +406,8 @@ async function mountDocumentSession(resetSeed?: {
             collabClient?.markDocTrashed();
             syncEditorEditable();
           }
+        } else {
+          comments.upsert(event.data.comment);
         }
       },
     },
@@ -465,6 +473,7 @@ async function mountDocumentSession(resetSeed?: {
     ),
     onTransaction: ({ editor: ed }) => {
       refreshUndoRedoFlags(ed);
+      editorComments.onTransaction(ed);
     },
   });
 
@@ -557,6 +566,7 @@ async function mountDocumentSession(resetSeed?: {
 }
 
 function teardownSession(): void {
+  editorComments.reset();
   metadataRequestToken += 1;
   if (window.__PARAPH_TEST_HOOK__) {
     delete window.__PARAPH_TEST_HOOK__;
@@ -621,6 +631,11 @@ function handleSelectMode(nextMode: EditorInteractionMode): void {
 }
 
 function handleEditorKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey &&
+      event.code === "KeyM" && editorComments.startDraft()) {
+    event.preventDefault();
+    return;
+  }
   if (
     (event.metaKey || event.ctrlKey) &&
     event.shiftKey &&
@@ -716,6 +731,9 @@ onBeforeUnmount(() => {
 
     <EditorToolbar
       :editor="editorRef"
+      :can-add-comment="canComment"
+      :has-comment-selection="selection !== null || comments.draftAnchor !== null"
+      @add-comment="editorComments.startDraft()"
       @select-mode="handleSelectMode"
       @suggest-format="handleSuggestFormat"
     />
@@ -729,13 +747,15 @@ onBeforeUnmount(() => {
               'prose',
               session.mode === 'viewing' ? 'viewing-clean' : '',
             ]"
+            ref="editorCanvas"
             data-testid="editor-canvas"
+            @click="editorComments.onCanvasClick"
           >
             <EditorContent :editor="editorRef" />
           </div>
         </section>
 
-        <aside class="margin-rail" aria-label="Document metadata">
+        <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" @activate="editorComments.activate">
           <div class="rail-meta-card" data-testid="rail-summary">
             <div class="rail-meta-row">
               <span>Blocks</span>
@@ -764,9 +784,21 @@ onBeforeUnmount(() => {
               </strong>
             </div>
           </div>
-        </aside>
+        </CommentRail>
       </div>
     </main>
+
+    <button
+      v-if="selection && canComment && !coarse"
+      class="btn comment-selection-pill"
+      type="button"
+      data-testid="add-comment-selection"
+      :style="{ left: `${selection.left}px`, top: `${selection.top}px` }"
+      @pointerdown.prevent
+      @click="editorComments.startDraft()"
+    >Comment</button>
+    <p v-if="comments.error" class="comment-service-error" role="alert">{{ comments.error }}</p>
+    <CommentInspector :mobile="mobile" :can-comment="canComment" @focus="editorComments.focusThread" />
 
     <ShareDialog
       v-model:open="shareDialogOpen"

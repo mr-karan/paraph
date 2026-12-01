@@ -12,12 +12,6 @@ import initParaphCore, {
   LoroText,
 } from "../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core.js";
 
-await initParaphCore({
-  module_or_path: readFileSync(
-    new URL("../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core_bg.wasm", import.meta.url),
-  ),
-});
-
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const PARAPH_BIN = join(REPO_ROOT, "target", "debug", "paraph");
 
@@ -33,7 +27,7 @@ const LOCAL_ADMIN_EMAIL = "admin@paraph.test";
 const LOCAL_ADMIN_PASSWORD = "ParaphLocalAdmin!2026";
 
 // Keep Chromium's Unix domain SingletonSocket well under the 108-byte sockaddr_un limit.
-const scratchDir = mkdtempSync("/tmp/paraph-m3-");
+const scratchDir = mkdtempSync("/tmp/paraph-browser-");
 const trackedChildren = new Set();
 const trackedServers = new Set();
 let cleanedUp = false;
@@ -1510,12 +1504,24 @@ async function main() {
   }
 }
 
-try {
-  await main();
-  cleanup();
-  process.exit(0);
-} catch (err) {
-  console.error("FAIL:", err instanceof Error ? err.stack ?? err.message : String(err));
-  cleanup();
-  process.exit(1);
+export {
+  allocateFreeTcpPort, assert, cleanup, launchChromiumBrowser, OIDC_CLIENT_ID,
+  OIDC_CLIENT_SECRET, pollUntil, scratchDir, startMockOidcProvider, startParaphServer,
+};
+
+if (import.meta.main) {
+  try {
+    await initParaphCore({
+      module_or_path: readFileSync(
+        new URL("../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core_bg.wasm", import.meta.url),
+      ),
+    });
+    await main();
+    cleanup();
+    process.exit(0);
+  } catch (err) {
+    console.error("FAIL:", err instanceof Error ? err.stack ?? err.message : String(err));
+    cleanup();
+    process.exit(1);
+  }
 }

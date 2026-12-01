@@ -1,5 +1,6 @@
 mod acl;
 mod auth;
+mod comments;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -25,10 +26,12 @@ use crate::auth::cookies::CookiePolicy;
 use crate::auth::oidc::OidcRuntime;
 use crate::auth::rate_limit::RateLimiter;
 use crate::auth::{
-    extract_request_context, resolve_doc_access, EffectiveDocAccess, RequestContext,
+    extract_request_context, resolve_doc_access_with_mode, DocAccessMode, EffectiveDocAccess,
+    RequestContext,
 };
 use crate::config::{Config, IpCidr};
 use crate::error::ServerError;
+use crate::rooms::protocol::DocEvent;
 use crate::rooms::{PeerIdentity, RoomHub};
 use crate::store::{
     role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocRecord, DocStatusFilter, NewAuditLog,
@@ -246,6 +249,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             "/api/v1/docs/{id}/audit-logs",
             get(acl::doc_audit_logs_handler),
         )
+        .merge(comments::routes())
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
         .fallback(spa_static_handler)
         .layer(middleware::from_fn_with_state(
@@ -373,16 +377,24 @@ pub(crate) async fn require_authenticated_user(
     })
 }
 
-pub(crate) async fn require_doc_role(
+async fn require_doc_role(
+    state: &AppState,
     headers: &HeaderMap,
     ctx: &RequestContext,
     doc: &DocRecord,
     min_role: Role,
-    cookie_policy: CookiePolicy,
-    config: &Config,
-    store: &DbStore,
+    mode: DocAccessMode,
 ) -> Result<EffectiveDocAccess, ServerError> {
-    let access = resolve_doc_access(headers, ctx, doc, cookie_policy, config, store).await?;
+    let access = resolve_doc_access_with_mode(
+        headers,
+        ctx,
+        doc,
+        state.cookie_policy,
+        &state.config,
+        &state.store,
+        mode,
+    )
+    .await?;
     let Some(access) = access else {
         if ctx.session_user.is_none() {
             return Err(ServerError::Unauthorized {
@@ -415,6 +427,25 @@ pub(crate) async fn load_doc_and_authorize(
     doc_id: Uuid,
     min_role: Role,
 ) -> Result<(DocRecord, EffectiveDocAccess), ServerError> {
+    load_doc_and_authorize_with_mode(
+        state,
+        headers,
+        ctx,
+        doc_id,
+        min_role,
+        DocAccessMode::ActiveLink,
+    )
+    .await
+}
+
+async fn load_doc_and_authorize_with_mode(
+    state: &AppState,
+    headers: &HeaderMap,
+    ctx: &RequestContext,
+    doc_id: Uuid,
+    min_role: Role,
+    mode: DocAccessMode,
+) -> Result<(DocRecord, EffectiveDocAccess), ServerError> {
     let doc = match state.store.get_doc_by_id(doc_id).await? {
         Some(doc) => doc,
         None => {
@@ -428,16 +459,7 @@ pub(crate) async fn load_doc_and_authorize(
         }
     };
 
-    let access = require_doc_role(
-        headers,
-        ctx,
-        &doc,
-        min_role,
-        state.cookie_policy,
-        &state.config,
-        &state.store,
-    )
-    .await?;
+    let access = require_doc_role(state, headers, ctx, &doc, min_role, mode).await?;
 
     Ok((doc, access))
 }
@@ -680,13 +702,12 @@ async fn get_doc_handler(
     };
 
     let access = match require_doc_role(
+        &state,
         &headers,
         &ctx,
         &doc,
         Role::View,
-        state.cookie_policy,
-        &state.config,
-        &state.store,
+        DocAccessMode::ActiveLink,
     )
     .await
     {
@@ -731,13 +752,7 @@ async fn update_doc_handler(
             doc.effective_role = Some(access.role);
             state
                 .room_hub
-                .broadcast_doc_event(
-                    doc.id,
-                    json!({
-                        "type": "doc.updated",
-                        "data": doc
-                    }),
-                )
+                .broadcast_doc_event(doc.id, DocEvent::Updated(&doc))
                 .await;
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
@@ -812,13 +827,7 @@ async fn restore_doc_handler(
             doc.effective_role = Some(access.role);
             state
                 .room_hub
-                .broadcast_doc_event(
-                    doc.id,
-                    json!({
-                        "type": "doc.updated",
-                        "data": doc
-                    }),
-                )
+                .broadcast_doc_event(doc.id, DocEvent::Updated(&doc))
                 .await;
             record_audit(
                 &state.store,
@@ -911,13 +920,12 @@ async fn doc_ws_handler(
 
     // Authorize BEFORE checking trashed_at so unauthenticated callers cannot probe trashed docs via 410.
     let access = match require_doc_role(
+        &state,
         &headers,
         &ctx,
         &doc,
         Role::View,
-        state.cookie_policy,
-        &state.config,
-        &state.store,
+        DocAccessMode::ActiveLink,
     )
     .await
     {

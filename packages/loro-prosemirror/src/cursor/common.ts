@@ -23,6 +23,7 @@ import {
 
 import {
   CHILDREN_KEY,
+  getContainerIdByNode,
   type LoroDocType,
   type LoroNode,
   type LoroNodeMapping,
@@ -360,18 +361,6 @@ export function convertPmSelectionToCursors(
   return { anchor, focus };
 }
 
-function getContainerIdByNode(
-  map: Map<ContainerID, Node | Node[]>,
-  searchValue: Node,
-): ContainerID | undefined {
-  for (const [key, value] of map.entries()) {
-    if (value === searchValue) {
-      return key;
-    }
-  }
-  return undefined;
-}
-
 export function absolutePositionToCursor(
   pmRootNode: Node,
   rawPos: number,
@@ -561,88 +550,6 @@ export function cursorToAbsolutePosition(
   }
 
   return [index, update];
-}
-
-export interface ResolvedLoroTextRange {
-  containerId: ContainerID;
-  startUtf16: number;
-  endUtf16: number;
-  textStartPmPos: number;
-}
-
-export function resolvePmRangeToLoroText(
-  doc: LoroDocType,
-  mapping: LoroNodeMapping,
-  pmDoc: Node,
-  rawFrom: number,
-  rawTo: number,
-): ResolvedLoroTextRange | null {
-  const docSize = pmDoc.content.size;
-  const from = Math.max(0, Math.min(docSize, Math.min(rawFrom, rawTo)));
-  const to = Math.max(0, Math.min(docSize, Math.max(rawFrom, rawTo)));
-
-  const $from = pmDoc.resolve(from);
-  const $to = pmDoc.resolve(to);
-  if (!$from.parent.isTextblock || !$from.sameParent($to)) {
-    return null;
-  }
-
-  const parentNode = $from.parent;
-  const loroId =
-    WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get(parentNode) ??
-    getContainerIdByNode(mapping, parentNode);
-  if (!loroId) {
-    return null;
-  }
-
-  const container = doc.getContainerById(loroId);
-  if (!(container instanceof LoroMap)) {
-    return null;
-  }
-  const children = container.get(CHILDREN_KEY);
-  if (!(children instanceof LoroList)) {
-    return null;
-  }
-
-  const fromOffset = $from.parentOffset;
-  const toOffset = $to.parentOffset;
-  const blockContentStart = $from.start();
-
-  if (children.length === 0) {
-    // Defense-in-depth for empty textblocks lacking an initial LoroText child (e.g., older peers):
-    // return the textblock's LoroMap ContainerID so paraph-core can lazily push a LoroText child.
-    if (fromOffset === 0 && toOffset === 0) {
-      return {
-        containerId: loroId,
-        startUtf16: 0,
-        endUtf16: 0,
-        textStartPmPos: blockContentStart,
-      };
-    }
-    return null;
-  }
-
-  let childPmOffset = 0;
-  for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
-    const child = children.get(childIndex);
-    if (child instanceof LoroText) {
-      const segStart = childPmOffset;
-      const segEnd = childPmOffset + child.length;
-      if (fromOffset >= segStart && toOffset <= segEnd) {
-        return {
-          containerId: child.id,
-          startUtf16: fromOffset - segStart,
-          endUtf16: toOffset - segStart,
-          textStartPmPos: blockContentStart + segStart,
-        };
-      }
-      childPmOffset = segEnd;
-    } else {
-      childPmOffset += 1;
-    }
-  }
-
-  return null;
 }
 
 export function cursorEq(a?: Cursor | null, b?: Cursor | null): boolean {

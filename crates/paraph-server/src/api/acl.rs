@@ -34,6 +34,8 @@ pub struct UpsertMemberRequest {
     pub user_id: Option<Uuid>,
     pub email: Option<String>,
     pub role: String,
+    #[serde(default)]
+    pub if_missing: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,26 +250,28 @@ pub async fn upsert_doc_member_handler(
 
     match state
         .store
-        .upsert_doc_member(doc.id, target_user_id, role, actor_uid)
+        .write_doc_member(doc.id, target_user_id, role, actor_uid, body.if_missing)
         .await
     {
-        Ok(member) => {
-            state.room_hub.notify_acl_change(doc.id).await;
-            record_audit(
-                &state.store,
-                Some(actor_uid),
-                None,
-                None,
-                ctx.ip_addr,
-                ctx.user_agent,
-                Some(doc.id),
-                "acl.member_upsert",
-                json!({
-                    "targetUserId": target_user_id,
-                    "role": role_to_db_str(role),
-                }),
-            )
-            .await;
+        Ok((member, changed)) => {
+            if changed {
+                state.room_hub.notify_acl_change(doc.id).await;
+                record_audit(
+                    &state.store,
+                    Some(actor_uid),
+                    None,
+                    None,
+                    ctx.ip_addr,
+                    ctx.user_agent,
+                    Some(doc.id),
+                    "acl.member_upsert",
+                    json!({
+                        "targetUserId": target_user_id,
+                        "role": member.role,
+                    }),
+                )
+                .await;
+            }
             (StatusCode::CREATED, Json(ApiEnvelope { data: member })).into_response()
         }
         Err(err) => server_error_to_response(err),

@@ -1,3 +1,4 @@
+pub mod comments;
 pub mod postgres;
 pub mod sqlite;
 
@@ -201,6 +202,22 @@ pub struct DocMemberRecord {
     pub role: Role,
     pub is_owner: bool,
     pub created_at: String,
+}
+
+impl DocMemberRecord {
+    fn owner(doc: DocRecord, user: UserRecord) -> Self {
+        Self {
+            doc_id: doc.id,
+            user_id: user.id,
+            email: user.email,
+            display_name: user.display_name,
+            avatar_url: user.avatar_url,
+            color_index: user.color_index,
+            role: Role::Owner,
+            is_owner: true,
+            created_at: doc.created_at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -653,15 +670,28 @@ impl DbStore {
         role: Role,
         added_by: Uuid,
     ) -> Result<DocMemberRecord, ServerError> {
+        self.write_doc_member(doc_id, user_id, role, added_by, false)
+            .await
+            .map(|(member, _)| member)
+    }
+
+    pub(crate) async fn write_doc_member(
+        &self,
+        doc_id: Uuid,
+        user_id: Uuid,
+        role: Role,
+        added_by: Uuid,
+        if_missing: bool,
+    ) -> Result<(DocMemberRecord, bool), ServerError> {
         match self {
             Self::Postgres(store) => {
                 store
-                    .upsert_doc_member(doc_id, user_id, role, added_by)
+                    .upsert_doc_member(doc_id, user_id, role, added_by, if_missing)
                     .await
             }
             Self::Sqlite(store) => {
                 store
-                    .upsert_doc_member(doc_id, user_id, role, added_by)
+                    .upsert_doc_member(doc_id, user_id, role, added_by, if_missing)
                     .await
             }
         }

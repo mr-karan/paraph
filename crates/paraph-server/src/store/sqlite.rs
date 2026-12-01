@@ -1,3 +1,5 @@
+mod comments;
+
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -1279,13 +1281,14 @@ impl SqliteStore {
         Ok(out)
     }
 
-    pub async fn upsert_doc_member(
+    pub(super) async fn upsert_doc_member(
         &self,
         doc_id: Uuid,
         user_id: Uuid,
         role: Role,
         added_by: Uuid,
-    ) -> Result<DocMemberRecord, ServerError> {
+        if_missing: bool,
+    ) -> Result<(DocMemberRecord, bool), ServerError> {
         if role == Role::Owner {
             return Err(ServerError::InvalidInput {
                 code: "INVALID_ROLE",
@@ -1299,17 +1302,21 @@ impl SqliteStore {
         if doc.trashed_at.is_some() {
             return Err(ServerError::DocTrashed(doc_id.to_string()));
         }
-        if doc.owner_id == user_id {
+        if doc.owner_id == user_id && !if_missing {
             return Err(ServerError::InvalidInput {
                 code: "CANNOT_MODIFY_OWNER",
                 message: "cannot change the document owner's membership role".to_owned(),
             });
         }
-        if self.get_user_by_id(user_id).await?.is_none() {
-            return Err(ServerError::NotFound {
+        let user = self
+            .get_user_by_id(user_id)
+            .await?
+            .ok_or_else(|| ServerError::NotFound {
                 code: "USER_NOT_FOUND",
                 message: format!("user '{user_id}' was not found"),
-            });
+            })?;
+        if doc.owner_id == user_id {
+            return Ok((DocMemberRecord::owner(doc, user), false));
         }
 
         let now = now_rfc3339_utc();
@@ -1320,13 +1327,14 @@ impl SqliteStore {
              ON CONFLICT (doc_id, user_id) DO UPDATE SET
                  role = excluded.role,
                  added_by = excluded.added_by
-             WHERE EXISTS (SELECT 1 FROM docs d WHERE d.id = doc_members.doc_id AND d.trashed_at IS NULL)",
+             WHERE NOT ?6 AND EXISTS (SELECT 1 FROM docs d WHERE d.id = doc_members.doc_id AND d.trashed_at IS NULL)",
         )
         .bind(doc_id.to_string())
         .bind(user_id.to_string())
         .bind(role_to_db_str(role))
         .bind(added_by.to_string())
         .bind(&now)
+        .bind(if_missing)
         .execute(&self.write_pool)
         .await
         .map_err(|source| ServerError::DbQuery {
@@ -1337,6 +1345,16 @@ impl SqliteStore {
             return Err(match self.get_doc_by_id(doc_id).await? {
                 Some(d) if d.trashed_at.is_some() => ServerError::DocTrashed(doc_id.to_string()),
                 None => ServerError::DocNotFound(doc_id.to_string()),
+                Some(_) if if_missing => {
+                    return self
+                        .fetch_single_doc_member(doc_id, user_id)
+                        .await?
+                        .ok_or_else(|| ServerError::NotFound {
+                            code: "MEMBER_NOT_FOUND",
+                            message: format!("member '{user_id}' was removed during the grant"),
+                        })
+                        .map(|member| (member, false));
+                }
                 Some(_) => ServerError::DocTrashed(doc_id.to_string()),
             });
         }
@@ -1347,6 +1365,7 @@ impl SqliteStore {
                 code: "MEMBER_NOT_FOUND",
                 message: format!("member '{user_id}' not found after upsert"),
             })
+            .map(|member| (member, true))
     }
 
     pub async fn update_doc_member_role(
@@ -1770,6 +1789,13 @@ impl SqliteStore {
     // ---- Audit Logs ----
 
     pub async fn insert_audit_log(&self, entry: NewAuditLog) -> Result<i64, ServerError> {
+        Self::insert_audit_log_with(&self.write_pool, entry).await
+    }
+
+    async fn insert_audit_log_with<'e>(
+        executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+        entry: NewAuditLog,
+    ) -> Result<i64, ServerError> {
         let now = now_rfc3339_utc();
         let meta_str = serde_json::to_string(&entry.metadata).unwrap_or_else(|_| "{}".to_owned());
         let res = sqlx::query(
@@ -1786,7 +1812,7 @@ impl SqliteStore {
         .bind(entry.doc_id.map(|u| u.to_string()))
         .bind(&entry.action)
         .bind(&meta_str)
-        .execute(&self.write_pool)
+        .execute(executor)
         .await
         .map_err(|source| ServerError::DbQuery {
             context: "insert_audit_log",

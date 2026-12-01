@@ -8,6 +8,7 @@ import {
 } from "loro-prosemirror/wasm";
 import {
   CursorEphemeralStore,
+  type CommentAnchor,
   type CursorUser,
   type DocRole,
   type EditorInteractionMode,
@@ -85,6 +86,7 @@ export interface DocMemberRecord {
 }
 
 export interface AddDocMemberInput {
+  ifMissing?: boolean;
   userId?: string;
   email?: string;
   role: DocRole;
@@ -175,9 +177,41 @@ export interface DocListPage {
   availableTags: string[];
 }
 
+export interface CommentMessage {
+  id: string;
+  authorUserId: string | null;
+  authorAnonId: string | null;
+  displayName: string;
+  bodyMd: string;
+  colorIndex: number | null;
+  createdAt: string;
+  editedAt: string | null;
+}
+
+export interface CommentThread {
+  id: string;
+  docId: string;
+  status: "open" | "resolved";
+  startCursor: string | null;
+  endCursor: string | null;
+  quotedText: string;
+  anchorOrphaned: boolean;
+  createdAt: string;
+  messages: CommentMessage[];
+}
+
+export interface MentionTarget {
+  userId: string;
+  displayName: string;
+  isCollaborator: boolean;
+}
+
+type CommentEventType = "comment.upserted" | "comment.resolved" | "comment.reopened";
+
 export type DocEventMessage =
   | { type: "doc.updated"; data: DocRecord }
-  | { type: "doc.trashed"; data: { id: string } };
+  | { type: "doc.trashed"; data: { id: string } }
+  | { type: CommentEventType; data: { comment: CommentThread } };
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -709,11 +743,81 @@ export function parseDocListPage(raw: unknown): DocListPage {
   return { items, total, availableTags };
 }
 
+function parseCommentMessage(raw: unknown): CommentMessage {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid comment message");
+  }
+  return {
+    id: expectString(raw, "id", "comment message"),
+    authorUserId: expectNullableString(raw, "authorUserId", "comment message"),
+    authorAnonId: expectNullableString(raw, "authorAnonId", "comment message"),
+    displayName: expectString(raw, "displayName", "comment message"),
+    bodyMd: expectString(raw, "bodyMd", "comment message"),
+    colorIndex: raw["colorIndex"] === null ? null : expectNumber(raw, "colorIndex", "comment message"),
+    createdAt: expectString(raw, "createdAt", "comment message"),
+    editedAt: expectNullableString(raw, "editedAt", "comment message"),
+  };
+}
+
+function parseComment(raw: unknown): CommentThread {
+  if (!isRecord(raw) || !Array.isArray(raw["messages"]) || raw["messages"].length === 0) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid comment thread");
+  }
+  const status = raw["status"];
+  if (status !== "open" && status !== "resolved") {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid comment status");
+  }
+  return {
+    id: expectString(raw, "id", "comment"),
+    docId: expectString(raw, "docId", "comment"),
+    status,
+    startCursor: expectNullableString(raw, "startCursor", "comment"),
+    endCursor: expectNullableString(raw, "endCursor", "comment"),
+    quotedText: expectString(raw, "quotedText", "comment"),
+    anchorOrphaned: expectBoolean(raw, "anchorOrphaned", "comment"),
+    createdAt: expectString(raw, "createdAt", "comment"),
+    messages: raw["messages"].map(parseCommentMessage),
+  };
+}
+
+function parseCommentData(raw: unknown): { comment: CommentThread } {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid comment response");
+  }
+  return { comment: parseComment(raw["comment"]) };
+}
+
+function parseCommentList(raw: unknown): CommentThread[] {
+  if (!isRecord(raw) || !Array.isArray(raw["comments"])) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid comment list");
+  }
+  return raw["comments"].map(parseComment);
+}
+
+function parseMentionTargets(raw: unknown): MentionTarget[] {
+  if (!Array.isArray(raw)) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid mention list");
+  }
+  return raw.map((entry: unknown) => {
+    if (!isRecord(entry)) {
+      throw new ApiClientError(502, "INVALID_RESPONSE", "Invalid mention target");
+    }
+    return {
+      userId: expectString(entry, "userId", "mention target"),
+      displayName: expectString(entry, "displayName", "mention target"),
+      isCollaborator: expectBoolean(entry, "isCollaborator", "mention target"),
+    };
+  });
+}
+
 function parseDocEventMessage(raw: unknown): DocEventMessage | null {
   if (!isRecord(raw)) {
     return null;
   }
   const type = raw["type"];
+  if (type === "comment.upserted" || type === "comment.resolved" || type === "comment.reopened") {
+    return { type, data: parseCommentData(raw["data"]) };
+  }
   if (type === "doc.updated") {
     try {
       return { type: "doc.updated", data: parseDocRecord(raw["data"]) };
@@ -934,6 +1038,54 @@ export async function searchUsers(
   return requestEnvelope(url, { method: "GET" }, parseUserList);
 }
 
+function commentPath(docId: string, commentId?: string): string {
+  const path = `/api/v1/docs/${encodeURIComponent(docId)}/comments`;
+  return commentId === undefined ? path : `${path}/${encodeURIComponent(commentId)}`;
+}
+
+export function listComments(docId: string): Promise<CommentThread[]> {
+  return requestEnvelope(commentPath(docId), { method: "GET" }, parseCommentList);
+}
+
+async function mutateComment(path: string, method: string, body?: object): Promise<CommentThread> {
+  const data = await requestEnvelope(path, { method, body: JSON.stringify(body) }, parseCommentData);
+  return data.comment;
+}
+
+export function createComment(docId: string, anchor: CommentAnchor, bodyMd: string) {
+  return mutateComment(commentPath(docId), "POST", { ...anchor, bodyMd });
+}
+
+export function replyToComment(docId: string, commentId: string, bodyMd: string) {
+  return mutateComment(`${commentPath(docId, commentId)}/messages`, "POST", { bodyMd });
+}
+
+export function editCommentMessage(docId: string, commentId: string, messageId: string, bodyMd: string) {
+  return mutateComment(`${commentPath(docId, commentId)}/messages/${encodeURIComponent(messageId)}`, "PATCH", { bodyMd });
+}
+
+export function deleteCommentMessage(docId: string, commentId: string, messageId: string) {
+  return mutateComment(`${commentPath(docId, commentId)}/messages/${encodeURIComponent(messageId)}`, "DELETE");
+}
+
+export function setCommentStatus(docId: string, commentId: string, status: CommentThread["status"]) {
+  const action = status === "resolved" ? "resolve" : "reopen";
+  return mutateComment(`${commentPath(docId, commentId)}/${action}`, "POST");
+}
+
+export type CommentAnchorUpdate =
+  | { anchorOrphaned: true }
+  | ({ anchorOrphaned: false } & Pick<CommentAnchor, "startCursor" | "endCursor">);
+
+export function refreshCommentAnchor(docId: string, commentId: string, update: CommentAnchorUpdate) {
+  return mutateComment(`${commentPath(docId, commentId)}/anchor`, "PATCH", update);
+}
+
+export function searchMentionTargets(docId: string, query: string): Promise<MentionTarget[]> {
+  const params = new URLSearchParams({ q: query });
+  return requestEnvelope(`/api/v1/docs/${encodeURIComponent(docId)}/mentions?${params}`, { method: "GET" }, parseMentionTargets);
+}
+
 export async function listDocMembers(
   docId: string,
 ): Promise<DocMemberRecord[]> {
@@ -950,6 +1102,7 @@ export async function addDocMember(
 ): Promise<DocMemberRecord> {
   const payload: Record<string, unknown> = {
     role: input.role,
+    ifMissing: input.ifMissing,
   };
   if (input.userId !== undefined) {
     payload["userId"] = input.userId;

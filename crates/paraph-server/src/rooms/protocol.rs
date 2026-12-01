@@ -2,6 +2,8 @@ use paraph_core::Role;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ServerError;
+use crate::store::{comments::CommentData, DocRecord};
+use uuid::Uuid;
 
 pub const MSG_SYNC: u8 = 0x00;
 pub const MSG_EPHEMERAL: u8 = 0x01;
@@ -178,8 +180,23 @@ pub fn encode_auth_status(payload: &AuthStatusPayload) -> Result<Vec<u8>, serde_
     Ok(out)
 }
 
-pub fn encode_doc_event(event_json: &serde_json::Value) -> Result<Vec<u8>, serde_json::Error> {
-    let json = serde_json::to_vec(event_json)?;
+#[derive(Serialize)]
+#[serde(tag = "type", content = "data")]
+pub enum DocEvent<'a> {
+    #[serde(rename = "doc.updated")]
+    Updated(&'a DocRecord),
+    #[serde(rename = "doc.trashed")]
+    Trashed { id: Uuid },
+    #[serde(rename = "comment.upserted")]
+    CommentUpserted(&'a CommentData),
+    #[serde(rename = "comment.resolved")]
+    CommentResolved(&'a CommentData),
+    #[serde(rename = "comment.reopened")]
+    CommentReopened(&'a CommentData),
+}
+
+pub fn encode_doc_event(event: &DocEvent<'_>) -> Result<Vec<u8>, serde_json::Error> {
+    let json = serde_json::to_vec(event)?;
     let mut out = Vec::with_capacity(2 + json.len());
     out.push(MSG_DOC_EVENT);
     out.push(0x00);

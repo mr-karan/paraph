@@ -151,6 +151,12 @@ pub fn extract_client_ip(
     peer_ip.map(|ip| ip.to_string())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DocAccessMode {
+    ActiveLink,
+    CommentMutation,
+}
+
 /// Resolves effective document access (`MAX(member_role, valid_grant_role)`) for REST & WS callers.
 pub async fn resolve_doc_access(
     headers: &HeaderMap,
@@ -159,6 +165,27 @@ pub async fn resolve_doc_access(
     cookie_policy: CookiePolicy,
     config: &Config,
     store: &DbStore,
+) -> Result<Option<EffectiveDocAccess>, ServerError> {
+    resolve_doc_access_with_mode(
+        headers,
+        ctx,
+        doc,
+        cookie_policy,
+        config,
+        store,
+        DocAccessMode::ActiveLink,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_doc_access_with_mode(
+    headers: &HeaderMap,
+    ctx: &RequestContext,
+    doc: &DocRecord,
+    cookie_policy: CookiePolicy,
+    config: &Config,
+    store: &DbStore,
+    mode: DocAccessMode,
 ) -> Result<Option<EffectiveDocAccess>, ServerError> {
     let member_role = if let Some(user) = &ctx.session_user {
         if doc.owner_id == user.id {
@@ -188,7 +215,8 @@ pub async fn resolve_doc_access(
             if let Some(grant) = store.lookup_share_link_grant_by_hash(&grant_hash).await? {
                 let now = OffsetDateTime::now_utc();
                 let active = grant.doc_id == doc.id
-                    && !grant.doc_trashed
+                    // Comment mutations can report 410 to a caller with a valid grant.
+                    && (!grant.doc_trashed || matches!(mode, DocAccessMode::CommentMutation))
                     && grant.revoked_at.is_none()
                     && grant.link_expires_at.is_none_or(|exp| now < exp)
                     && grant.grant_expires_at.is_none_or(|exp| now < exp)

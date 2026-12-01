@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { LogOut, Moon, Share2, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { MessageSquare, LogOut, Moon, Share2, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { ApiClientError, updateDocMeta } from "../api/client";
+import { useCommentsStore } from "../stores/comments";
 import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 
@@ -14,6 +15,7 @@ const emit = defineEmits<{
 const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
+const comments = useCommentsStore();
 
 const signingOut = ref<boolean>(false);
 
@@ -264,9 +266,9 @@ async function commitTitleEdit(): Promise<void> {
         {{ displayTitle }}
       </span>
 
-      <span :class="statusBadgeClass" data-testid="connection-pill">
-        <span class="badge-dot" />
-        {{ statusLabel }}
+      <span class="header-connection" :class="statusBadgeClass" data-testid="connection-pill" role="status" :title="statusLabel">
+        <span class="badge-dot" aria-hidden="true" />
+        <span class="header-connection-label">{{ statusLabel }}</span>
       </span>
 
       <span
@@ -294,38 +296,56 @@ async function commitTitleEdit(): Promise<void> {
       </div>
 
       <button
+        v-if="session.docUuid && !session.accessDenied && !session.accessRevoked"
+        type="button"
+        class="btn header-action header-comments"
+        data-testid="open-comment-history"
+        :aria-expanded="comments.drawerOpen"
+        :aria-label="`Comments · ${comments.open.length} open · ${comments.resolved.length} resolved`"
+        @click="comments.drawerOpen = !comments.drawerOpen"
+      >
+        <MessageSquare :size="14" />
+        <span class="header-comments-count">Comments · {{ comments.open.length }} open · {{ comments.resolved.length }} resolved</span>
+      </button>
+
+      <button
         v-if="canOpenShare"
         type="button"
-        class="btn btn-primary"
+        class="btn btn-primary header-action"
         data-testid="btn-open-share"
+        aria-label="Share"
+        title="Share"
         @click="emit('openShare')"
       >
         <Share2 :size="14" />
-        <span>Share</span>
+        <span class="header-action-label">Share</span>
       </button>
 
       <button
         type="button"
-        :class="['btn', session.simulateOffline ? 'btn-active-warn' : '']"
+        :class="['btn', 'header-action', session.simulateOffline ? 'btn-active-warn' : '']"
         data-testid="toggle-offline"
+        :aria-label="session.simulateOffline ? 'Go online' : 'Go offline'"
+        :title="session.simulateOffline ? 'Go online' : 'Go offline'"
         :disabled="session.accessRevoked || session.accessDenied || session.docTrashed"
         @click="emit('toggleOffline')"
       >
         <WifiOff v-if="session.simulateOffline" :size="14" />
         <Wifi v-else :size="14" />
-        <span>{{ session.simulateOffline ? "Offline" : "Online" }}</span>
+        <span class="header-action-label">{{ session.simulateOffline ? "Offline" : "Online" }}</span>
       </button>
 
       <button
         type="button"
-        class="btn"
+        class="btn header-action"
         data-testid="toggle-theme"
         :aria-label="session.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+        :title="session.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
         @click="session.toggleTheme()"
       >
         <Moon v-if="session.theme === 'light'" :size="14" />
         <Sun v-else :size="14" />
-        <span>{{ session.theme === "light" ? "Light" : "Dark" }}</span>
+        <span class="header-action-label">{{ session.theme === "light" ? "Light" : "Dark" }}</span>
       </button>
 
       <template v-if="showSignedInAccount && auth.user">
@@ -343,13 +363,15 @@ async function commitTitleEdit(): Promise<void> {
         </span>
         <button
           type="button"
-          class="btn"
+          class="btn header-action"
+          aria-label="Sign out"
+          title="Sign out"
           :disabled="signingOut"
           data-testid="btn-sign-out"
           @click="handleSignOut"
         >
           <LogOut :size="14" />
-          <span>Sign out</span>
+          <span class="header-action-label">Sign out</span>
         </button>
       </template>
     </div>

@@ -20,6 +20,8 @@ export {
   VersionVector,
   type Container,
   type ContainerID,
+  type CursorPosition,
+  type CursorSide,
   type Delta,
   type LoroEventBatch,
   type Subscription,

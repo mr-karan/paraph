@@ -10,6 +10,7 @@ import {
   Italic,
   List,
   ListOrdered,
+  MessageSquare,
   Redo2,
   Strikethrough,
   Table as TableIcon,
@@ -21,9 +22,12 @@ import { useDocSessionStore } from "../stores/session";
 
 const props = defineProps<{
   editor: Editor | undefined;
+  canAddComment: boolean;
+  hasCommentSelection: boolean;
 }>();
 
 const emit = defineEmits<{
+  addComment: [];
   selectMode: [mode: EditorInteractionMode];
   suggestFormat: [markType: "bold" | "italic" | "strike" | "code"];
 }>();
@@ -127,6 +131,15 @@ function insertDefaultTable(): void {
 <template>
   <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
     <div class="tool-group">
+      <button
+        v-if="canAddComment"
+        type="button"
+        class="tool-btn mobile-add-comment"
+        aria-label="Add comment"
+        :disabled="!hasCommentSelection"
+        @pointerdown.prevent
+        @click="emit('addComment')"
+      ><MessageSquare :size="17" /></button>
       <button
         type="button"
         class="tool-btn"

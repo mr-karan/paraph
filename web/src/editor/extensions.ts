@@ -29,6 +29,7 @@ import {
   type LoroDocType,
   LoroEphemeralCursorPlugin,
   LoroSyncPlugin,
+  CommentHighlightPlugin,
   loroSyncPluginKey,
   LoroUndoPlugin,
   redo,
@@ -704,6 +705,7 @@ export function createLoroCollabExtension(
       }
       plugins.push(
         LoroSyncPlugin({ doc }),
+        CommentHighlightPlugin(),
         LoroUndoPlugin({ doc }),
         LoroEphemeralCursorPlugin(ephemeralStore),
         keymap({
