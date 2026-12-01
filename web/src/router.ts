@@ -12,6 +12,11 @@ export const router = createRouter({
       component: () => import("./components/DocsHome.vue"),
     },
     {
+      path: "/admin",
+      name: "admin",
+      component: () => import("./components/AdminConsoleView.vue"),
+    },
+    {
       path: "/login",
       name: "login",
       component: () => import("./components/LoginView.vue"),
@@ -53,7 +58,7 @@ router.beforeEach(async (to) => {
   }
 
   if (
-    to.name === "home" &&
+    (to.name === "home" || to.name === "admin") &&
     !authStore.devOpenAccess &&
     !authStore.authenticated
   ) {

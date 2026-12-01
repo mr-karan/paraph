@@ -72,6 +72,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     let outsider = user(&store, "outsider").await;
     let doc = store
         .create_doc(CreateDocInput {
+            team_id: None,
             title: Some("Portable aardvark".into()),
             tags: vec!["review".into()],
             slug: Some("portable".into()),
@@ -292,6 +293,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     }
     let audit = store
         .list_audit_logs(&AuditLogQuery {
+            actor_user_id: None,
             doc_id: Some(doc.id),
             action: Some("attachment.uploaded".into()),
             ..Default::default()
@@ -403,6 +405,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     );
     let exported = store
         .list_audit_logs(&AuditLogQuery {
+            actor_user_id: None,
             doc_id: Some(doc.id),
             action: Some("doc.exported".into()),
             ..Default::default()
@@ -561,7 +564,9 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     let refused = target.invoke("restore", "--in", &backup, &[]);
     assert_failed(&refused, "requires --confirm-empty-target");
     let corrupted = temp.path.join("corrupted.tar.zst");
-    corrupt_member(&corrupted, &members, "tables/users.ndjson");
+    let mut damaged = members.clone();
+    damaged.insert("tables/users.ndjson".into(), b"corrupt".to_vec());
+    write_tar(&corrupted, &damaged);
     let refused = target.invoke("restore", "--in", &corrupted, &confirmation);
     assert_failed(&refused, "SHA-256 checksums differ");
     assert!(!target.data.exists());
@@ -701,6 +706,63 @@ async fn zip_rejects_a_bundle_over_the_size_cap() {
     assert!(server.await.unwrap_err().is_cancelled());
     assert_status(&response, 413);
     assert_eq!(response.json()["error"]["code"], "ZIP_TOO_LARGE");
+}
+
+#[tokio::test]
+async fn restores_personal_documents_from_a_v1_archive() {
+    let source_db = EphemeralSqlite::create();
+    let target_db = EphemeralSqlite::create();
+    let temp = TempDir::new("legacy-backup");
+    let source = Settings::new(&temp.path, "source", source_db.url());
+    let target = Settings::new(&temp.path, "target", target_db.url());
+    let store = DbStore::connect(source_db.url()).await.unwrap();
+    let doc = store.create_doc(CreateDocInput::default()).await.unwrap();
+    let archive = temp.path.join("backup.tar.zst");
+    source.run("backup", "--out", &archive, &[]);
+    let mut members = read_tar(&archive);
+    let mut manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
+    manifest["format_version"] = json!(1);
+    for table in ["teams", "team_members", "doc_team_grants"] {
+        let file = format!("tables/{table}.ndjson");
+        assert!(members.remove(&file).unwrap().is_empty());
+        manifest["sha256"].as_object_mut().unwrap().remove(&file);
+        manifest["row_counts"]
+            .as_object_mut()
+            .unwrap()
+            .remove(table);
+    }
+    let file = "tables/docs.ndjson";
+    let mut row: Value = serde_json::from_slice(&members[file]).unwrap();
+    assert_eq!(
+        row.as_object_mut().unwrap().remove("team_id"),
+        Some(Value::Null)
+    );
+    let mut bytes = serde_json::to_vec(&row).unwrap();
+    bytes.push(b'\n');
+    manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    members.insert(file.into(), bytes);
+    members.insert(
+        "manifest.json".into(),
+        serde_json::to_vec(&manifest).unwrap(),
+    );
+    write_tar(&archive, &members);
+    target.run("restore", "--in", &archive, &["--confirm-empty-target"]);
+    let restored = DbStore::connect(target_db.url()).await.unwrap();
+    assert!(restored
+        .get_doc_by_id(doc.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .team_id
+        .is_none());
+    let mut conn = sqlx::SqliteConnection::connect(target_db.url())
+        .await
+        .unwrap();
+    let teams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM teams")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(teams, 0);
 }
 
 #[tokio::test]
@@ -945,19 +1007,15 @@ fn read_tar(path: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn corrupt_member(path: &Path, members: &BTreeMap<String, Vec<u8>>, corrupt: &str) {
+fn write_tar(path: &Path, members: &BTreeMap<String, Vec<u8>>) {
     let file = fs::File::create(path).unwrap();
     let mut tar = tar::Builder::new(zstd::Encoder::new(file, 3).unwrap());
-    for (name, contents) in members {
-        let bytes = if name == corrupt {
-            b"corrupt".as_slice()
-        } else {
-            contents
-        };
+    for (name, bytes) in members {
         let mut header = tar::Header::new_gnu();
         header.set_size(bytes.len() as u64);
         header.set_mode(0o600);
-        tar.append_data(&mut header, name, bytes).unwrap();
+        tar.append_data(&mut header, name, bytes.as_slice())
+            .unwrap();
     }
     tar.into_inner().unwrap().finish().unwrap();
 }

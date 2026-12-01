@@ -127,6 +127,7 @@ pub struct CommentActor<'a> {
 pub struct CommentBody {
     pub(super) markdown: String,
     pub(super) mention_ids: Vec<Uuid>,
+    pub(super) team_ids: Vec<Uuid>,
 }
 
 impl CommentBody {
@@ -138,25 +139,30 @@ impl CommentBody {
                 message: "bodyMd must contain text and fit within 16 KiB".into(),
             });
         }
-        let mut seen = HashSet::new();
-        let mention_ids = markdown
-            .split("@[")
-            .skip(1)
-            .filter_map(|token| {
-                let (name, destination) = token.split_once("](user:")?;
-                if name.is_empty() || name.contains([']', '\n', '\r']) {
-                    return None;
-                }
-                let (id, _) = destination.split_once(')')?;
-                let parsed = id.parse::<Uuid>().ok()?;
-                id.eq_ignore_ascii_case(
-                    parsed.hyphenated().encode_lower(&mut Uuid::encode_buffer()),
-                )
-                .then_some(parsed)
-            })
-            .filter(|id| seen.insert(*id))
-            .collect();
+        let parse_ids = |kind: &str| {
+            let mut seen = HashSet::new();
+            markdown
+                .split("@[")
+                .skip(1)
+                .filter_map(|token| {
+                    let (name, destination) = token.split_once(kind)?;
+                    if name.is_empty() || name.contains([']', '\n', '\r']) {
+                        return None;
+                    }
+                    let (id, _) = destination.split_once(')')?;
+                    let parsed = id.parse::<Uuid>().ok()?;
+                    id.eq_ignore_ascii_case(
+                        parsed.hyphenated().encode_lower(&mut Uuid::encode_buffer()),
+                    )
+                    .then_some(parsed)
+                })
+                .filter(|id| seen.insert(*id))
+                .collect()
+        };
+        let mention_ids = parse_ids("](user:");
+        let team_ids = parse_ids("](team:");
         Ok(Self {
+            team_ids,
             markdown: markdown.to_owned(),
             mention_ids,
         })

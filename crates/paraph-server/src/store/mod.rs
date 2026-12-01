@@ -1,6 +1,13 @@
 pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
+pub(crate) mod teams;
+pub(crate) fn team_db_error(source: sqlx::Error) -> ServerError {
+    ServerError::DbQuery {
+        context: "team operation",
+        source,
+    }
+}
 pub mod postgres;
 pub mod sqlite;
 pub(crate) mod versions;
@@ -147,6 +154,9 @@ pub struct SessionUserRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocRecord {
+    pub team_id: Option<Uuid>,
+    pub team_slug: Option<String>,
+    pub team_name: Option<String>,
     pub id: Uuid,
     pub slug: String,
     pub title: String,
@@ -168,6 +178,7 @@ pub struct DocRecord {
 
 #[derive(Debug, Clone, Default)]
 pub struct CreateDocInput {
+    pub team_id: Option<Uuid>,
     pub title: Option<String>,
     pub tags: Vec<String>,
     pub slug: Option<String>,
@@ -176,6 +187,8 @@ pub struct CreateDocInput {
 
 #[derive(Debug, Clone)]
 pub struct DocListQuery {
+    pub team_id: Option<Uuid>,
+    pub personal: bool,
     pub q: Option<String>,
     pub status: DocStatusFilter,
     pub tag: Option<String>,
@@ -189,6 +202,8 @@ impl Default for DocListQuery {
     fn default() -> Self {
         Self {
             q: None,
+            team_id: None,
+            personal: false,
             status: DocStatusFilter::All,
             tag: None,
             limit: DEFAULT_LIST_LIMIT,
@@ -346,6 +361,7 @@ pub struct AuditLogEntry {
 
 #[derive(Debug, Clone)]
 pub struct AuditLogQuery {
+    pub actor_user_id: Option<Uuid>,
     pub doc_id: Option<Uuid>,
     pub action: Option<String>,
     pub limit: u32,
@@ -355,6 +371,7 @@ pub struct AuditLogQuery {
 impl Default for AuditLogQuery {
     fn default() -> Self {
         Self {
+            actor_user_id: None,
             doc_id: None,
             action: None,
             limit: DEFAULT_AUDIT_LIMIT,

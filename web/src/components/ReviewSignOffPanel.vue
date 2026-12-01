@@ -2,7 +2,7 @@
 import { AlertTriangle, Check, ShieldCheck, X } from "lucide-vue-next";
 import { DialogClose, DialogContent, DialogDescription, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, onMounted, ref, watch } from "vue";
-import type { ApprovalDecision, ApprovalReviewer } from "../api/client";
+import { listDocTeams, type ApprovalDecision, type ApprovalReviewer, type DocTeamGrantRecord } from "../api/client";
 import { useApprovalsStore } from "../stores/approvals";
 import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
@@ -18,6 +18,16 @@ const history = useVersionsStore();
 const filter = ref("");
 const selected = ref<string[]>(approvals.reviewers.map(reviewer => reviewer.reviewerId));
 const note = ref("");
+const selectedTeams = ref<string[]>([]);
+const grants = ref<DocTeamGrantRecord[]>([]);
+const teamError = ref("");
+const eligibleTeams = computed(() => grants.value.filter((grant) => grant.role !== "view" && grant.memberCount > 0));
+const teamCandidates = computed(() => eligibleTeams.value.filter((grant) => {
+  const query = filter.value.trim().toLowerCase();
+  return grant.teamName.toLowerCase().includes(query) || grant.teamSlug.toLowerCase().includes(query);
+}));
+const requestedTeams = computed(() => selectedTeams.value.filter((id) =>
+  eligibleTeams.value.some((grant) => grant.teamId === id)));
 const eligible = computed(() => approvals.members.filter(member => member.role !== "view"));
 const candidates = computed(() => eligible.value.filter(member =>
   member.displayName.toLowerCase().includes(filter.value.trim().toLowerCase()),
@@ -36,10 +46,12 @@ function versionReference(id: string) {
   return version ? `v${version.versionNum}` : id.slice(0, 8);
 }
 
-function request() {
-  if (props.canRequest && requested.value.length) {
-    void approvals.save(session.docUuid, { kind: "request", reviewerIds: requested.value });
-  }
+async function request() {
+  if (!props.canRequest || (!requested.value.length && !requestedTeams.value.length)) return;
+  const saved = await approvals.save(session.docUuid, {
+    kind: "request", reviewerIds: requested.value, teamIds: requestedTeams.value,
+  });
+  if (saved) selectedTeams.value = [];
 }
 
 async function decide(status: ApprovalDecision) {
@@ -53,9 +65,21 @@ async function decide(status: ApprovalDecision) {
 watch(() => approvals.reviewers.map(reviewer => reviewer.reviewerId).sort().join(","), () => {
   selected.value = approvals.reviewers.map(reviewer => reviewer.reviewerId);
 });
-watch(() => props.canRequest, (canRequest) => {
-  if (canRequest) void approvals.loadMembers(session.docUuid);
-}, { immediate: true });
+watch([() => props.canRequest, () => approvals.open, () => session.docUuid],
+  async ([canRequest, open, docId], _, onCleanup) => {
+    if (!canRequest || !open || !docId) return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    void approvals.loadMembers(docId);
+    teamError.value = "";
+    grants.value = [];
+    try {
+      const result = await listDocTeams(docId);
+      if (current) grants.value = result;
+    } catch (err) {
+      if (current) teamError.value = err instanceof Error ? err.message : "Could not load review teams.";
+    }
+  }, { immediate: true });
 
 onMounted(() => {
   void approvals.refresh(session.docUuid);
@@ -142,9 +166,20 @@ onMounted(() => {
                 <span class="history-muted signoff-role">{{ member.role }}</span>
               </label>
             </div>
+            <p v-if="teamError" class="history-muted" role="alert">{{ teamError }}</p>
+            <div v-if="teamCandidates.length" class="signoff-candidates" role="group" aria-label="Teams">
+              <label v-for="team in teamCandidates" :key="team.teamId" class="signoff-row">
+                <span class="signoff-person">
+                  <input v-model="selectedTeams" type="checkbox" :value="team.teamId" />
+                  <span :class="['team-dot', slotClass(team.colorIndex)]" aria-hidden="true" />
+                  {{ team.teamName }} <span class="badge">Team</span>
+                </span>
+                <span class="history-muted tabular">{{ team.memberCount }} {{ team.memberCount === 1 ? "member" : "members" }}</span>
+              </label>
+            </div>
             <p class="history-muted">Requesting review replaces the active reviewer set and starts a new round.</p>
             <div class="signoff-actions">
-              <button class="btn btn-primary" type="submit" :disabled="!requested.length || approvals.saving">Request review</button>
+              <button class="btn btn-primary" type="submit" :disabled="(!requested.length && !requestedTeams.length) || approvals.saving">Request review</button>
             </div>
           </form>
         </div>

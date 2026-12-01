@@ -158,7 +158,7 @@ onMounted(async () => {
             @click="startOidcLogin"
           >
             <KeyRound :size="14" />
-            <span>Sign in with SSO</span>
+            <span>Sign in with {{ auth.oidcDisplayName?.trim() || "SSO" }}</span>
           </button>
         </div>
 

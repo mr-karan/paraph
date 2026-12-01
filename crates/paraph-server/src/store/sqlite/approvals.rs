@@ -64,7 +64,7 @@ impl SqliteStore {
                      JOIN users u ON u.id = json_extract(r.value, '$.reviewer_id')
                      JOIN docs d ON d.id = ?1
                      WHERE d.owner_id = u.id OR EXISTS (
-                         SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                         SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
                          AND m.role IN ('comment', 'suggest', 'edit')
                      )
                      ON CONFLICT (doc_id, reviewer_id) DO UPDATE SET

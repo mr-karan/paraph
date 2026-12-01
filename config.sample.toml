@@ -52,6 +52,15 @@ compact_interval_secs = 300
 # issuer_url = "https://auth.example.com/application/o/paraph/"
 # client_id = "paraph"
 # client_secret = "replace-with-secret"
+# Label shown on the sign-in button.
+# display_name = "Company SSO"
+# Claim containing group names. Nested paths such as realm_access.roles are supported.
+# groups_claim = "groups"
+# With admin_groups configured, sign-in promotes matching users and demotes
+# non-matching users unless they are the last instance administrator.
+# admin_groups = ["paraph-admins"]
+# Update memberships of teams bound to provider groups at sign-in.
+# sync_groups_to_teams = false
 # allowed_groups = ["paraph-users"]
 # scopes = ["openid", "email", "profile"]
 

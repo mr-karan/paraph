@@ -24,6 +24,9 @@ pub(super) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewRequest {
+    #[serde(default)]
+    team_ids: Vec<Uuid>,
+    #[serde(default)]
     reviewer_ids: Vec<Uuid>,
 }
 
@@ -43,7 +46,11 @@ async fn request_review(
     let doc_id = path(id)?;
     let (_, access) = load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Edit).await?;
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
-    let mut reviewer_ids = payload(input)?.reviewer_ids;
+    let req = payload(input)?;
+    let mut reviewer_ids = req.reviewer_ids;
+    if !req.team_ids.is_empty() {
+        reviewer_ids.extend(state.store.team_reviewers(doc_id, &req.team_ids).await?);
+    }
     if reviewer_ids.is_empty() {
         return Err(invalid("INVALID_REVIEWERS", "select at least one reviewer"));
     }

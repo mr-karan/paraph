@@ -5,6 +5,7 @@ mod attachments;
 mod auth;
 mod comments;
 mod export;
+mod teams;
 mod versions;
 
 use std::net::{IpAddr, SocketAddr};
@@ -98,6 +99,9 @@ pub struct WsConnectQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct ListDocsParams {
+    #[serde(rename = "teamId")]
+    pub team_id: Option<Uuid>,
+    pub scope: Option<DocScope>,
     pub q: Option<String>,
     pub status: Option<String>,
     pub tag: Option<String>,
@@ -105,8 +109,17 @@ pub struct ListDocsParams {
     pub offset: Option<u32>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocScope {
+    Personal,
+    All,
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct CreateDocRequest {
+    #[serde(rename = "teamId")]
+    pub team_id: Option<Uuid>,
     pub title: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -216,10 +229,6 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         )
         // Users & Admin Audit
         .route("/api/v1/users", get(acl::search_users_handler))
-        .route(
-            "/api/v1/admin/audit-logs",
-            get(acl::admin_audit_logs_handler),
-        )
         // Documents, Members, Share Links & Per-Doc Audit
         .route(
             "/api/v1/docs",
@@ -252,6 +261,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             "/api/v1/docs/{id}/audit-logs",
             get(acl::doc_audit_logs_handler),
         )
+        .merge(teams::routes(state.clone()))
         .merge(comments::routes())
         .merge(versions::routes())
         .merge(approvals::routes())
@@ -299,6 +309,9 @@ pub(crate) fn error_response(
 
 pub(crate) fn server_error_to_response(err: ServerError) -> Response {
     match err {
+        ServerError::Conflict { code, message } => {
+            error_response(StatusCode::CONFLICT, code, message)
+        }
         ServerError::InvalidInput { code, message } => {
             error_response(StatusCode::BAD_REQUEST, code, message)
         }
@@ -624,6 +637,8 @@ async fn list_docs_handler(
 
     let query = DocListQuery {
         q: params.q,
+        team_id: params.team_id,
+        personal: matches!(params.scope, Some(DocScope::Personal)),
         status,
         tag: params.tag,
         limit: params.limit.unwrap_or(DEFAULT_LIST_LIMIT),
@@ -664,6 +679,7 @@ async fn create_doc_handler(
 
     let input = CreateDocInput {
         title: req.title,
+        team_id: req.team_id,
         tags: req.tags,
         slug: req.slug,
         owner_id: Some(user.id),
@@ -671,6 +687,9 @@ async fn create_doc_handler(
 
     match state.store.create_doc(input).await {
         Ok(mut doc) => {
+            if doc.team_id.is_some() {
+                state.room_hub.notify_acl_change(doc.id).await;
+            }
             doc.effective_role = Some(Role::Owner);
             record_audit(
                 &state.store,
@@ -684,6 +703,7 @@ async fn create_doc_handler(
                 json!({
                     "title": doc.title,
                     "slug": doc.slug,
+                    "teamId": doc.team_id,
                 }),
             )
             .await;

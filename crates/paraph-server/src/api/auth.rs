@@ -28,6 +28,7 @@ const PENDING_LINK_COOKIE_MAX_AGE_SECS: u64 = 600;
 pub struct AuthMeResponse {
     pub authenticated: bool,
     pub user: Option<UserRecord>,
+    pub oidc_display_name: Option<String>,
     pub oidc_enabled: bool,
     pub local_auth_enabled: bool,
     pub dev_open_access: bool,
@@ -120,6 +121,11 @@ pub async fn auth_me_handler(
     let body = AuthMeResponse {
         authenticated,
         user,
+        oidc_display_name: state
+            .config
+            .oidc
+            .as_ref()
+            .and_then(|c| c.display_name.clone()),
         oidc_enabled: state.oidc.is_some(),
         local_auth_enabled: state.config.auth.local_admin_enabled(),
         dev_open_access: state.config.auth.dev_open_access,
@@ -335,6 +341,32 @@ pub async fn oidc_callback_handler(
         }
     };
 
+    if let Some(cfg) = &state.config.oidc {
+        if !cfg.admin_groups.is_empty() {
+            let admin = verified.groups.iter().any(|g| cfg.admin_groups.contains(g));
+            if let Err(err) = state.store.set_admin(user.id, admin).await {
+                if !matches!(
+                    err,
+                    ServerError::Conflict {
+                        code: "LAST_ADMIN",
+                        ..
+                    }
+                ) {
+                    return attach_clear(server_error_to_response(err));
+                }
+            }
+        }
+        if cfg.sync_groups_to_teams {
+            match state.store.sync_oidc_teams(user.id, &verified.groups).await {
+                Ok(docs) => {
+                    for doc in docs {
+                        state.room_hub.notify_acl_change(doc).await;
+                    }
+                }
+                Err(err) => return attach_clear(server_error_to_response(err)),
+            }
+        }
+    }
     let raw_session = generate_session_token();
     let token_hash = sha256_bytes(&raw_session);
     let ttl_days = state.config.auth.session_ttl_days;

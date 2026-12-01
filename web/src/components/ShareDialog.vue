@@ -45,6 +45,7 @@ import {
   type UserRecord,
 } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import ShareTeamsSection from "./ShareTeamsSection.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -851,6 +852,8 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
+
+            <ShareTeamsSection v-if="open && docId" :key="docId" :doc-id="docId" :can-manage="canManage" />
 
             <div v-if="canManage" class="dialog-section">
               <div class="sec-heading">

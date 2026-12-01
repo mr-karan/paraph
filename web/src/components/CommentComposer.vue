@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { initialsFor, slotClass } from "../utils/presentation";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { addDocMember, searchMentionTargets, type MentionTarget } from "../api/client";
+import { addDocMember, addDocTeam, searchMentionTargets, type MentionTarget, type MentionTeamTarget } from "../api/client";
 import { commentMentions, type MentionToken } from "../editor/comment-markdown";
 import { useDocSessionStore } from "../stores/session";
 
@@ -16,7 +16,8 @@ const emit = defineEmits<{ cancel: []; change: [body: string] }>();
 const session = useDocSessionStore();
 const body = ref(props.initial ?? "");
 const input = ref<HTMLTextAreaElement | null>(null);
-const targets = ref<MentionTarget[]>([]);
+type Target = ({ kind: "user" } & MentionTarget) | ({ kind: "team" } & MentionTeamTarget);
+const targets = ref<Target[]>([]);
 const choice = ref(0);
 const error = ref("");
 const busy = ref(false);
@@ -25,7 +26,20 @@ const canMention = computed(() => !["revoked", "view"].includes(session.role));
 const canGrant = computed(() => session.canManageSharing);
 let lookup: ReturnType<typeof setTimeout> | undefined;
 let sequence = 0;
+const selectedTeamSlugs = new Map<string, string>();
 let fragment: { start: number; end: number } | null = null;
+
+function targetId(target: Target) {
+  return target.kind === "team" ? target.teamId : target.userId;
+}
+
+function targetName(target: Target) {
+  return target.kind === "team" ? target.name : target.displayName;
+}
+
+function hasAccess(target: Target) {
+  return target.kind === "team" ? target.hasDocAccess : target.isCollaborator;
+}
 
 function closeTargets() {
   clearTimeout(lookup);
@@ -48,7 +62,10 @@ function updateTargets() {
     try {
       const result = await searchMentionTargets(session.docUuid, query);
       if (request === sequence) {
-        targets.value = result;
+        targets.value = [
+          ...result.items.map((target): Target => ({ ...target, kind: "user" })),
+          ...result.teams.map((target): Target => ({ ...target, kind: "team" })),
+        ];
         choice.value = 0;
       }
     } catch (err) {
@@ -63,10 +80,11 @@ function onInput() {
   updateTargets();
 }
 
-function select(target: MentionTarget) {
+function select(target: Target) {
   if (!fragment) return;
-  const name = target.displayName.replace(/[\[\]\r\n]/g, " ").trim() || "User";
-  const token = `@[${name}](user:${target.userId}) `;
+  const name = targetName(target).replace(/[\[\]\r\n]/g, " ").trim() || (target.kind === "team" ? "Team" : "User");
+  const token = `@[${name}](${target.kind}:${targetId(target)}) `;
+  if (target.kind === "team") selectedTeamSlugs.set(target.teamId, target.slug);
   const caret = fragment.start + token.length;
   body.value = body.value.slice(0, fragment.start) + token + body.value.slice(fragment.end);
   pending.value = [];
@@ -89,17 +107,22 @@ async function send(skipPrompt = false) {
   error.value = "";
   try {
     if (!skipPrompt && canMention.value) {
-      const warnings = [];
-      for (const mention of commentMentions(body.value)) {
-        const matches = await searchMentionTargets(session.docUuid, mention.id);
-        const user = matches.find((target) => target.userId === mention.id);
-        if (!user?.isCollaborator) warnings.push({ ...mention, canGrant: !!user });
-      }
+      const warnings = await Promise.all(commentMentions(body.value).map(async (mention) => {
+        const query = mention.kind === "team" ? selectedTeamSlugs.get(mention.id) ?? mention.name : mention.id;
+        const matches = await searchMentionTargets(session.docUuid, query);
+        if (mention.kind === "team") {
+          const team = matches.teams.find((target) => target.teamId === mention.id);
+          return team?.hasDocAccess ? [] : [{ ...mention, canGrant: !!team }];
+        }
+        const user = matches.items.find((target) => target.userId === mention.id);
+        return user?.isCollaborator ? [] : [{ ...mention, canGrant: !!user }];
+      })).then((results) => results.flat());
       pending.value = warnings;
       if (warnings.length > 0) return;
     }
     await props.submit(body.value);
     body.value = "";
+    selectedTeamSlugs.clear();
     pending.value = [];
     emit("change", "");
   } catch (err) {
@@ -113,12 +136,17 @@ async function grant(mention: MentionToken) {
   busy.value = true;
   error.value = "";
   try {
-    await addDocMember(session.docUuid, { userId: mention.id, role: "comment", ifMissing: true });
-    pending.value = pending.value.filter((item) => item.id !== mention.id);
+    if (mention.kind === "team") {
+      await addDocTeam(session.docUuid, { teamId: mention.id, role: "comment", ifMissing: true });
+    } else {
+      await addDocMember(session.docUuid, { userId: mention.id, role: "comment", ifMissing: true });
+    }
+    pending.value = pending.value.filter((item) => item.id !== mention.id || item.kind !== mention.kind);
   } catch (err) {
     report(err);
   } finally {
     busy.value = false;
+    void nextTick(() => input.value?.focus());
   }
 }
 
@@ -172,27 +200,33 @@ onBeforeUnmount(closeTargets);
       </div>
     </div>
     <div v-if="targets.length" class="mention-popover" data-testid="mention-options">
-      <div class="mention-pop-head"><span>Members</span><span aria-hidden="true">↑↓ · ↵</span></div>
+      <div class="mention-pop-head"><span>Mention</span><span aria-hidden="true">↑↓ · ↵</span></div>
       <ul class="comment-mention-menu" aria-label="Mention suggestions">
-        <li v-for="(target, index) in targets" :key="target.userId">
+        <li v-for="(target, index) in targets" :key="`${target.kind}:${targetId(target)}`">
           <button
             type="button"
             class="mention-item"
             :class="{ 'mention-selected': choice === index }"
+            tabindex="-1"
+            @pointerenter="choice = index"
             @pointerdown.prevent
             @click="select(target)"
           >
             <span class="mention-item-left">
-              <span class="avatar avatar-sm" :class="slotClass(target.colorIndex)" aria-hidden="true">{{ initialsFor(target.displayName) }}</span>
-              <span class="member-name">{{ target.displayName }}</span>
+              <span v-if="target.kind === 'team'" :class="['team-dot', slotClass(target.colorIndex)]" aria-hidden="true" />
+              <span v-else :class="['avatar', 'avatar-sm', slotClass(target.colorIndex)]" aria-hidden="true">{{ initialsFor(target.displayName) }}</span>
+              <span>
+                <span class="member-name">{{ targetName(target) }}</span>
+                <small v-if="target.kind === 'team'" class="member-email">{{ target.slug }} · {{ target.memberCount }} {{ target.memberCount === 1 ? 'member' : 'members' }}</small>
+              </span>
             </span>
-            <span class="badge" :class="{ 'badge-warn': !target.isCollaborator }">{{ target.isCollaborator ? "Member" : "No access" }}</span>
+            <span class="badge" :class="{ 'badge-warn': !hasAccess(target) }">{{ hasAccess(target) ? "Has access" : "No access" }}</span>
           </button>
         </li>
       </ul>
     </div>
     <div v-if="pending.length" class="comment-acl-prompt" data-testid="mention-acl-prompt">
-      <div v-for="mention in pending" :key="mention.id">
+      <div v-for="mention in pending" :key="`${mention.kind}:${mention.id}`">
         <span>@{{ mention.name }} cannot view this doc</span>
         <button
           v-if="canGrant && mention.canGrant"

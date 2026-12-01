@@ -1,22 +1,25 @@
 export interface MentionToken {
+  kind: "user" | "team";
   id: string;
   name: string;
 }
 
-const mentionPattern = /@\[([^\]\r\n]+)\]\(user:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi;
+const mentionPattern = /@\[([^\]\r\n]+)\]\((user|team):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi;
 
 export function commentMentions(body: string): MentionToken[] {
   const mentions = new Map<string, MentionToken>();
-  for (const [, name, rawId] of body.matchAll(mentionPattern)) {
+  for (const [, name, rawKind, rawId] of body.matchAll(mentionPattern)) {
     if (!name || !rawId) continue;
     const id = rawId.toLowerCase();
-    mentions.set(id, { id, name });
+    const kind = rawKind?.toLowerCase() === "team" ? "team" : "user";
+    mentions.set(`${kind}:${id}`, { kind, id, name });
   }
   return [...mentions.values()];
 }
 
 type InlineToken =
-  | { kind: "text" | "bold" | "italic" | "code" | "mention"; text: string }
+  | { kind: "text" | "bold" | "italic" | "code"; text: string }
+  | { kind: "mention"; text: string; mentionKind: MentionToken["kind"] }
   | { kind: "link"; text: string; href: string };
 
 const inlinePattern = new RegExp(
@@ -28,10 +31,10 @@ export function inlineCommentMarkdown(body: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   let offset = 0;
   for (const match of body.matchAll(inlinePattern)) {
-    const [raw, mention, , code, boldStar, boldUnderscore, italicStar, italicUnderscore, label, url] = match;
+    const [raw, mention, mentionKind, , code, boldStar, boldUnderscore, italicStar, italicUnderscore, label, url] = match;
     if (match.index > offset) tokens.push({ kind: "text", text: body.slice(offset, match.index) });
     offset = match.index + raw.length;
-    if (mention) tokens.push({ kind: "mention", text: `@${mention}` });
+    if (mention) tokens.push({ kind: "mention", text: `@${mention}`, mentionKind: mentionKind?.toLowerCase() === "team" ? "team" : "user" });
     else if (code) tokens.push({ kind: "code", text: code });
     else if (boldStar || boldUnderscore) tokens.push({ kind: "bold", text: boldStar ?? boldUnderscore ?? raw });
     else if (italicStar || italicUnderscore) tokens.push({ kind: "italic", text: italicStar ?? italicUnderscore ?? raw });

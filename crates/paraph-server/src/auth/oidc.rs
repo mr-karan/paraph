@@ -29,8 +29,35 @@ const MAX_PENDING_OIDC_FLOWS: usize = 4096;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GroupAdditionalClaims {
-    #[serde(default)]
-    pub groups: Vec<String>,
+    #[serde(flatten)]
+    values: serde_json::Map<String, serde_json::Value>,
+}
+
+impl GroupAdditionalClaims {
+    fn groups(&self, path: &str) -> Result<Option<Vec<String>>, ServerError> {
+        let value = self.values.get(path).or_else(|| {
+            let mut parts = path.split('.');
+            let root = self.values.get(parts.next()?)?;
+            parts.try_fold(root, |value, key| value.get(key))
+        });
+        let Some(value) = value else { return Ok(None) };
+        let invalid = || ServerError::Unauthorized {
+            code: "OIDC_GROUPS_INVALID",
+            message: "group claim must be an array of nonempty strings".into(),
+        };
+        value
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .filter(|g| !g.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(invalid)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
 }
 
 impl AdditionalClaims for GroupAdditionalClaims {}
@@ -357,21 +384,31 @@ impl OidcRuntime {
             }
         }
 
-        let mut groups = claims.additional_claims().groups.clone();
-        if groups.is_empty() && !self.config.allowed_groups.is_empty() {
+        let mut groups = claims
+            .additional_claims()
+            .groups(&self.config.groups_claim)?;
+        if groups.is_none()
+            && (!self.config.allowed_groups.is_empty()
+                || !self.config.admin_groups.is_empty()
+                || self.config.sync_groups_to_teams)
+        {
             if let Ok(userinfo_req) = client.user_info(
                 token_response.access_token().to_owned(),
                 Some(claims.subject().clone()),
             ) {
-                if let Ok(userinfo) = userinfo_req
+                let userinfo = userinfo_req
                     .request_async::<GroupAdditionalClaims, _, CoreGenderClaim>(&self.http_client)
                     .await
-                {
-                    groups = userinfo.additional_claims().groups.clone();
-                }
+                    .map_err(|_| {
+                        ServerError::AuthUpstream("could not verify userinfo group claims".into())
+                    })?;
+                groups = userinfo
+                    .additional_claims()
+                    .groups(&self.config.groups_claim)?;
             }
         }
 
+        let groups = groups.unwrap_or_default();
         let issuer = claims.issuer().as_str().to_owned();
         let subject = claims.subject().as_str().to_owned();
         if claims.email_verified() != Some(true) {
@@ -432,5 +469,42 @@ impl OidcRuntime {
             groups,
             next_path: flow.next_path,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn resolves_exact_keys_before_nested_paths() {
+        let claims: GroupAdditionalClaims = serde_json::from_value(json!({
+            "https://app.example.com/groups":["namespaced"],
+            "realm_access.roles":["exact"],
+            "realm_access":{"roles":["nested"],"teams":["staff"]}
+        }))
+        .unwrap();
+        for (key, expected) in [
+            ("https://app.example.com/groups", "namespaced"),
+            ("realm_access.roles", "exact"),
+            ("realm_access.teams", "staff"),
+        ] {
+            assert_eq!(claims.groups(key).unwrap().unwrap(), [expected]);
+        }
+    }
+    #[test]
+    fn rejects_malformed_group_claims_without_using_partial_memberships() {
+        for roles in [json!("staff"), json!(["staff", 3]), json!(["staff", " "])] {
+            let claims: GroupAdditionalClaims =
+                serde_json::from_value(json!({"realm_access": {"roles": roles}})).unwrap();
+            assert!(matches!(
+                claims.groups("realm_access.roles"),
+                Err(ServerError::Unauthorized {
+                    code: "OIDC_GROUPS_INVALID",
+                    ..
+                })
+            ));
+        }
     }
 }

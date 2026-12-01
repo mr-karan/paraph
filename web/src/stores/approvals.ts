@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import {
-  ApiClientError, getApprovalDiff, listApprovals, listDocMembers, requestReview, submitApproval,
-  type ApprovalDecision, type ApprovalReport, type DiffBlock, type DocMemberRecord,
+  ApiClientError, getApprovalDiff, listApprovals, listDocMembers, requestDocReview, submitApproval,
+  type ApprovalDecision, type ApprovalReport, type DiffBlock, type DocMemberRecord, type RequestDocReviewInput,
 } from "../api/client";
 
 export const useApprovalsStore = defineStore("approvals", () => {
@@ -102,7 +102,7 @@ export const useApprovalsStore = defineStore("approvals", () => {
   }
 
   async function save(docId: string, operation:
-    | { kind: "request"; reviewerIds: string[] }
+    | ({ kind: "request" } & RequestDocReviewInput)
     | { kind: "decision"; status: ApprovalDecision; note?: string },
   ) {
     if (saving.value) return false;
@@ -111,7 +111,7 @@ export const useApprovalsStore = defineStore("approvals", () => {
     error.value = "";
     try {
       const result = operation.kind === "request"
-        ? await requestReview(docId, operation.reviewerIds)
+        ? await requestDocReview(docId, { reviewerIds: operation.reviewerIds, teamIds: operation.teamIds })
         : await submitApproval(docId, operation.status, operation.note);
       if (token !== generation) return false;
       report.value = result;

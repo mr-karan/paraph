@@ -36,6 +36,10 @@ pub enum ServerError {
     DocNotFound(String),
     DocTrashed(String),
     SlugConflict(String),
+    Conflict {
+        code: &'static str,
+        message: String,
+    },
     Unauthorized {
         code: &'static str,
         message: String,
@@ -102,6 +106,7 @@ impl fmt::Display for ServerError {
             Self::SlugConflict(slug) => {
                 write!(f, "document slug '{slug}' is already in use")
             }
+            Self::Conflict { message, .. } => write!(f, "{message}"),
             Self::Unauthorized { message, .. }
             | Self::Forbidden { message, .. }
             | Self::NotFound { message, .. }
@@ -131,6 +136,7 @@ impl std::error::Error for ServerError {
             | Self::DocNotFound(_)
             | Self::DocTrashed(_)
             | Self::SlugConflict(_)
+            | Self::Conflict { .. }
             | Self::Unauthorized { .. }
             | Self::Forbidden { .. }
             | Self::NotFound { .. }

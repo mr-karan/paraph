@@ -337,7 +337,13 @@ async fn mentions(
             access.user.is_some() && ctx.session_user.is_some(),
         )
         .await?;
-    Ok(Json(ApiEnvelope { data }))
+    let teams = state
+        .store
+        .mention_teams(doc_id, q, ctx.session_user.is_some())
+        .await?;
+    Ok(Json(ApiEnvelope {
+        data: serde_json::json!({"items":data,"teams":teams}),
+    }))
 }
 
 async fn mutate(

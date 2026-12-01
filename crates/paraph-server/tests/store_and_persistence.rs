@@ -469,6 +469,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
     // 2. Store CRUD, filters, FTS over title + body, adversarial queries, soft-trash & restore.
     let doc_a = store
         .create_doc(CreateDocInput {
+            team_id: None,
             title: Some("RFC-012: Storage Engine".to_owned()),
             tags: vec!["rfc".to_owned(), "storage".to_owned()],
             slug: Some("rfc-012-storage".to_owned()),
@@ -484,6 +485,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
 
     let dup_err = store
         .create_doc(CreateDocInput {
+            team_id: None,
             title: Some("Duplicate Slug".to_owned()),
             tags: vec![],
             slug: Some("rfc-012-storage".to_owned()),
@@ -495,6 +497,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
 
     let doc_b = store
         .create_doc(CreateDocInput {
+            team_id: None,
             title: Some("Incident Postmortem 404".to_owned()),
             tags: vec!["ops".to_owned(), "storage".to_owned()],
             slug: None,

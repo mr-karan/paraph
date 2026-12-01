@@ -10,8 +10,11 @@ pub(super) struct Table {
 pub(super) const TABLES: &[Table] = &[
     Table::new("users", "id").booleans(&["is_instance_admin"]),
     Table::new("sessions", "token_hash").blobs(&["token_hash"]),
+    Table::new("teams", "id"),
+    Table::new("team_members", "team_id, user_id"),
     Table::new("docs", "id").json_text(&["tags"]),
     Table::new("doc_members", "doc_id, user_id"),
+    Table::new("doc_team_grants", "doc_id, team_id"),
     Table::new("share_links", "id")
         .blobs(&["token_hash"])
         .booleans(&["require_login"]),

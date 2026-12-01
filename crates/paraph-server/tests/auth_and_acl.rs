@@ -143,12 +143,20 @@ async fn start_mock_oidc_provider(client_id: &str) -> (String, Arc<MockOidcState
 
     let router = Router::new()
         .route(
+            "/userinfo",
+            get(|State(st): State<Arc<MockOidcState>>| async move {
+                let identity = st.next_identity.lock().unwrap();
+                Json(json!({"sub":identity.sub,"realm_access":{"roles":identity.groups}}))
+            }),
+        )
+        .route(
             "/.well-known/openid-configuration",
             get(|State(st): State<Arc<MockOidcState>>| async move {
                 Json(json!({
                     "issuer": st.issuer,
                     "authorization_endpoint": format!("{}/authorize", st.issuer),
                     "token_endpoint": format!("{}/token", st.issuer),
+                    "userinfo_endpoint": format!("{}/userinfo",st.issuer),
                     "jwks_uri": format!("{}/jwks", st.issuer),
                     "response_types_supported": ["code"],
                     "subject_types_supported": ["public"],
@@ -257,8 +265,11 @@ async fn start_mock_oidc_provider(client_id: &str) -> (String, Arc<MockOidcState
                         "nonce": nonce_to_sign,
                         "email": issued.identity.email,
                         "name": issued.identity.name,
-                        "groups": issued.identity.groups,
+                        "realm_access": {"roles":issued.identity.groups},
                     });
+                    if issued.identity.sub == "sub-bob" {
+                        claims_json.as_object_mut().unwrap().remove("realm_access");
+                    }
                     if let Some(ev) = issued.identity.email_verified {
                         claims_json["email_verified"] = json!(ev);
                     }
@@ -501,6 +512,10 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
             "profile".to_owned(),
             "groups".to_owned(),
         ],
+        display_name: Some("Company".into()),
+        groups_claim: "realm_access.roles".into(),
+        admin_groups: vec!["admins".into()],
+        sync_groups_to_teams: true,
     });
     cfg.auth.local_admin_email = Some("admin@example.com".to_owned());
     cfg.auth.local_admin_password = Some("BreakGlassPass!2026".to_owned());
@@ -531,6 +546,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
     assert_eq!(me_json["data"]["authenticated"], false);
     assert!(me_json["data"]["user"].is_null());
     assert_eq!(me_json["data"]["oidcEnabled"], true);
+    assert_eq!(me_json["data"]["oidcDisplayName"], "Company");
     assert_eq!(me_json["data"]["localAuthEnabled"], true);
     assert_eq!(me_json["data"]["devOpenAccess"], false);
 
@@ -752,6 +768,78 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         .unwrap()
         .parse()
         .unwrap();
+
+    // A change of provider groups takes effect on the next verified login.
+    mock_state
+        .next_identity
+        .lock()
+        .unwrap()
+        .groups
+        .extend(["admins".into(), "staff".into()]);
+    perform_oidc_login(addr, mock_addr, &mut bob_jar, None).await;
+    assert!(
+        store
+            .get_user_by_id(bob_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_instance_admin
+    );
+    let mut bound = Vec::new();
+    for (name, group) in [("Staff", "staff"), ("Manual", "manual")] {
+        let res = http_req(
+            addr,
+            "POST",
+            "/api/v1/admin/teams",
+            Some(&mut bob_jar),
+            Some(&json!({"name":name,"oidcGroupName":group})),
+        )
+        .await;
+        assert_eq!(res.status, 201, "{}", res.text());
+        bound.push(res.json()["data"]["id"].as_str().unwrap().to_string());
+    }
+    let res = http_req(
+        addr,
+        "POST",
+        &format!("/api/v1/admin/teams/{}/members", bound[1]),
+        Some(&mut bob_jar),
+        Some(&json!({"userId":bob_id})),
+    )
+    .await;
+    assert_eq!(res.status, 200);
+    perform_oidc_login(addr, mock_addr, &mut bob_jar, None).await;
+    let mine = http_req(
+        addr,
+        "GET",
+        "/api/v1/teams?scope=mine",
+        Some(&mut bob_jar),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(mine["data"]["items"].as_array().unwrap().len(), 2);
+    mock_state.next_identity.lock().unwrap().groups = vec!["paraph-users".into()];
+    perform_oidc_login(addr, mock_addr, &mut bob_jar, None).await;
+    assert!(
+        !store
+            .get_user_by_id(bob_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_instance_admin
+    );
+    let mine = http_req(
+        addr,
+        "GET",
+        "/api/v1/teams?scope=mine",
+        Some(&mut bob_jar),
+        None,
+    )
+    .await
+    .json();
+    let remaining = mine["data"]["items"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["id"], bound[1]);
 
     // 4. Local Admin Argon2id login + wrong password + logout revocation + disable_local check.
     for email in [

@@ -62,6 +62,7 @@ export interface AuthMeResponse {
   authenticated: boolean;
   user: UserRecord | null;
   oidcEnabled: boolean;
+  oidcDisplayName: string | null;
   localAuthEnabled: boolean;
   devOpenAccess: boolean;
 }
@@ -164,6 +165,9 @@ export interface DocRecord {
   openSuggestionsCount: number;
   openCommentsCount: number;
   excerpt: string;
+  teamId: string | null;
+  teamSlug: string | null;
+  teamName: string | null;
   ownerId?: string;
   ownerName: string;
   ownerColorIndex: number;
@@ -421,6 +425,9 @@ export function parseDocRecord(raw: unknown): DocRecord {
     openSuggestionsCount: expectNumber(raw, "openSuggestionsCount", "document"),
     openCommentsCount: expectNumber(raw, "openCommentsCount", "document"),
     excerpt: expectString(raw, "excerpt", "document"),
+    teamId: raw["teamId"] === undefined ? null : expectNullableString(raw, "teamId", "document"),
+    teamSlug: raw["teamSlug"] === undefined ? null : expectNullableString(raw, "teamSlug", "document"),
+    teamName: raw["teamName"] === undefined ? null : expectNullableString(raw, "teamName", "document"),
     ownerName: expectString(raw, "ownerName", "document"),
     ownerColorIndex: expectNumber(raw, "ownerColorIndex", "document"),
     createdAt: expectString(raw, "createdAt", "document"),
@@ -508,6 +515,7 @@ export function parseAuthMeResponse(raw: unknown): AuthMeResponse {
     authenticated: expectBoolean(raw, "authenticated", "auth/me"),
     user: userRaw === null ? null : parseUserRecord(userRaw),
     oidcEnabled: expectBoolean(raw, "oidcEnabled", "auth/me"),
+    oidcDisplayName: raw["oidcDisplayName"] === undefined ? null : expectNullableString(raw, "oidcDisplayName", "auth/me"),
     localAuthEnabled: expectBoolean(raw, "localAuthEnabled", "auth/me"),
     devOpenAccess: expectBoolean(raw, "devOpenAccess", "auth/me"),
   };
@@ -904,13 +912,17 @@ export async function fetchHealth(): Promise<HealthInfo> {
   return requestEnvelope("/api/v1/health", { method: "GET" }, parseHealthInfo);
 }
 
-export async function listDocs(params?: {
+export interface ListDocsParams {
   q?: string;
   status?: DocStatusFilter;
   tag?: string;
   limit?: number;
   offset?: number;
-}): Promise<DocListPage> {
+  teamId?: string;
+  scope?: "personal" | "all";
+}
+
+export async function listDocs(params?: ListDocsParams): Promise<DocListPage> {
   const search = new URLSearchParams();
   if (params?.q !== undefined && params.q.trim().length > 0) {
     search.set("q", params.q.trim());
@@ -927,29 +939,24 @@ export async function listDocs(params?: {
   if (params?.offset !== undefined && params.offset > 0) {
     search.set("offset", String(params.offset));
   }
+  if (params?.teamId) search.set("teamId", params.teamId);
+  if (params?.scope) search.set("scope", params.scope);
   const qs = search.toString();
   const url = qs.length > 0 ? `/api/v1/docs?${qs}` : "/api/v1/docs";
   return requestEnvelope(url, { method: "GET" }, parseDocListPage);
 }
 
-export async function createDoc(input?: {
+export interface CreateDocInput {
   title?: string;
   tags?: string[];
   slug?: string;
-}): Promise<DocRecord> {
-  const payload: Record<string, unknown> = {};
-  if (input?.title !== undefined) {
-    payload["title"] = input.title;
-  }
-  if (input?.tags !== undefined) {
-    payload["tags"] = input.tags;
-  }
-  if (input?.slug !== undefined) {
-    payload["slug"] = input.slug;
-  }
+  teamId?: string | null;
+}
+
+export async function createDoc(input?: CreateDocInput): Promise<DocRecord> {
   return requestEnvelope(
     "/api/v1/docs",
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify(input ?? {}) },
     parseDocRecord,
   );
 }
@@ -1103,9 +1110,41 @@ export function refreshCommentAnchor(docId: string, commentId: string, update: C
   return mutateComment(`${commentPath(docId, commentId)}/anchor`, "PATCH", update);
 }
 
-export function searchMentionTargets(docId: string, query: string): Promise<MentionTarget[]> {
+export interface MentionTeamTarget {
+  teamId: string;
+  slug: string;
+  name: string;
+  colorIndex: number;
+  memberCount: number;
+  hasDocAccess: boolean;
+}
+
+interface MentionResults {
+  items: MentionTarget[];
+  teams: MentionTeamTarget[];
+}
+
+export function searchMentionTargets(docId: string, query: string): Promise<MentionResults> {
   const params = new URLSearchParams({ q: query });
-  return requestEnvelope(`/api/v1/docs/${encodeURIComponent(docId)}/mentions?${params}`, { method: "GET" }, parseMentionTargets);
+  return requestEnvelope(docResource(docId, `mentions?${params}`), { method: "GET" }, (raw) => {
+    if (Array.isArray(raw)) return { items: parseMentionTargets(raw), teams: [] };
+    const data = responseRecord(raw, "mention results");
+    return {
+      items: parseMentionTargets(data["items"]),
+      teams: data["teams"] === undefined ? [] : parseList(data["teams"], "mention teams", (entry) => {
+        const context = "mention team";
+        const team = responseRecord(entry, context);
+        return {
+          teamId: expectString(team, "teamId", context),
+          slug: expectString(team, "slug", context),
+          name: expectString(team, "name", context),
+          colorIndex: expectNumber(team, "colorIndex", context),
+          memberCount: expectNumber(team, "memberCount", context),
+          hasDocAccess: expectBoolean(team, "hasDocAccess", context),
+        };
+      }),
+    };
+  });
 }
 
 export async function listDocMembers(
@@ -2815,9 +2854,14 @@ export function restoreVersion(docId: string, versionId: string): Promise<Versio
     { method: "POST" }, parseVersionSummary);
 }
 
-export function requestReview(docId: string, reviewerIds: string[]): Promise<ApprovalReport> {
+export interface RequestDocReviewInput {
+  reviewerIds?: string[];
+  teamIds?: string[];
+}
+
+export function requestDocReview(docId: string, input: RequestDocReviewInput): Promise<ApprovalReport> {
   return requestEnvelope(docResource(docId, "review-request"), {
-    method: "POST", body: JSON.stringify({ reviewerIds }),
+    method: "POST", body: JSON.stringify(input),
   }, parseApprovalReport);
 }
 
@@ -2833,4 +2877,300 @@ export function listApprovals(docId: string): Promise<ApprovalReport> {
 
 export function getApprovalDiff(docId: string): Promise<DiffBlock[]> {
   return requestEnvelope(docResource(docId, "approvals/diff"), { method: "GET" }, parseDiff);
+}
+
+type TeamRole = "member" | "lead";
+
+interface TeamChip {
+  id: string;
+  slug: string;
+  name: string;
+  colorIndex: number;
+}
+
+export interface TeamSummary extends TeamChip {
+  description: string;
+  oidcGroupName: string | null;
+  memberCount: number;
+  isMember: boolean;
+  teamRole: TeamRole | null;
+  createdAt: string;
+}
+
+export interface TeamMemberRecord {
+  teamId: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  colorIndex: number;
+  role: TeamRole;
+  source: "manual" | "oidc";
+  createdAt: string;
+}
+
+export interface TeamDetail extends TeamSummary {
+  members: TeamMemberRecord[];
+}
+
+export interface DocTeamGrantRecord {
+  docId: string;
+  teamId: string;
+  teamSlug: string;
+  teamName: string;
+  colorIndex: number;
+  memberCount: number;
+  role: ShareLinkRole;
+  createdAt: string;
+}
+
+export interface AdminOverview extends Pick<AuthMeResponse, "oidcEnabled" | "oidcDisplayName" | "localAuthEnabled" | "devOpenAccess"> {
+  userCount: number;
+  activeSessionCount: number;
+  docCount: number;
+  teamCount: number;
+  oidcGroupsClaim: string | null;
+  oidcAdminGroups: string[];
+  oidcSyncGroupsToTeams: boolean;
+  dbBackend: HealthInfo["db"];
+}
+
+export interface AdminUserRecord extends UserRecord {
+  authMethod: "oidc" | "local" | "both";
+  activeSessionCount: number;
+  createdAt: string;
+  lastSeenAt: string | null;
+  teams: TeamChip[];
+}
+
+interface AdminUserPage {
+  items: AdminUserRecord[];
+  total: number;
+}
+
+export interface AdminTeamInput {
+  name: string;
+  description?: string;
+  colorIndex?: number;
+  oidcGroupName?: string | null;
+}
+
+interface PageParams {
+  limit?: number;
+  offset?: number;
+}
+
+interface AdminAuditFilters {
+  docId?: string;
+  actorUserId?: string;
+  action?: string;
+}
+
+function parseTeamChip(data: Record<string, unknown>, context: string): TeamChip {
+  return {
+    id: expectString(data, "id", context),
+    slug: expectString(data, "slug", context),
+    name: expectString(data, "name", context),
+    colorIndex: expectNumber(data, "colorIndex", context),
+  };
+}
+
+function parseTeamSummary(raw: unknown): TeamSummary {
+  const context = "team";
+  const data = responseRecord(raw, context);
+  return {
+    ...parseTeamChip(data, context),
+    description: expectString(data, "description", context),
+    oidcGroupName: expectNullableString(data, "oidcGroupName", context),
+    memberCount: expectNumber(data, "memberCount", context),
+    isMember: expectBoolean(data, "isMember", context),
+    teamRole: data["teamRole"] === null ? null : expectChoice(data, "teamRole", context, ["member", "lead"]),
+    createdAt: expectString(data, "createdAt", context),
+  };
+}
+
+function parseTeamMember(raw: unknown): TeamMemberRecord {
+  const context = "team member";
+  const data = responseRecord(raw, context);
+  return {
+    teamId: expectString(data, "teamId", context),
+    userId: expectString(data, "userId", context),
+    email: expectString(data, "email", context),
+    displayName: expectString(data, "displayName", context),
+    avatarUrl: expectNullableString(data, "avatarUrl", context),
+    colorIndex: expectNumber(data, "colorIndex", context),
+    role: expectChoice(data, "role", context, ["member", "lead"]),
+    source: expectChoice(data, "source", context, ["manual", "oidc"]),
+    createdAt: expectString(data, "createdAt", context),
+  };
+}
+
+function parseTeamDetail(raw: unknown): TeamDetail {
+  const data = responseRecord(raw, "team detail");
+  return {
+    ...parseTeamSummary(data),
+    members: parseList(data["members"], "team members", parseTeamMember),
+  };
+}
+
+function parseDocTeamGrant(raw: unknown): DocTeamGrantRecord {
+  const context = "team grant";
+  const data = responseRecord(raw, context);
+  return {
+    docId: expectString(data, "docId", context),
+    teamId: expectString(data, "teamId", context),
+    teamSlug: expectString(data, "teamSlug", context),
+    teamName: expectString(data, "teamName", context),
+    colorIndex: expectNumber(data, "colorIndex", context),
+    memberCount: expectNumber(data, "memberCount", context),
+    role: parseShareLinkRoleField(data, "role", context),
+    createdAt: expectString(data, "createdAt", context),
+  };
+}
+
+function parseAdminOverview(raw: unknown): AdminOverview {
+  const context = "admin overview";
+  const data = responseRecord(raw, context);
+  return {
+    userCount: expectNumber(data, "userCount", context),
+    activeSessionCount: expectNumber(data, "activeSessionCount", context),
+    docCount: expectNumber(data, "docCount", context),
+    teamCount: expectNumber(data, "teamCount", context),
+    oidcEnabled: expectBoolean(data, "oidcEnabled", context),
+    oidcDisplayName: expectNullableString(data, "oidcDisplayName", context),
+    oidcGroupsClaim: expectNullableString(data, "oidcGroupsClaim", context),
+    oidcAdminGroups: expectStringArray(data, "oidcAdminGroups", context),
+    oidcSyncGroupsToTeams: expectBoolean(data, "oidcSyncGroupsToTeams", context),
+    localAuthEnabled: expectBoolean(data, "localAuthEnabled", context),
+    devOpenAccess: expectBoolean(data, "devOpenAccess", context),
+    dbBackend: expectChoice(data, "dbBackend", context, ["sqlite", "postgres"]),
+  };
+}
+
+function parseAdminUser(raw: unknown): AdminUserRecord {
+  const context = "admin user";
+  const data = responseRecord(raw, context);
+  return {
+    ...parseUserRecord(data),
+    authMethod: expectChoice(data, "authMethod", context, ["oidc", "local", "both"]),
+    activeSessionCount: expectNumber(data, "activeSessionCount", context),
+    createdAt: expectString(data, "createdAt", context),
+    lastSeenAt: expectNullableString(data, "lastSeenAt", context),
+    teams: parseList(data["teams"], "user teams", (team) =>
+      parseTeamChip(responseRecord(team, "user team"), "user team")),
+  };
+}
+
+function withQuery(path: string, params: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "number") query.set(key, String(value));
+    else if (value?.trim()) query.set(key, value.trim());
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
+const teamsPath = "/api/v1/teams";
+const adminPath = "/api/v1/admin";
+
+export function listTeams(params?: { q?: string; scope?: "mine" | "all" }): Promise<TeamSummary[]> {
+  return requestEnvelope(withQuery(teamsPath, { ...params }), { method: "GET" },
+    (raw) => parseList(responseRecord(raw, "team list")["items"], "teams", parseTeamSummary));
+}
+
+export function getTeam(teamId: string): Promise<TeamDetail> {
+  return requestEnvelope(`${teamsPath}/${encodeURIComponent(teamId)}`, { method: "GET" }, parseTeamDetail);
+}
+
+function docTeamsPath(docId: string, teamId?: string): string {
+  return docResource(docId, teamId ? `teams/${encodeURIComponent(teamId)}` : "teams");
+}
+
+export function listDocTeams(docId: string): Promise<DocTeamGrantRecord[]> {
+  return requestEnvelope(docTeamsPath(docId), { method: "GET" },
+    (raw) => parseList(responseRecord(raw, "team grant list")["items"], "team grants", parseDocTeamGrant));
+}
+
+export function addDocTeam(docId: string, input: { teamId: string; role: ShareLinkRole; ifMissing?: boolean }): Promise<DocTeamGrantRecord> {
+  return requestEnvelope(docTeamsPath(docId), { method: "POST", body: JSON.stringify(input) }, parseDocTeamGrant);
+}
+
+export function updateDocTeamRole(docId: string, teamId: string, role: ShareLinkRole): Promise<DocTeamGrantRecord> {
+  return requestEnvelope(docTeamsPath(docId, teamId), { method: "PATCH", body: JSON.stringify({ role }) }, parseDocTeamGrant);
+}
+
+export function removeDocTeam(docId: string, teamId: string): Promise<void> {
+  return requestEnvelope(docTeamsPath(docId, teamId), { method: "DELETE" }, () => undefined);
+}
+
+export function fetchAdminOverview(): Promise<AdminOverview> {
+  return requestEnvelope(`${adminPath}/overview`, { method: "GET" }, parseAdminOverview);
+}
+
+export function listAdminUsers(params?: PageParams & { q?: string }): Promise<AdminUserPage> {
+  return requestEnvelope(withQuery(`${adminPath}/users`, { ...params }), { method: "GET" }, (raw) => {
+    const data = responseRecord(raw, "admin user page");
+    return {
+      items: parseList(data["items"], "admin users", parseAdminUser),
+      total: expectNumber(data, "total", "admin user page"),
+    };
+  });
+}
+
+function adminUserPath(userId: string): string {
+  return `${adminPath}/users/${encodeURIComponent(userId)}`;
+}
+
+export function updateAdminUser(userId: string, input: { isInstanceAdmin: boolean }): Promise<AdminUserRecord> {
+  return requestEnvelope(adminUserPath(userId), { method: "PATCH", body: JSON.stringify(input) }, parseAdminUser);
+}
+
+export function revokeAdminUserSessions(userId: string): Promise<number> {
+  return requestEnvelope(`${adminUserPath(userId)}/revoke-sessions`, { method: "POST" }, (raw) => {
+    const context = "revoked sessions";
+    return expectNumber(responseRecord(raw, context), "revokedSessions", context);
+  });
+}
+
+function adminTeamPath(teamId: string): string {
+  return `${adminPath}/teams/${encodeURIComponent(teamId)}`;
+}
+
+export function createAdminTeam(input: AdminTeamInput & { slug?: string }): Promise<TeamDetail> {
+  return requestEnvelope(`${adminPath}/teams`, { method: "POST", body: JSON.stringify(input) }, parseTeamDetail);
+}
+
+export function updateAdminTeam(teamId: string, input: Partial<AdminTeamInput>): Promise<TeamDetail> {
+  return requestEnvelope(adminTeamPath(teamId), { method: "PATCH", body: JSON.stringify(input) }, parseTeamDetail);
+}
+
+export function deleteAdminTeam(teamId: string): Promise<void> {
+  return requestEnvelope(adminTeamPath(teamId), { method: "DELETE" }, () => undefined);
+}
+
+export function addAdminTeamMember(teamId: string, input: { userId: string; role?: TeamRole }): Promise<TeamMemberRecord> {
+  return requestEnvelope(`${adminTeamPath(teamId)}/members`, { method: "POST", body: JSON.stringify(input) }, parseTeamMember);
+}
+
+export function removeAdminTeamMember(teamId: string, userId: string): Promise<void> {
+  return requestEnvelope(`${adminTeamPath(teamId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" }, () => undefined);
+}
+
+function adminAuditUrl(params?: AdminAuditFilters & PageParams & { format?: "jsonl" | "csv" }): string {
+  return withQuery(`${adminPath}/audit-logs`, {
+    docId: params?.docId,
+    actorUserId: params?.actorUserId,
+    action: params?.action,
+    limit: params?.limit,
+    offset: params?.offset,
+    format: params?.format,
+  });
+}
+
+export function listAdminAuditLogs(params?: AdminAuditFilters & PageParams): Promise<AuditLogPage> {
+  return requestEnvelope(adminAuditUrl(params), { method: "GET" }, parseAuditLogPage);
+}
+
+export function adminAuditExportUrl(format: "jsonl" | "csv", filters?: AdminAuditFilters): string {
+  return adminAuditUrl({ ...filters, limit: 1000, format });
 }

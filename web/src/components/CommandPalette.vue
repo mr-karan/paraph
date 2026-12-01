@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { FileText, Moon, Plus, Search, Sun } from "lucide-vue-next";
+import { FileText, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { createDoc, listDocs, type DocRecord } from "../api/client";
+import { useAuthStore } from "../stores/auth";
 import { paletteShortcut, usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 
 const palette = usePaletteStore();
+const auth = useAuthStore();
 const session = useDocSessionStore();
 const router = useRouter();
 
@@ -40,7 +42,6 @@ const groups = computed(() => {
   const matches = (action: PaletteAction) => action.label.toLocaleLowerCase().includes(term);
   const actions: PaletteAction[] = [
     ...palette.actions,
-    ...(palette.canSearch ? [{ id: "new", label: "New Document", icon: Plus, run: newDocument }] : []),
     {
       id: "theme",
       label: session.theme === "light" ? "Toggle Dark Theme" : "Toggle Light Theme",
@@ -48,6 +49,14 @@ const groups = computed(() => {
       run: session.toggleTheme,
     },
   ];
+  if (palette.canSearch && !actions.some((action) => action.id === "new")) {
+    actions.push({ id: "new", label: "New Document", icon: Plus, run: newDocument });
+  }
+  if (auth.user?.isInstanceAdmin) {
+    actions.push({ id: "admin", label: "Open Admin Console", icon: Shield, run: async () => {
+      await router.push({ name: "admin" });
+    } });
+  }
   return [
     { name: "Jump to Heading", rows: actions.filter((action) => action.group && matches(action)) },
     {

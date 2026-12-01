@@ -39,11 +39,25 @@ import {
 import { useAuthStore } from "../stores/auth";
 import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
+import { useTeamsStore } from "../stores/teams";
 
 const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
 const palette = usePaletteStore();
+const teams = useTeamsStore();
+type Space = { kind: "all" | "personal" } | { kind: "team"; teamId: string };
+const space = ref<Space>({ kind: "all" });
+const activeTeamId = computed(() => space.value.kind === "team" ? space.value.teamId : undefined);
+
+function selectSpace(next: Space) {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  space.value = next;
+  void loadDocs();
+}
 const signingOut = ref<boolean>(false);
 
 const PAGE_SIZE = 50;
@@ -57,6 +71,7 @@ const loadingMore = ref<boolean>(false);
 const creating = ref<boolean>(false);
 const importInput = ref<HTMLInputElement>();
 const errorMessage = ref<string | null>(null);
+const teamSpacesError = ref("");
 
 const statusFilter = ref<DocStatusFilter>("all");
 const selectedTag = ref<string>("");
@@ -118,7 +133,8 @@ const hasActiveFilters = computed(
   () =>
     searchInput.value.trim().length > 0 ||
     selectedTag.value.length > 0 ||
-    statusFilter.value !== "all",
+    statusFilter.value !== "all" ||
+    space.value.kind !== "all",
 );
 
 const showSignedInAccount = computed(
@@ -167,6 +183,8 @@ async function loadDocs(): Promise<void> {
     const page = await listDocs({
       q: searchInput.value.trim() || undefined,
       status: statusFilter.value,
+      teamId: activeTeamId.value,
+      scope: space.value.kind === "team" ? undefined : space.value.kind,
       tag: selectedTag.value || undefined,
       limit: PAGE_SIZE,
       offset: 0,
@@ -205,6 +223,8 @@ async function loadMoreDocs(): Promise<void> {
     const page = await listDocs({
       q: searchInput.value.trim() || undefined,
       status: statusFilter.value,
+      teamId: activeTeamId.value,
+      scope: space.value.kind === "team" ? undefined : space.value.kind,
       tag: selectedTag.value || undefined,
       limit: PAGE_SIZE,
       offset: docs.value.length,
@@ -290,6 +310,7 @@ function selectTag(tag: string): void {
 }
 
 function clearAllFilters(): void {
+  space.value = { kind: "all" };
   if (searchDebounceTimer !== null) {
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
@@ -307,7 +328,7 @@ async function handleCreateDoc(): Promise<void> {
   creating.value = true;
   errorMessage.value = null;
   try {
-    const created = await createDoc({ title: "Untitled" });
+    const created = await createDoc({ title: "Untitled", teamId: activeTeamId.value });
     if (isMounted) {
       await router.push({ name: "document", params: { slug: created.slug } });
     }
@@ -318,11 +339,16 @@ async function handleCreateDoc(): Promise<void> {
   }
 }
 
+const unregisterPalette = palette.registerActions(() => [
+  { id: "new", label: "New Document", icon: Plus, run: handleCreateDoc },
+]);
+
 async function handleImportDoc(event: Event): Promise<void> {
   if (!(event.target instanceof HTMLInputElement)) return;
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file || creating.value) return;
+  const teamId = activeTeamId.value;
   creating.value = true;
   errorMessage.value = null;
   try {
@@ -333,7 +359,7 @@ async function handleImportDoc(event: Event): Promise<void> {
     const filename = file.name.replace(/\.(md|markdown)$/i, "").trim();
     const title = Array.from(heading || filename || "Untitled").slice(0, 200).join("");
     if (!isMounted) return;
-    const created = await createDoc({ title });
+    const created = await createDoc({ title, teamId });
     try {
       await importMarkdownRevision(created.id, markdown, "edit");
     } catch (error) {
@@ -619,10 +645,16 @@ onMounted(() => {
   session.setTheme(session.theme);
   window.addEventListener("keydown", handleGlobalKeydown);
   void Promise.all([loadHealth(), loadDocs()]);
+  if (auth.authenticated) {
+    void teams.refresh().catch((err: unknown) => {
+      if (isMounted) teamSpacesError.value = formatError(err);
+    });
+  }
 });
 
 onBeforeUnmount(() => {
   isMounted = false;
+  unregisterPalette();
   window.removeEventListener("keydown", handleGlobalKeydown);
   if (searchDebounceTimer !== null) {
     clearTimeout(searchDebounceTimer);
@@ -652,6 +684,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="header-right">
+        <RouterLink v-if="auth.user?.isInstanceAdmin" to="/admin" class="btn btn-ghost" data-testid="link-admin-console">Admin</RouterLink>
         <button
           v-if="palette.available"
           type="button"
@@ -745,6 +778,22 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+
+        <div class="team-spaces">
+          <span class="team-spaces-label" id="team-spaces-label">Team spaces</span>
+          <div class="team-spaces-pills" role="group" aria-labelledby="team-spaces-label">
+            <button type="button" class="tag-chip" :class="{ active: space.kind === 'all' }"
+              :aria-pressed="space.kind === 'all'" @click="selectSpace({ kind: 'all' })">All</button>
+            <button type="button" class="tag-chip" :class="{ active: space.kind === 'personal' }"
+              :aria-pressed="space.kind === 'personal'" @click="selectSpace({ kind: 'personal' })">Personal</button>
+            <button v-for="team in teams.mine" :key="team.id" type="button" class="tag-chip team-chip"
+              :class="{ active: activeTeamId === team.id }" :aria-pressed="activeTeamId === team.id"
+              @click="selectSpace({ kind: 'team', teamId: team.id })">
+              <span :class="['team-dot', slotClass(team.colorIndex)]" aria-hidden="true" />{{ team.name }}
+            </button>
+          </div>
+        </div>
+        <p v-if="teamSpacesError" class="comment-error" role="alert">{{ teamSpacesError }}</p>
 
         <div class="search-filter-bar">
           <div class="search-box">
@@ -849,6 +898,7 @@ onBeforeUnmount(() => {
                   />
                 </div>
                 <div v-else class="doc-row-title">{{ doc.title }}</div>
+                <span v-if="doc.teamName" class="badge doc-team-badge">{{ doc.teamName }}</span>
                 <div v-if="doc.excerpt" class="doc-row-sub">{{ doc.excerpt }}</div>
               </div>
             </div>

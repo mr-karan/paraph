@@ -76,6 +76,9 @@ pub struct DocAuditLogsParams {
 
 #[derive(Debug, Deserialize)]
 pub struct AdminAuditLogsParams {
+    #[serde(rename = "actorUserId")]
+    pub actor_user_id: Option<Uuid>,
+    #[serde(alias = "docId")]
     pub doc_id: Option<String>,
     pub action: Option<String>,
     pub limit: Option<u32>,
@@ -703,6 +706,7 @@ pub async fn doc_audit_logs_handler(
         };
 
     let query = AuditLogQuery {
+        actor_user_id: None,
         doc_id: Some(doc.id),
         action: params.action,
         limit: params.limit.unwrap_or(DEFAULT_AUDIT_LIMIT),
@@ -717,7 +721,6 @@ pub async fn doc_audit_logs_handler(
 
 pub async fn admin_audit_logs_handler(
     State(state): State<AppState>,
-    Extension(ctx): Extension<RequestContext>,
     query_res: Result<Query<AdminAuditLogsParams>, QueryRejection>,
 ) -> Response {
     let Query(params) = match query_res {
@@ -730,19 +733,6 @@ pub async fn admin_audit_logs_handler(
             );
         }
     };
-
-    let user = match require_authenticated_user(&ctx, &state.config, &state.store).await {
-        Ok(u) => u,
-        Err(err) => return server_error_to_response(err),
-    };
-
-    if !user.is_instance_admin {
-        return error_response(
-            StatusCode::FORBIDDEN,
-            "ADMIN_REQUIRED",
-            "instance administrator access is required to view global audit logs",
-        );
-    }
 
     let doc_id = match params
         .doc_id
@@ -764,6 +754,7 @@ pub async fn admin_audit_logs_handler(
     };
 
     let query = AuditLogQuery {
+        actor_user_id: params.actor_user_id,
         doc_id,
         action: params.action,
         limit: params.limit.unwrap_or(DEFAULT_AUDIT_LIMIT),

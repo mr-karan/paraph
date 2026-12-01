@@ -20,7 +20,7 @@ use crate::store::attachments::{blob_path, read_blob, sniff_image, write_blob};
 use crate::DbStore;
 use schema::{Table, TABLES};
 
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
@@ -29,6 +29,7 @@ const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 
 type RowData = Map<String, Value>;
 struct RestoreRows {
+    legacy_docs: bool,
     reader: BufReader<File>,
     line: Vec<u8>,
 }
@@ -40,7 +41,16 @@ impl Iterator for RestoreRows {
         self.line.clear();
         match read_row_line(&mut self.reader, &mut self.line, MAX_ROW_BYTES) {
             Ok(0) => None,
-            Ok(_) => Some(serde_json::from_slice(&self.line).map_err(Into::into)),
+            Ok(_) => Some(
+                serde_json::from_slice(&self.line)
+                    .map(|mut row: RowData| {
+                        if self.legacy_docs {
+                            row.entry("team_id").or_insert(Value::Null);
+                        }
+                        row
+                    })
+                    .map_err(Into::into),
+            ),
             Err(err) => Some(Err(err)),
         }
     }
@@ -134,6 +144,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
 pub(super) struct VerifiedBackup {
     staging: StagingDir,
     hashes: BTreeSet<String>,
+    legacy: bool,
 }
 
 pub(super) fn verify(
@@ -236,8 +247,9 @@ pub(super) fn verify(
         }
     }
 
-    let manifest = manifest.ok_or_else(|| invalid("missing backup manifest"))?;
-    if manifest.format_version != FORMAT_VERSION {
+    let mut manifest = manifest.ok_or_else(|| invalid("missing backup manifest"))?;
+    let legacy = manifest.format_version == 1;
+    if !legacy && manifest.format_version != FORMAT_VERSION {
         return Err(invalid(format!(
             "unsupported backup format version {}",
             manifest.format_version
@@ -247,6 +259,19 @@ pub(super) fn verify(
         return Err(invalid(
             "backup members or SHA-256 checksums differ from manifest.json",
         ));
+    }
+    if legacy {
+        let team_tables = ["teams", "team_members", "doc_team_grants"];
+        if team_tables.iter().any(|&name| {
+            manifest.row_counts.contains_key(name)
+                || checksums.contains_key(&format!("tables/{name}.ndjson"))
+        }) {
+            return Err(invalid("unexpected team table in version 1 archive"));
+        }
+        for name in team_tables {
+            staging.create(&format!("{name}.ndjson"))?;
+            manifest.row_counts.insert(name.into(), 0);
+        }
     }
     if manifest.row_counts.len() != TABLES.len() {
         return Err(invalid("backup manifest has unexpected table counts"));
@@ -267,18 +292,27 @@ pub(super) fn verify(
     for (hash, info) in referenced {
         info.validate(&hash, &fs::read(staging.path(&hash))?)?;
     }
-    Ok(VerifiedBackup { staging, hashes })
+    Ok(VerifiedBackup {
+        staging,
+        hashes,
+        legacy,
+    })
 }
 
 impl VerifiedBackup {
+    fn rows(&self, table: &Table) -> ArchiveResult<RestoreRows> {
+        let mut rows = restore_rows(&self.staging, table.name)?;
+        rows.legacy_docs = self.legacy && table.name == "docs";
+        Ok(rows)
+    }
+
     pub(super) async fn restore(self, store: &DbStore, data_dir: &Path) -> ArchiveResult<()> {
         match store {
             DbStore::Sqlite(store) => {
                 let mut tx = store.write_pool.begin_with("BEGIN IMMEDIATE").await?;
                 sqlite::ensure_empty(&mut tx).await?;
                 for table in TABLES {
-                    sqlite::restore(&mut tx, table, restore_rows(&self.staging, table.name)?)
-                        .await?;
+                    sqlite::restore(&mut tx, table, self.rows(table)?).await?;
                 }
                 self.install_blobs(data_dir)?;
                 tx.commit().await?;
@@ -287,8 +321,7 @@ impl VerifiedBackup {
                 let mut tx = store.pool.begin().await?;
                 postgres::ensure_empty(&mut tx).await?;
                 for table in TABLES {
-                    postgres::restore(&mut tx, table, restore_rows(&self.staging, table.name)?)
-                        .await?;
+                    postgres::restore(&mut tx, table, self.rows(table)?).await?;
                 }
                 postgres::restart_sequences(&mut tx).await?;
                 self.install_blobs(data_dir)?;
@@ -405,6 +438,7 @@ fn check_member_size(path: &str, size: u64, remaining: u64) -> ArchiveResult<()>
 fn restore_rows(staging: &StagingDir, table: &str) -> ArchiveResult<RestoreRows> {
     let file = staging.path(&format!("{table}.ndjson"));
     Ok(RestoreRows {
+        legacy_docs: false,
         reader: BufReader::new(File::open(file)?),
         line: Vec::new(),
     })

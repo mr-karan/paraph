@@ -307,6 +307,7 @@ async fn exercise(db_url: &str) {
     assert_eq!(markdown(&persisted).trim(), revised.trim());
     let audit = store
         .list_audit_logs(&AuditLogQuery {
+            actor_user_id: None,
             doc_id: Some(doc.id),
             action: Some("doc.imported_markdown".into()),
             ..Default::default()

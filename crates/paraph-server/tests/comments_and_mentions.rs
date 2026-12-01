@@ -529,9 +529,9 @@ async fn exercise(db_url: &str) {
     assert_eq!(cannot_delete["code"], "CANNOT_DELETE_ROOT_MESSAGE");
 
     let workspace = request(addr, "GET", &mentions, &commenter_jar, None, 200).await;
-    assert!(workspace[0]["isCollaborator"].as_bool().unwrap());
+    assert!(workspace["items"][0]["isCollaborator"].as_bool().unwrap());
     assert_eq!(
-        workspace.as_array().unwrap().last().unwrap()["userId"],
+        workspace["items"].as_array().unwrap().last().unwrap()["userId"],
         json!(outsider.id)
     );
     let link = store
@@ -561,8 +561,8 @@ async fn exercise(db_url: &str) {
         .unwrap();
     let other_guest = guest(&store, cookies, doc.id, link.id).await;
     let visible = request(addr, "GET", &mentions, &guest_jar, None, 200).await;
-    assert_eq!(visible.as_array().unwrap().len(), 4);
-    assert!(visible
+    assert_eq!(visible["items"].as_array().unwrap().len(), 4);
+    assert!(visible["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -578,7 +578,7 @@ async fn exercise(db_url: &str) {
                 200
             )
             .await,
-            json!([]),
+            json!({"items":[],"teams":[]}),
             "guest search matched {query}"
         );
     }
@@ -592,8 +592,8 @@ async fn exercise(db_url: &str) {
             200,
         )
         .await;
-        assert_eq!(found.as_array().unwrap().len(), 1);
-        assert_eq!(found[0]["userId"], json!(owner.id));
+        assert_eq!(found["items"].as_array().unwrap().len(), 1);
+        assert_eq!(found["items"][0]["userId"], json!(owner.id));
     }
     let signed_in = request(
         addr,
@@ -604,7 +604,7 @@ async fn exercise(db_url: &str) {
         200,
     )
     .await;
-    assert_eq!(signed_in[0]["userId"], json!(owner.id));
+    assert_eq!(signed_in["items"][0]["userId"], json!(owner.id));
 
     let guest_reply = request(
         addr,
@@ -760,6 +760,7 @@ async fn exercise(db_url: &str) {
 
     let audit = store
         .list_audit_logs(&AuditLogQuery {
+            actor_user_id: None,
             doc_id: Some(doc.id),
             ..Default::default()
         })

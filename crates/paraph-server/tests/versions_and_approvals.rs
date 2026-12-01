@@ -799,6 +799,7 @@ async fn exercise(db_url: &str) {
 
     let audit = store
         .list_audit_logs(&AuditLogQuery {
+            actor_user_id: None,
             doc_id: Some(doc.id),
             ..Default::default()
         })

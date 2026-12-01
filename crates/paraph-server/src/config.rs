@@ -215,14 +215,34 @@ impl Default for CrdtConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OidcConfig {
     pub issuer_url: String,
     pub client_id: String,
     pub client_secret: Option<String>,
+    pub display_name: Option<String>,
+    pub groups_claim: String,
+    pub admin_groups: Vec<String>,
+    pub sync_groups_to_teams: bool,
     pub allowed_groups: Vec<String>,
     pub scopes: Vec<String>,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        Self {
+            issuer_url: String::new(),
+            client_id: String::new(),
+            client_secret: None,
+            display_name: None,
+            groups_claim: "groups".into(),
+            admin_groups: vec![],
+            sync_groups_to_teams: false,
+            allowed_groups: vec![],
+            scopes: vec![],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -436,6 +456,27 @@ impl Config {
                     } else {
                         Some(trimmed.to_owned())
                     };
+                }
+                "oidc__display_name" => {
+                    self.oidc
+                        .get_or_insert_with(OidcConfig::default)
+                        .display_name = Some(val)
+                }
+                "oidc__groups_claim" => {
+                    self.oidc
+                        .get_or_insert_with(OidcConfig::default)
+                        .groups_claim = val
+                }
+                "oidc__admin_groups" => {
+                    self.oidc
+                        .get_or_insert_with(OidcConfig::default)
+                        .admin_groups = parse_csv_list(&val)
+                }
+                "oidc__sync_groups_to_teams" => {
+                    self.oidc
+                        .get_or_insert_with(OidcConfig::default)
+                        .sync_groups_to_teams =
+                        parse_bool_env("PARAPH__OIDC__SYNC_GROUPS_TO_TEAMS", &val)?
                 }
                 "oidc__allowed_groups" => {
                     self.oidc
@@ -854,6 +895,13 @@ dev_open_access = false
                 "PARAPH__CRDT__COMPACT_INTERVAL_SECS".to_owned(),
                 "30".to_owned(),
             ),
+            ("PARAPH__OIDC__DISPLAY_NAME".into(), "Company".into()),
+            (
+                "PARAPH__OIDC__GROUPS_CLAIM".into(),
+                "realm_access.roles".into(),
+            ),
+            ("PARAPH__OIDC__ADMIN_GROUPS".into(), "staff, admins".into()),
+            ("PARAPH__OIDC__SYNC_GROUPS_TO_TEAMS".into(), "true".into()),
             (
                 "PARAPH__OIDC__ALLOWED_GROUPS".to_owned(),
                 "paraph-users, admins".to_owned(),
@@ -884,6 +932,11 @@ dev_open_access = false
             cfg.oidc.as_ref().unwrap().allowed_groups,
             vec!["paraph-users", "admins"]
         );
+        let oidc = cfg.oidc.as_ref().unwrap();
+        assert_eq!(oidc.display_name.as_deref(), Some("Company"));
+        assert_eq!(oidc.groups_claim, "realm_access.roles");
+        assert_eq!(oidc.admin_groups, ["staff", "admins"]);
+        assert!(oidc.sync_groups_to_teams);
         assert!(cfg.auth.disable_local);
         assert_eq!(cfg.auth.session_ttl_days, 21);
     }

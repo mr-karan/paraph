@@ -97,6 +97,7 @@ enum RoomCommand {
     },
     History(Box<HistoryCommand>),
     RefreshAcl,
+    RevokeUser(Uuid),
     RevokeSession {
         token_hash: Vec<u8>,
     },
@@ -242,6 +243,19 @@ impl RoomHub {
         };
         if let Some(room) = handle {
             let _ = room.tx.send(RoomCommand::RefreshAcl).await;
+        }
+    }
+
+    pub async fn revoke_user_everywhere(&self, user_id: Uuid) {
+        let handles: Vec<_> = self
+            .rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for room in handles {
+            let _ = room.tx.send(RoomCommand::RevokeUser(user_id)).await;
         }
     }
 
@@ -696,6 +710,18 @@ impl DocRoomActor {
             }
             RoomCommand::RefreshAcl => {
                 self.handle_refresh_acl().await;
+            }
+            RoomCommand::RevokeUser(id) => {
+                let matching: Vec<_> = self
+                    .peers
+                    .iter()
+                    .filter(|(_, p)| p.identity.user_id == Some(id))
+                    .map(|(&id, _)| id)
+                    .collect();
+                for id in matching {
+                    self.send_auth_error(id, "ERR_ACCESS_REVOKED", "sessions revoked");
+                    self.disconnect_peer_with_close(id, 4401, "sessions revoked");
+                }
             }
             RoomCommand::RevokeSession { token_hash } => {
                 self.handle_revoke_session(&token_hash);

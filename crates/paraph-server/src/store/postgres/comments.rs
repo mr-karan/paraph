@@ -144,6 +144,7 @@ impl PgStore {
                     doc_id,
                     ownership.author_anon_id.is_some(),
                     body.mention_ids,
+                    body.team_ids,
                 )
                 .await?;
                 sqlx::query(
@@ -267,7 +268,7 @@ impl PgStore {
             "WITH candidates AS (
                  SELECT CAST(u.id AS TEXT) AS user_id, u.display_name, u.avatar_url, u.color_index,
                         (u.id = d.owner_id OR EXISTS (
-                            SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                            SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
                         )) AS is_collaborator,
                         (u.oidc_issuer IS NOT NULL AND u.oidc_subject IS NOT NULL) AS is_workspace_user
                  FROM users u CROSS JOIN docs d
@@ -333,8 +334,14 @@ async fn insert_message(
     actor: &CommentActor<'_>,
     body: CommentBody,
 ) -> Result<(), ServerError> {
-    let mentions =
-        validated_mentions(conn, doc_id, actor.user_id.is_none(), body.mention_ids).await?;
+    let mentions = validated_mentions(
+        conn,
+        doc_id,
+        actor.user_id.is_none(),
+        body.mention_ids,
+        body.team_ids,
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO comment_messages
          (id, comment_id, author_user_id, author_anon_id, author_name, body_md, mentions, created_at)
@@ -357,8 +364,20 @@ async fn validated_mentions(
     conn: &mut PgConnection,
     doc_id: Uuid,
     collaborators_only: bool,
-    ids: Vec<Uuid>,
+    mut ids: Vec<Uuid>,
+    team_ids: Vec<Uuid>,
 ) -> Result<Vec<Uuid>, ServerError> {
+    if !team_ids.is_empty() {
+        let expanded:Vec<sqlx::types::Text<Uuid>>=sqlx::query_scalar("SELECT DISTINCT CAST(user_id AS TEXT) FROM team_members WHERE team_id IN (SELECT CAST(jsonb_array_elements_text($1) AS UUID)) ORDER BY 1 LIMIT 200")
+            .bind(sqlx::types::Json(team_ids)).fetch_all(&mut *conn).await.map_err(db_error)?;
+        let mut seen: std::collections::HashSet<Uuid> = ids.iter().copied().collect();
+        ids.extend(
+            expanded
+                .into_iter()
+                .map(|u| u.0)
+                .filter(|id| seen.insert(*id)),
+        );
+    }
     if ids.is_empty() {
         return Ok(ids);
     }
@@ -366,7 +385,7 @@ async fn validated_mentions(
         "SELECT CAST(u.id AS TEXT) FROM users u WHERE u.id = ANY($1)
          AND (NOT $2 OR EXISTS (
              SELECT 1 FROM docs d WHERE d.id = $3 AND (d.owner_id = u.id OR EXISTS (
-                 SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                 SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
              ))
          ))",
     )

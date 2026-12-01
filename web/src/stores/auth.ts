@@ -9,12 +9,14 @@ import {
   type UserRecord,
 } from "../api/client";
 import { useDocSessionStore } from "./session";
+import { useTeamsStore } from "./teams";
 
 export const useAuthStore = defineStore("auth", () => {
   const loaded = ref<boolean>(false);
   const authenticated = ref<boolean>(false);
   const user = ref<UserRecord | null>(null);
   const oidcEnabled = ref<boolean>(false);
+  const oidcDisplayName = ref<string | null>(null);
   const localAuthEnabled = ref<boolean>(false);
   const devOpenAccess = ref<boolean>(false);
 
@@ -38,6 +40,7 @@ export const useAuthStore = defineStore("auth", () => {
       authenticated: authenticated.value,
       user: user.value,
       oidcEnabled: oidcEnabled.value,
+      oidcDisplayName: oidcDisplayName.value,
       localAuthEnabled: localAuthEnabled.value,
       devOpenAccess: devOpenAccess.value,
     };
@@ -45,8 +48,10 @@ export const useAuthStore = defineStore("auth", () => {
 
   function applyAuthState(res: AuthMeResponse): void {
     authenticated.value = res.authenticated;
+    if (user.value?.id !== res.user?.id) useTeamsStore().reset();
     user.value = res.user;
     oidcEnabled.value = res.oidcEnabled;
+    oidcDisplayName.value = res.oidcDisplayName;
     localAuthEnabled.value = res.localAuthEnabled;
     devOpenAccess.value = res.devOpenAccess;
     loaded.value = true;
@@ -87,6 +92,7 @@ export const useAuthStore = defineStore("auth", () => {
     inFlightLoad = null;
     resumeOfflineSnapshotWrites();
     authenticated.value = true;
+    if (user.value?.id !== nextUser.id) useTeamsStore().reset();
     user.value = nextUser;
     loaded.value = true;
   }
@@ -97,6 +103,7 @@ export const useAuthStore = defineStore("auth", () => {
     user.value = null;
     loaded.value = true;
     useDocSessionStore().resetAll();
+    useTeamsStore().reset();
     return clearOfflineSnapshotsOnSignOut();
   }
 
@@ -111,6 +118,7 @@ export const useAuthStore = defineStore("auth", () => {
     authenticated,
     user,
     oidcEnabled,
+    oidcDisplayName,
     localAuthEnabled,
     devOpenAccess,
     loadMe,

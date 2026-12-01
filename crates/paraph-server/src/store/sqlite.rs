@@ -759,9 +759,20 @@ impl SqliteStore {
                 source,
             })?;
 
+        if let Some(team_id) = input.team_id {
+            let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM teams t JOIN users u ON u.id=?2 WHERE t.id=?1 AND (u.is_instance_admin OR EXISTS(SELECT 1 FROM team_members m WHERE m.team_id=t.id AND m.user_id=u.id)))")
+                .bind(team_id.to_string()).bind(owner_id.to_string()).fetch_one(&mut *tx).await.map_err(super::team_db_error)?;
+            if !allowed {
+                return Err(ServerError::Forbidden {
+                    code: "TEAM_MEMBERSHIP_REQUIRED",
+                    message: "team membership is required".into(),
+                });
+            }
+        }
+
         let insert_res = sqlx::query(
-            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at, team_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
         )
         .bind(&id_str)
         .bind(&slug)
@@ -770,6 +781,7 @@ impl SqliteStore {
         .bind(&tags_json)
         .bind(&initial.content_md)
         .bind(&now)
+        .bind(input.team_id.map(|id| id.to_string()))
         .execute(&mut *tx)
         .await;
 
@@ -781,6 +793,11 @@ impl SqliteStore {
                 context: "create_doc insert docs",
                 source: err,
             });
+        }
+
+        if let Some(team_id) = input.team_id {
+            sqlx::query("INSERT INTO doc_team_grants(doc_id,team_id,role,added_by) VALUES ($1,$2,'edit',$3)")
+                .bind(id.to_string()).bind(team_id.to_string()).bind(owner_id.to_string()).execute(&mut *tx).await.map_err(super::team_db_error)?;
         }
 
         sqlx::query(
@@ -815,7 +832,8 @@ impl SqliteStore {
         let row = sqlx::query(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
+                    (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
                     d.created_at, d.updated_at, d.trashed_at
              FROM docs d
              JOIN users u ON u.id = d.owner_id
@@ -836,7 +854,8 @@ impl SqliteStore {
         let row = sqlx::query(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
+                    (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
                     d.created_at, d.updated_at, d.trashed_at
              FROM docs d
              JOIN users u ON u.id = d.owner_id
@@ -864,6 +883,7 @@ impl SqliteStore {
 
         let created = self
             .create_doc(CreateDocInput {
+                team_id: None,
                 title: Some(title_from_slug(&clean_slug)),
                 tags: Vec::new(),
                 slug: Some(clean_slug.clone()),
@@ -929,7 +949,7 @@ impl SqliteStore {
         }
         append_sqlite_filters(
             &mut count_qb,
-            query.status,
+            query,
             trimmed_tag,
             fts_expr.as_deref(),
             trash_q.as_deref(),
@@ -947,19 +967,20 @@ impl SqliteStore {
         let mut list_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
-                    d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
+                    d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
+                    (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
                     d.created_at, d.updated_at, d.trashed_at, ",
         );
-        if let Some(uid) = user_id_str.as_deref() {
-            list_qb.push("CASE WHEN d.owner_id = ");
-            list_qb.push_bind(uid);
-            list_qb.push(" THEN 'owner' ELSE dm.role END AS effective_role ");
+        if user_id_str.is_some() {
+            list_qb
+                .push(include_str!("member_role.sql"))
+                .push(" AS effective_role ");
         } else {
             list_qb.push("'owner' AS effective_role ");
         }
         list_qb.push("FROM docs d JOIN users u ON u.id = d.owner_id ");
         if let Some(uid) = user_id_str.as_deref() {
-            list_qb.push("LEFT JOIN doc_members dm ON dm.doc_id = d.id AND dm.user_id = ");
+            list_qb.push("JOIN users viewer ON viewer.id = ");
             list_qb.push_bind(uid);
             list_qb.push(" ");
         }
@@ -968,7 +989,7 @@ impl SqliteStore {
         }
         append_sqlite_filters(
             &mut list_qb,
-            query.status,
+            query,
             trimmed_tag,
             fts_expr.as_deref(),
             trash_q.as_deref(),
@@ -1011,7 +1032,9 @@ impl SqliteStore {
                 "SELECT DISTINCT je.value
                  FROM docs d, json_each(d.tags) je
                  WHERE d.trashed_at IS NULL
-                   AND (d.owner_id = ?1 OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = ?1))
+                   AND (d.owner_id = ?1 OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = ?1)
+                        OR EXISTS (SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id = g.team_id
+                                   WHERE g.doc_id = d.id AND tm.user_id = ?1))
                  ORDER BY je.value ASC",
             )
             .bind(uid)
@@ -1171,12 +1194,11 @@ impl SqliteStore {
         doc_id: Uuid,
         user_id: Uuid,
     ) -> Result<Option<Role>, ServerError> {
-        let row = sqlx::query(
-            "SELECT CASE WHEN d.owner_id = ?2 THEN 'owner' ELSE m.role END AS role
-             FROM docs d
-             LEFT JOIN doc_members m ON m.doc_id = d.id AND m.user_id = ?2
-             WHERE d.id = ?1",
-        )
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            include_str!("member_role.sql"),
+            " AS role FROM docs d JOIN users viewer ON viewer.id = ?2 WHERE d.id = ?1"
+        ))
         .bind(doc_id.to_string())
         .bind(user_id.to_string())
         .fetch_optional(&self.read_pool)
@@ -1846,6 +1868,11 @@ impl SqliteStore {
             count_qb.push(" AND a.doc_id = ");
             count_qb.push_bind(did);
         }
+        if let Some(id) = query.actor_user_id {
+            count_qb
+                .push(" AND a.actor_user_id = ")
+                .push_bind(id.to_string());
+        }
         if let Some(act) = action_filter {
             count_qb.push(" AND a.action = ");
             count_qb.push_bind(act);
@@ -1870,6 +1897,11 @@ impl SqliteStore {
         if let Some(did) = doc_id_str.as_deref() {
             list_qb.push(" AND a.doc_id = ");
             list_qb.push_bind(did);
+        }
+        if let Some(id) = query.actor_user_id {
+            list_qb
+                .push(" AND a.actor_user_id = ")
+                .push_bind(id.to_string());
         }
         if let Some(act) = action_filter {
             list_qb.push(" AND a.action = ");
@@ -2269,13 +2301,13 @@ impl SqliteStore {
 
 fn append_sqlite_filters<'a>(
     qb: &mut QueryBuilder<'a, Sqlite>,
-    status: DocStatusFilter,
+    query: &DocListQuery,
     tag: Option<&'a str>,
     fts_expr: Option<&'a str>,
     trash_q: Option<&'a str>,
     user_id: Option<&'a str>,
 ) {
-    if status == DocStatusFilter::Trash {
+    if query.status == DocStatusFilter::Trash {
         qb.push(" WHERE d.trashed_at IS NOT NULL ");
     } else {
         qb.push(" WHERE d.trashed_at IS NULL ");
@@ -2286,10 +2318,23 @@ fn append_sqlite_filters<'a>(
         qb.push_bind(uid);
         qb.push(" OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = ");
         qb.push_bind(uid);
+        qb.push(") OR EXISTS (SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id=g.team_id WHERE g.doc_id=d.id AND tm.user_id=");
+        qb.push_bind(uid);
         qb.push(")) ");
     }
 
-    if let Some(review_status) = status.review_status_filter() {
+    if query.personal {
+        qb.push(" AND d.team_id IS NULL ");
+    }
+    if let Some(team_id) = query.team_id {
+        qb.push(" AND (d.team_id = ")
+            .push_bind(team_id.to_string())
+            .push(" OR EXISTS (SELECT 1 FROM doc_team_grants g WHERE g.doc_id=d.id AND g.team_id=")
+            .push_bind(team_id.to_string())
+            .push(")) ");
+    }
+
+    if let Some(review_status) = query.status.review_status_filter() {
         qb.push(" AND d.review_status = ");
         qb.push_bind(review_status);
     }
@@ -2455,6 +2500,13 @@ fn row_to_doc_record(row: SqliteRow) -> Result<DocRecord, ServerError> {
                 context: "decode owner_name",
                 source,
             })?,
+        team_slug: row.try_get("team_slug").map_err(super::team_db_error)?,
+        team_name: row.try_get("team_name").map_err(super::team_db_error)?,
+        team_id: row
+            .try_get::<Option<String>, _>("team_id")
+            .map_err(super::team_db_error)?
+            .map(|s| parse_uuid_str(&s, "team id"))
+            .transpose()?,
         owner_color_index: owner_color_index as i16,
         effective_role: row
             .try_get::<Option<String>, _>("effective_role")
