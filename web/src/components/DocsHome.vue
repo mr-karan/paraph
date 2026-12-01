@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNativeMobile } from "../mobile/native";
 import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
 import {
   Check,
@@ -761,6 +762,9 @@ onBeforeUnmount(() => {
         <div class="home-hero">
           <div>
             <h1 class="home-title">Documents</h1>
+            <RouterLink v-if="isNativeMobile()" to="/connect" class="btn btn-ghost native-switch">
+              Switch server
+            </RouterLink>
             <div class="home-count tabular" data-testid="docs-count">
               {{ countLabel }}
             </div>

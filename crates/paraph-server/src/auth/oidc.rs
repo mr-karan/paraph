@@ -98,6 +98,7 @@ struct PendingOidcFlow {
     nonce: Nonce,
     pkce_verifier: PkceCodeVerifier,
     next_path: String,
+    native: bool,
     expires_at: Instant,
 }
 
@@ -210,7 +211,11 @@ impl OidcRuntime {
         Ok(client)
     }
 
-    pub async fn start_login(&self, next_path: String) -> Result<OidcLoginStart, ServerError> {
+    pub async fn start_login(
+        &self,
+        next_path: String,
+        native: bool,
+    ) -> Result<OidcLoginStart, ServerError> {
         let client = self.get_or_discover_client(false).await?;
         let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
 
@@ -258,6 +263,7 @@ impl OidcRuntime {
                     nonce,
                     pkce_verifier,
                     next_path,
+                    native,
                     expires_at: now + OIDC_FLOW_TTL,
                 },
             );
@@ -269,15 +275,32 @@ impl OidcRuntime {
         })
     }
 
+    pub fn is_native_callback(&self, state: &str) -> bool {
+        self.pending_flows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|flow| {
+                flow.native
+                    && flow.expires_at > Instant::now()
+                    && constant_time_eq(flow.csrf_state.as_bytes(), state.as_bytes())
+            })
+    }
+
     pub async fn complete_callback(
         &self,
         flow_id: &str,
         code: &str,
         state: &str,
+        native: bool,
     ) -> Result<OidcVerifiedUser, ServerError> {
         let flow = {
             let mut flows = self.pending_flows.lock().unwrap_or_else(|e| e.into_inner());
-            flows.remove(flow_id)
+            if flows.get(flow_id).is_some_and(|flow| flow.native == native) {
+                flows.remove(flow_id)
+            } else {
+                None
+            }
         };
 
         let Some(flow) = flow else {

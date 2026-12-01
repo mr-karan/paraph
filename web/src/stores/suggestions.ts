@@ -1,3 +1,4 @@
+import { hapticSuccess, hapticWarning } from "../mobile/native";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
 import { LoroList, LoroMap, type LoroDoc, type Subscription, type WasmBulkResolutionOutcome, type WasmSuggestionSummary } from "loro-prosemirror/wasm";
@@ -191,6 +192,10 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
       const cascaded = resolutions.reduce((count, item) => count + item.cascadedChildIds.length, 0);
       const verb = action === "accept" ? "Accepted" : "Rejected";
       const count = resolutions.length;
+      if (count > 0) {
+        if (action === "accept") hapticSuccess();
+        else hapticWarning();
+      }
       const applied = count ? `${verb} ${id ? "suggestion" : count === 1 ? "1 suggestion" : `${count} suggestions`}` : "";
       const nested = cascaded ? ` and ${cascaded} nested ${cascaded === 1 ? "edit" : "edits"}` : "";
       const conflicts = skipped.length
@@ -210,6 +215,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
       withCheckpoint(() => current.withdrawOwnSuggestion(id, JSON.stringify({
         actor_key: session.actorKey, display_name: session.displayName, role: session.role,
       })));
+      hapticWarning();
       notify("Withdrew suggestion", "withdraw");
     } catch (error) {
       showError(error);

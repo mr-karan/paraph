@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { isNativeMobile, nativeShare, shareApiDownload } from "../mobile/native";
 import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
 import {
   Check,
   Copy,
   Download,
+  Share2,
   Link2,
   Plus,
   RefreshCw,
@@ -103,13 +105,27 @@ const activeShareLinks = computed(() =>
   shareLinks.value.filter((link) => link.revokedAt === null),
 );
 
-const exportJsonlHref = computed(() =>
-  props.docId ? docAuditExportUrl(props.docId, "jsonl") : "#",
-);
+const auditExports = computed(() => (["jsonl", "csv"] as const).map((format) => ({
+  format,
+  href: props.docId ? docAuditExportUrl(props.docId, format) : "#",
+  filename: `audit-logs.${format}`,
+})));
+const exportingAudit = ref(false);
 
-const exportCsvHref = computed(() =>
-  props.docId ? docAuditExportUrl(props.docId, "csv") : "#",
-);
+async function exportNativeAudit(href: string, filename: string) {
+  if (!isNativeMobile() || !props.docId || exportingAudit.value) return;
+  const docId = props.docId;
+  const sequence = dialogSessionSeq;
+  exportingAudit.value = true;
+  errorMessage.value = null;
+  try {
+    await shareApiDownload(href, filename);
+  } catch (error) {
+    if (isActiveForDoc(docId, sequence)) errorMessage.value = formatError(error);
+  } finally {
+    exportingAudit.value = false;
+  }
+}
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
@@ -514,6 +530,10 @@ async function handleCopyCreatedLink(): Promise<void> {
     return;
   }
   try {
+    if (isNativeMobile()) {
+      await nativeShare({ title: "Share Paraph document", url: createdLink.value.url });
+      return;
+    }
     await navigator.clipboard.writeText(createdLink.value.url);
     if (!isActiveForDoc(targetDocId, sessionSeq)) {
       return;
@@ -530,7 +550,7 @@ async function handleCopyCreatedLink(): Promise<void> {
     }, 2000);
   } catch {
     if (isActiveForDoc(targetDocId, sessionSeq)) {
-      errorMessage.value = "Unable to copy link to clipboard";
+      errorMessage.value = isNativeMobile() ? "Unable to share link" : "Unable to copy link to clipboard";
     }
   }
 }
@@ -967,9 +987,10 @@ onBeforeUnmount(() => {
                     data-testid="btn-copy-created-link"
                     @click="handleCopyCreatedLink"
                   >
-                    <Check v-if="copiedCreatedLink" :size="13" />
+                    <Share2 v-if="isNativeMobile()" :size="13" />
+                    <Check v-else-if="copiedCreatedLink" :size="13" />
                     <Copy v-else :size="13" />
-                    <span>{{ copiedCreatedLink ? "Copied" : "Copy link" }}</span>
+                    <span>{{ isNativeMobile() ? "Share link" : copiedCreatedLink ? "Copied" : "Copy link" }}</span>
                   </button>
                 </div>
               </div>
@@ -1045,24 +1066,21 @@ onBeforeUnmount(() => {
                     <RefreshCw :size="13" />
                     <span>Refresh</span>
                   </button>
-                  <a
-                    :href="exportJsonlHref"
-                    download="audit-logs.jsonl"
+                  <component
+                    :is="isNativeMobile() ? 'button' : 'a'"
+                    v-for="link in auditExports"
+                    :key="link.format"
+                    :href="isNativeMobile() ? undefined : link.href"
+                    :download="isNativeMobile() ? undefined : link.filename"
+                    :type="isNativeMobile() ? 'button' : undefined"
+                    :disabled="isNativeMobile() ? exportingAudit : undefined"
                     class="btn"
-                    data-testid="btn-export-audit-jsonl"
+                    :data-testid="`btn-export-audit-${link.format}`"
+                    @click="exportNativeAudit(link.href, link.filename)"
                   >
                     <Download :size="13" />
-                    <span>Export JSONL</span>
-                  </a>
-                  <a
-                    :href="exportCsvHref"
-                    download="audit-logs.csv"
-                    class="btn"
-                    data-testid="btn-export-audit-csv"
-                  >
-                    <Download :size="13" />
-                    <span>Export CSV</span>
-                  </a>
+                    <span>Export {{ link.format.toUpperCase() }}</span>
+                  </component>
                 </div>
               </div>
 

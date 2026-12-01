@@ -1,3 +1,4 @@
+import { hapticSuccess, hapticWarning } from "../mobile/native";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import {
@@ -116,6 +117,10 @@ export const useApprovalsStore = defineStore("approvals", () => {
       if (token !== generation) return false;
       report.value = result;
       onApprovalUpdated(docId);
+      if (operation.kind === "decision") {
+        if (operation.status === "approved") hapticSuccess();
+        else hapticWarning();
+      }
       return true;
     } catch (err) {
       if (token !== generation) return false;

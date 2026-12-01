@@ -2,6 +2,7 @@ import type { WasmDocSummary } from "loro-prosemirror/wasm";
 import type { DocRole, EditorInteractionMode } from "loro-prosemirror";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { syncNativeTheme } from "../mobile/native";
 import type { DocRecord } from "../api/client";
 
 const THEME_STORAGE_KEY = "paraph:theme";
@@ -129,6 +130,7 @@ export const useDocSessionStore = defineStore("docSession", () => {
   function setTheme(next: "light" | "dark"): void {
     theme.value = next;
     applyThemeToDocument(next);
+    syncNativeTheme(next);
   }
 
   function toggleTheme(): void {

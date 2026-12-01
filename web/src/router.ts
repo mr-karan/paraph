@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { getServerUrl, isNativeMobile } from "./mobile/native";
 import { useAuthStore } from "./stores/auth";
 import { reportChunkLoadFailure } from "./utils/chunk-load";
 import { ensureParaphCoreWasm } from "./wasm/bridge";
@@ -6,6 +7,15 @@ import { ensureParaphCoreWasm } from "./wasm/bridge";
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
+    ...(isNativeMobile() ? [{
+      path: "/connect",
+      name: "connect",
+      component: () => import("./components/ServerConnectView.vue"),
+    }, {
+      path: "/s/:token([a-zA-Z0-9_-]+)",
+      name: "native-share",
+      component: () => import("./components/LoginView.vue"),
+    }] : []),
     {
       path: "/",
       name: "home",
@@ -47,6 +57,19 @@ export const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  if (isNativeMobile()) {
+    if (to.name === "connect") return true;
+    if (!getServerUrl()) return { name: "connect", query: { next: to.fullPath } };
+    if (to.name === "native-share") {
+      try {
+        const { redeemNativeShare } = await import("./api/client");
+        return await redeemNativeShare(to.path);
+      } catch {
+        return { name: "login", query: { error: "share_unavailable" } };
+      }
+    }
+  }
+
   const authStore = useAuthStore();
   if (!authStore.loaded) {
     if (to.name === "document") {
