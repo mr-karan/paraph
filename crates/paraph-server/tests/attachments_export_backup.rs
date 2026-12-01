@@ -7,6 +7,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use argon2::password_hash::Encoding;
+use loro::cursor::Side;
 use loro::{Container, ContainerTrait, ExportMode, LoroDoc, LoroText, ValueOrContainer};
 use paraph_core::{
     build_suggest_text_edit, project_markdown, MarkdownExportMode, Role, SuggestCoalesceContext,
@@ -310,6 +312,29 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         .send_binary(&encode_sync_update(access.snapshot_epoch, &delta))
         .await;
     expect_update(&mut reader, &delta).await;
+    let encode_cursor = |index, side| {
+        let bytes = text.get_cursor(index, side).unwrap().encode();
+        let mut buffer = vec![0; Encoding::B64.encoded_len(&bytes)];
+        Encoding::B64
+            .encode(&bytes, &mut buffer)
+            .unwrap()
+            .to_owned()
+    };
+    assert_status(
+        &http_req(
+            addr,
+            "PATCH",
+            &format!("{comments}/{comment}/anchor"),
+            Some(&mut owner_jar.clone()),
+            Some(&json!({
+                "anchorOrphaned": false,
+                "startCursor": encode_cursor(2, Side::Right),
+                "endCursor": encode_cursor(10, Side::Left),
+            })),
+        )
+        .await,
+        200,
+    );
     let draft = build_suggest_text_edit(
         &live,
         &text.id(),
@@ -359,6 +384,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         "{}",
         critic.text()
     );
+    assert!(critic.text().contains("{==portable==}{>>"));
     let zip = http_req(
         addr,
         "GET",
@@ -456,6 +482,13 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     let takeout = read_tar(&export_all);
     let prefix = format!("portable-{}", doc.id);
     assert_eq!(takeout.len(), 15);
+    assert_eq!(
+        takeout[&format!("{prefix}/document.critic.md")],
+        [b"Updated: ".as_slice(), critic.as_ref()].concat()
+    );
+    let exported_threads: Value =
+        serde_json::from_slice(&takeout[&format!("{prefix}/threads.json")]).unwrap();
+    assert_eq!(exported_threads, threads);
     let versions: Value =
         serde_json::from_slice(&takeout[&format!("{prefix}/versions.json")]).unwrap();
     let versions = versions.as_array().unwrap();

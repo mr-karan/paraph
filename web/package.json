@@ -9,6 +9,10 @@
     "build": "vue-tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@tiptap/core": "^3.35.0",
     "@tiptap/extension-blockquote": "^3.35.0",
     "@tiptap/extension-bold": "^3.35.0",

@@ -4,12 +4,16 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 
-use axum::extract::rejection::QueryRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use loro::VersionVector;
-use paraph_core::{project_markdown, MarkdownExportMode, Role};
+use axum::Json;
+use loro::{LoroDoc, VersionVector};
+use paraph_core::{
+    apply_raw_markdown_edit, project_markdown, CoreError, MarkdownDiffStats, MarkdownExportMode,
+    Role, VerifiedActor, WriteMode,
+};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
@@ -22,11 +26,14 @@ use super::{
 use crate::auth::{EffectiveDocAccess, RequestContext};
 use crate::error::ServerError;
 use crate::export::zip::{Zip, ZipError, MAX_ATTACHMENTS, MAX_ZIP_BYTES};
-use crate::export::{bundle_documents, from_snapshot, persisted_doc, safe_filename};
-use crate::rooms::protocol::{
-    decode_inbound_frame, encode_sync_step1, InboundWireFrame, MSG_SYNC, SYNC_FULL_RESET,
+use crate::export::{
+    bundle_documents, critic_markdown, from_snapshot, persisted_doc, safe_filename,
 };
-use crate::rooms::{PeerIdentity, RegisteredPeer};
+use crate::rooms::protocol::{
+    decode_inbound_frame, encode_sync_step1, encode_sync_update, AuthStatusPayload,
+    InboundWireFrame, MSG_AUTH_STATUS, MSG_SYNC, SYNC_FULL_RESET,
+};
+use crate::rooms::{DocRoomHandle, PeerIdentity, RegisteredPeer};
 use crate::store::DocRecord;
 
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -96,6 +103,11 @@ pub(super) async fn download(
             "ZIP_TOO_LARGE",
             format!("ZIP export must be at most {MAX_ZIP_BYTES} bytes and contain at most {MAX_ATTACHMENTS} attachments"),
         ),
+        Err(DownloadError::CommentsTooLarge) => error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "COMMENTS_TOO_LARGE",
+            "Comment threads exceed the export size limit",
+        ),
         Err(DownloadError::Busy) => error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "ZIP_EXPORT_BUSY",
@@ -104,10 +116,275 @@ pub(super) async fn download(
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ImportMode {
+    #[default]
+    Edit,
+    Suggest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MarkdownImport {
+    markdown: String,
+    #[serde(default)]
+    mode: ImportMode,
+}
+
+pub(super) async fn import_markdown(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<Json<MarkdownImport>, JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(err) => {
+            return if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                markdown_too_large("The JSON request for a Markdown revision must be at most 4 MiB")
+            } else {
+                error_response(err.status(), "INVALID_MARKDOWN_IMPORT", err.body_text())
+            };
+        }
+    };
+    let required_role = match body.mode {
+        ImportMode::Edit => Role::Edit,
+        ImportMode::Suggest => Role::Suggest,
+    };
+    let (doc, access) =
+        match load_doc_and_authorize(&state, &headers, &ctx, id, required_role).await {
+            Ok(value) => value,
+            Err(err) => return server_error_to_response(err),
+        };
+    if doc.trashed_at.is_some() {
+        return server_error_to_response(ServerError::DocTrashed(id.to_string()));
+    }
+
+    if body.markdown.len() > 2 * 1024 * 1024 {
+        return markdown_too_large("A Markdown revision must be at most 2 MiB");
+    }
+
+    let identity = peer_identity(&ctx, &access, access.role);
+    let mode = match body.mode {
+        ImportMode::Edit => WriteMode::DirectEdit,
+        ImportMode::Suggest => WriteMode::AsSuggestion {
+            sug_id: Uuid::now_v7().to_string(),
+            now_ms: (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64,
+        },
+    };
+    let actor = VerifiedActor {
+        actor_key: identity.actor_key.clone(),
+        display_name: identity.display_name.clone(),
+        role: identity.role,
+    };
+
+    // Finish the peer cleanup and audit if the HTTP caller disconnects during the import.
+    let result = tokio::spawn(async move {
+        let (room, mut peer) = match tokio::time::timeout(
+            ROOM_TIMEOUT,
+            state.room_hub.join_room(id, identity.clone()),
+        )
+        .await
+        {
+            Ok(Ok(joined)) => joined,
+            Ok(Err(err)) => return server_error_to_response(err),
+            Err(_) => return room_timeout_response(),
+        };
+
+        let mut submitted = None;
+        let result = tokio::time::timeout(
+            ROOM_TIMEOUT,
+            import_into_room(&room, &mut peer, body.markdown, mode, actor, &mut submitted),
+        )
+        .await;
+        let conn_id = peer.conn_id;
+        drop(peer);
+
+        let mode = match body.mode {
+            ImportMode::Edit => "edit",
+            ImportMode::Suggest => "suggest",
+        };
+        let (response, metadata) = match (result, submitted) {
+            (Ok(Ok(stats)), _) => (
+                Json(json!({ "data": stats })).into_response(),
+                Some(json!({ "mode": mode, "stats": stats })),
+            ),
+            (_, Some(stats)) => (
+                error_response(
+                    StatusCode::CONFLICT,
+                    "MARKDOWN_IMPORT_UNCONFIRMED",
+                    "The revision may already be applied. Check the document before retrying.",
+                ),
+                Some(json!({ "mode": mode, "stats": stats, "outcome": "unconfirmed" })),
+            ),
+            (Ok(Err(err)), None) => (err.into_response(), None),
+            (Err(_), None) => (room_timeout_response(), None),
+        };
+        if let Some(metadata) = metadata {
+            record_audit(
+                &state.store,
+                identity.user_id,
+                identity.link_id,
+                identity.anon_id,
+                identity.ip_addr,
+                identity.user_agent,
+                Some(id),
+                "doc.imported_markdown",
+                metadata,
+            )
+            .await;
+        }
+        let _ = tokio::time::timeout(ROOM_TIMEOUT, room.leave(conn_id)).await;
+        response
+    })
+    .await;
+    result.unwrap_or_else(|err| server_error_to_response(import_join_error(err)))
+}
+
+const ROOM_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn markdown_too_large(message: &'static str) -> Response {
+    error_response(StatusCode::PAYLOAD_TOO_LARGE, "MARKDOWN_TOO_LARGE", message)
+}
+
+fn room_timeout_response() -> Response {
+    error_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "MARKDOWN_IMPORT_TIMEOUT",
+        "The document room did not respond in time",
+    )
+}
+
+fn import_join_error(err: tokio::task::JoinError) -> ServerError {
+    ServerError::Storage(format!("prepare Markdown import: {err}"))
+}
+
+enum ImportError {
+    Server(ServerError),
+    Conflict,
+    Close(u16),
+}
+
+impl From<ServerError> for ImportError {
+    fn from(error: ServerError) -> Self {
+        Self::Server(error)
+    }
+}
+
+impl IntoResponse for ImportError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Server(err) => server_error_to_response(err),
+            Self::Close(1009) => error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "DOC_TOO_LARGE",
+                "The Markdown revision exceeds the document size limit",
+            ),
+            Self::Close(4401 | 4410) => error_response(
+                StatusCode::FORBIDDEN,
+                "DOCUMENT_ACCESS_CHANGED",
+                "Document access changed during import",
+            ),
+            Self::Conflict | Self::Close(_) => error_response(
+                StatusCode::CONFLICT,
+                "MARKDOWN_IMPORT_CONFLICT",
+                "The document room could not apply the revision. Try again",
+            ),
+        }
+    }
+}
+
+async fn import_into_room(
+    room: &DocRoomHandle,
+    peer: &mut RegisteredPeer,
+    markdown: String,
+    mode: WriteMode,
+    actor: VerifiedActor,
+    submitted: &mut Option<MarkdownDiffStats>,
+) -> Result<MarkdownDiffStats, ImportError> {
+    request_snapshot(room, peer.conn_id).await;
+    let (epoch, snapshot) = receive_import_snapshot(peer).await?;
+    let (stats, delta) = tokio::task::spawn_blocking(move || {
+        let doc = from_snapshot(&snapshot)?;
+        let peer_id = doc.peer_id();
+        let before = doc.oplog_vv();
+        let (send, mut updates) = mpsc::unbounded_channel();
+        let subscription =
+            doc.subscribe_local_update(Box::new(move |bytes| send.send(bytes.clone()).is_ok()));
+        let stats = apply_raw_markdown_edit(&doc, &markdown, mode, &actor).map_err(|err| {
+            ServerError::InvalidInput {
+                code: "INVALID_MARKDOWN_REVISION",
+                message: err.to_string(),
+            }
+        })?;
+        doc.commit();
+        drop(subscription);
+        let after = doc.oplog_vv();
+        let delta = if let Ok(update) = updates.try_recv() {
+            // A structural edit may commit more than once. Bundle all changes into one room frame.
+            let update = if updates.try_recv().is_ok() {
+                doc.export(loro::ExportMode::updates(&before))
+                    .map_err(CoreError::Encode)?
+            } else {
+                update
+            };
+            Some((peer_id, after, update))
+        } else {
+            None
+        };
+        Ok::<_, ServerError>((stats, delta))
+    })
+    .await
+    .map_err(import_join_error)??;
+
+    if let Some((peer_id, after, update)) = delta {
+        room.handle_inbound(peer.conn_id, encode_sync_update(epoch, &update))
+            .await;
+        *submitted = Some(stats.clone());
+        // Room commands are ordered, and updates are broadcast only to other peers.
+        // A second snapshot lets the importing peer confirm that the actor accepted the delta.
+        request_snapshot(room, peer.conn_id).await;
+        let (_, snapshot) = receive_import_snapshot(peer).await?;
+        let meta = LoroDoc::decode_import_blob_meta(&snapshot, true)
+            .map_err(|err| ServerError::from(CoreError::Loro(err)))?;
+        if meta.partial_end_vv.get(&peer_id) < after.get(&peer_id) {
+            return Err(ImportError::Conflict);
+        }
+    }
+
+    Ok(stats)
+}
+
+async fn receive_import_snapshot(peer: &mut RegisteredPeer) -> Result<(u64, Vec<u8>), ImportError> {
+    loop {
+        tokio::select! {
+            biased;
+            closed = &mut peer.close_rx => {
+                return Err(closed.map_or(ImportError::Conflict, |(code, _)| ImportError::Close(code)));
+            }
+            frame = peer.outbound_rx.recv() => {
+                let frame = frame.ok_or(ImportError::Conflict)?;
+                if let Some(snapshot) = snapshot_frame(&frame) {
+                    return Ok(snapshot);
+                }
+                if frame.starts_with(&[MSG_AUTH_STATUS, 0])
+                    && serde_json::from_slice::<AuthStatusPayload>(&frame[2..])
+                    .is_ok_and(|status| status.error_code.is_some())
+                {
+                    return Err(ImportError::Conflict);
+                }
+            }
+        }
+    }
+}
+
 enum DownloadError {
     Server(ServerError),
     TooLarge,
     Busy,
+    CommentsTooLarge,
 }
 
 impl From<ServerError> for DownloadError {
@@ -147,7 +424,7 @@ async fn build_download(
         None
     };
     let document = match room_snapshot(state, ctx, doc.id, &access).await? {
-        Some(snapshot) => tokio::task::spawn_blocking(move || from_snapshot(&snapshot))
+        Some((_, snapshot)) => tokio::task::spawn_blocking(move || from_snapshot(&snapshot))
             .await
             .map_err(join_error)??,
         None => {
@@ -184,6 +461,19 @@ async fn build_download(
         }
     };
 
+    let threads = if matches!(format, Format::Critic | Format::Zip) {
+        state
+            .store
+            .export_comment_threads(doc.id, MAX_ZIP_BYTES as usize)
+            .await?
+            .ok_or(if matches!(format, Format::Zip) {
+                DownloadError::TooLarge
+            } else {
+                DownloadError::CommentsTooLarge
+            })?
+    } else {
+        Vec::new()
+    };
     let slug = safe_filename(&doc.slug);
     let (filename, mime, length, body) = if let Some(permit) = permit {
         let attachments = state
@@ -193,14 +483,9 @@ async fn build_download(
         if attachments.len() as i64 > MAX_ATTACHMENTS {
             return Err(DownloadError::TooLarge);
         }
-        let threads = state
-            .store
-            .export_comment_threads(doc.id, MAX_ZIP_BYTES as usize)
-            .await?
-            .ok_or(DownloadError::TooLarge)?;
         let data_dir = state.config.storage_data_dir();
         let (zip, permit) = tokio::task::spawn_blocking(move || {
-            let entries = bundle_documents(&document)?
+            let entries = bundle_documents(&document, &threads)?
                 .into_iter()
                 .chain([("threads.json", Zip::encode_json(&threads)?)]);
             Ok::<_, DownloadError>((Zip::prepare(entries, attachments, &data_dir)?, permit))
@@ -215,15 +500,17 @@ async fn build_download(
             zip_body(zip, permit),
         )
     } else {
-        let (mode, suffix) = if matches!(format, Format::Critic) {
-            (MarkdownExportMode::CriticMarkup, ".critic.md")
+        let suffix = if matches!(format, Format::Critic) {
+            ".critic.md"
         } else {
-            (MarkdownExportMode::AcceptedBaseline, ".md")
+            ".md"
         };
         let markdown = tokio::task::spawn_blocking(move || {
-            project_markdown(&document, mode)
-                .map(|projection| projection.markdown)
-                .map_err(ServerError::from)
+            if matches!(format, Format::Critic) {
+                critic_markdown(&document, &threads)
+            } else {
+                Ok(project_markdown(&document, MarkdownExportMode::AcceptedBaseline)?.markdown)
+            }
         })
         .await
         .map_err(join_error)??;
@@ -285,15 +572,8 @@ fn join_error(err: tokio::task::JoinError) -> ServerError {
     ServerError::Storage(format!("prepare document export: {err}"))
 }
 
-async fn room_snapshot(
-    state: &AppState,
-    ctx: &RequestContext,
-    doc_id: Uuid,
-    access: &EffectiveDocAccess,
-) -> Result<Option<Vec<u8>>, ServerError> {
-    // An empty version vector asks the actor for a complete snapshot, including buffered edits.
-    // If the room is unloaded, joining it replays the persisted snapshot and WAL first.
-    let identity = PeerIdentity {
+fn peer_identity(ctx: &RequestContext, access: &EffectiveDocAccess, role: Role) -> PeerIdentity {
+    PeerIdentity {
         user_id: access.user.as_ref().map(|user| user.id),
         link_id: access.link_id,
         grant_token_hash: access.grant_token_hash.clone(),
@@ -305,26 +585,37 @@ async fn room_snapshot(
         display_name: access.display_name.clone(),
         avatar_url: access.avatar_url.clone(),
         color_index: access.color_index,
-        role: Role::View,
+        role,
         ip_addr: ctx.ip_addr.clone(),
         user_agent: ctx.user_agent.clone(),
         dev_open_access: access.dev_open_access,
-    };
+    }
+}
+
+async fn room_snapshot(
+    state: &AppState,
+    ctx: &RequestContext,
+    doc_id: Uuid,
+    access: &EffectiveDocAccess,
+) -> Result<Option<(u64, Vec<u8>)>, ServerError> {
+    let identity = peer_identity(ctx, access, Role::View);
     let hub = state.room_hub.clone();
     // Keep the temporary peer's cleanup running even if the HTTP client disconnects.
     tokio::spawn(async move {
         let (room, mut peer) =
-            match tokio::time::timeout(Duration::from_secs(10), hub.join_room(doc_id, identity))
-                .await
-            {
+            match tokio::time::timeout(ROOM_TIMEOUT, hub.join_room(doc_id, identity)).await {
                 Ok(Ok(joined)) => joined,
                 Ok(Err(ServerError::Protocol(_))) | Err(_) => return Ok(None),
                 Ok(Err(err)) => return Err(err),
             };
-        let result = tokio::time::timeout(Duration::from_secs(10), async {
-            let request = encode_sync_step1(0, 0, false, &VersionVector::default().encode());
-            room.handle_inbound(peer.conn_id, request).await;
-            receive_snapshot(&mut peer).await
+        let result = tokio::time::timeout(ROOM_TIMEOUT, async {
+            request_snapshot(&room, peer.conn_id).await;
+            while let Some(frame) = peer.outbound_rx.recv().await {
+                if let Some(snapshot) = snapshot_frame(&frame) {
+                    return Some(snapshot);
+                }
+            }
+            None
         })
         .await;
         let conn_id = peer.conn_id;
@@ -336,17 +627,23 @@ async fn room_snapshot(
     .map_err(join_error)?
 }
 
-async fn receive_snapshot(peer: &mut RegisteredPeer) -> Option<Vec<u8>> {
-    while let Some(frame) = peer.outbound_rx.recv().await {
-        if frame.starts_with(&[MSG_SYNC, SYNC_FULL_RESET]) {
-            if let Some(snapshot) = frame.get(18..) {
-                return Some(snapshot.to_vec());
-            }
-        } else if let Ok(InboundWireFrame::SyncStep2 { loro_bytes, .. }) =
-            decode_inbound_frame(&frame)
-        {
-            return Some(loro_bytes.to_vec());
-        }
+async fn request_snapshot(room: &DocRoomHandle, conn_id: u64) {
+    // An empty version vector requests the whole snapshot, including buffered edits.
+    let request = encode_sync_step1(0, 0, false, &VersionVector::default().encode());
+    room.handle_inbound(conn_id, request).await;
+}
+
+fn snapshot_frame(frame: &[u8]) -> Option<(u64, Vec<u8>)> {
+    if frame.starts_with(&[MSG_SYNC, SYNC_FULL_RESET]) {
+        let epoch = u64::from_be_bytes(frame.get(2..10)?.try_into().ok()?);
+        return Some((epoch, frame.get(18..)?.to_vec()));
+    }
+    if let Ok(InboundWireFrame::SyncStep2 {
+        snapshot_epoch,
+        loro_bytes,
+    }) = decode_inbound_frame(frame)
+    {
+        return Some((snapshot_epoch, loro_bytes.to_vec()));
     }
     None
 }

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{ArchiveResult, TarWriter};
-use crate::export::{bundle_documents, persisted_doc, safe_filename, threads_json};
+use crate::export::{bundle_documents, persisted_doc, safe_filename};
 use crate::store::NewAuditLog;
 use crate::DbStore;
 
@@ -28,12 +28,13 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
             };
             let folder = format!("{}-{}", safe_filename(&doc.slug), id);
             let document = persisted_doc(store, id).await?;
-            for (name, data) in bundle_documents(&document)? {
+            let threads = store.list_comments(id, None).await?.comments;
+            for (name, data) in bundle_documents(&document, &threads)? {
                 tar.append_bytes(&format!("{folder}/{name}"), &data)?;
             }
             tar.append_bytes(
                 &format!("{folder}/threads.json"),
-                &threads_json(store, id).await?,
+                &serde_json::to_vec(&threads)?,
             )?;
             tar.append_bytes(
                 &format!("{folder}/metadata.json"),

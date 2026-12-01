@@ -266,6 +266,10 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         )
         .route("/api/v1/attachments/{id}", get(attachments::download))
         .route("/api/v1/docs/{id}/export", get(export::download))
+        .route(
+            "/api/v1/docs/{id}/import-markdown",
+            post(export::import_markdown).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
         .fallback(spa_static_handler)
         .layer(middleware::from_fn_with_state(

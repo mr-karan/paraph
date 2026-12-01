@@ -2343,3 +2343,382 @@ export class DocCollabClient {
     }
   }
 }
+
+export type MarkdownImportMode = "edit" | "suggest";
+export type DocExportFormat = "md" | "critic" | "zip";
+export type MarkdownDiffStats = ReturnType<LoroDoc["applyRawMarkdownEdit"]>;
+
+export interface UploadedAttachment {
+  id: string;
+  url: string;
+  sha256Hex: string;
+  mimeType: string;
+  byteSize: number;
+  originalFilename: string;
+}
+
+function docResource(docId: string, resource: string): string {
+  return `/api/v1/docs/${encodeURIComponent(docId)}/${resource}`;
+}
+
+function responseRecord(raw: unknown, context: string): Record<string, unknown> {
+  if (!isRecord(raw)) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", `Invalid ${context}`);
+  }
+  return raw;
+}
+
+const imageMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+export function isUploadableImage(file: File): boolean {
+  return imageMimeTypes.has(file.type);
+}
+
+export async function uploadAttachment(docId: string, file: File): Promise<UploadedAttachment> {
+  if (!isUploadableImage(file)) {
+    throw new ApiClientError(415, "UNSUPPORTED_MEDIA_TYPE", "Choose a PNG, JPEG, WebP, or GIF image");
+  }
+  const filename = new TextEncoder().encode(file.name || "image");
+  if (filename.length > 255 || /[\x00-\x1f\x7f]/u.test(file.name)) {
+    throw new ApiClientError(400, "INVALID_FILENAME", "Choose an image with a valid filename");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(docResource(docId, "attachments"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": file.type,
+        "X-Filename": String.fromCharCode(...filename),
+      },
+      body: file,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ApiClientError(0, "NETWORK_ERROR", `Network error: ${detail}`);
+  }
+
+  const raw: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw parseApiError(raw, response.status);
+  const context = "attachment response";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    url: expectString(data, "url", context),
+    sha256Hex: expectString(data, "sha256Hex", context),
+    mimeType: expectString(data, "mimeType", context),
+    byteSize: expectNumber(data, "byteSize", context),
+    originalFilename: expectString(data, "originalFilename", context),
+  };
+}
+
+export function exportDocUrl(docId: string, format: DocExportFormat): string {
+  return `${docResource(docId, "export")}?format=${format}`;
+}
+
+export function downloadDocExport(docId: string, format: DocExportFormat): void {
+  const link = document.createElement("a");
+  link.href = exportDocUrl(docId, format);
+  link.download = "";
+  link.click();
+}
+
+export function importMarkdownRevision(
+  docId: string,
+  markdown: string,
+  mode: MarkdownImportMode,
+): Promise<MarkdownDiffStats> {
+  return requestEnvelope(docResource(docId, "import-markdown"), {
+    method: "POST",
+    body: JSON.stringify({ markdown, mode }),
+  }, (raw) => {
+    const context = "Markdown import response";
+    const stats = responseRecord(raw, context);
+    return {
+      blocksUnchanged: expectNumber(stats, "blocksUnchanged", context),
+      blocksModified: expectNumber(stats, "blocksModified", context),
+      blocksInserted: expectNumber(stats, "blocksInserted", context),
+      blocksDeleted: expectNumber(stats, "blocksDeleted", context),
+      supersededSuggestionIds: expectStringArray(stats, "supersededSuggestionIds", context),
+    };
+  });
+}
+
+export type VersionKind = "auto" | "manual" | "approval" | "restore" | "import";
+export type ReviewStatus = Exclude<DocStatusFilter, "all" | "trash">;
+export type ApprovalDecision = "approved" | "changes_requested";
+
+export interface VersionAuthor {
+  blockIndex: number | null;
+  blockId: string | null;
+  actorKey: string;
+  name: string;
+  colorIndex: number;
+}
+
+export interface VersionSummary {
+  id: string;
+  versionNum: number;
+  label: string | null;
+  kind: VersionKind;
+  snapshotEpoch: number;
+  authorsSummary: VersionAuthor[];
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface VersionNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: VersionNode[];
+  text?: string;
+  marks?: { type: string; attrs?: Record<string, unknown> }[];
+}
+
+export interface VersionDetail extends VersionSummary {
+  pmJson: VersionNode;
+  markdown: string;
+}
+
+export interface DiffAuthor {
+  blockIndex: number;
+  side: "old" | "new";
+  authorId: string;
+  authorName: string;
+}
+
+export interface DiffSegment {
+  op: "equal" | "insert" | "delete";
+  text: string;
+  author: DiffAuthor | null;
+}
+
+export interface DiffBlock {
+  oldIndex: number | null;
+  newIndex: number | null;
+  oldBlock: VersionNode | null;
+  newBlock: VersionNode | null;
+  segments: DiffSegment[];
+  typeChanged: boolean;
+  attrsChanged: boolean;
+}
+
+export interface ApprovalReviewer {
+  id: string;
+  reviewerId: string;
+  reviewerName: string;
+  colorIndex: number;
+  requestedBy: string;
+  status: "pending" | ApprovalDecision;
+  versionId: string | null;
+  note: string | null;
+  requestedAt: string;
+  decidedAt: string | null;
+}
+
+export type ApprovalFreshness = { status: "fresh" } | { status: "outdated"; editCount: number };
+
+export interface ApprovalReport {
+  reviewers: ApprovalReviewer[];
+  reviewStatus: ReviewStatus;
+  freshness: ApprovalFreshness | null;
+}
+
+function parseList<T>(raw: unknown, context: string, parseItem: (raw: unknown) => T): T[] {
+  if (!Array.isArray(raw)) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", `Invalid ${context}: expected an array`);
+  }
+  return raw.map(parseItem);
+}
+
+function expectChoice<const T extends string>(
+  data: Record<string, unknown>,
+  field: string,
+  context: string,
+  choices: readonly T[],
+): T {
+  const value = choices.find((choice) => choice === data[field]);
+  if (value === undefined) {
+    throw new ApiClientError(502, "INVALID_RESPONSE", `Invalid ${context}: unexpected '${field}'`);
+  }
+  return value;
+}
+
+function parseVersionAuthor(raw: unknown): VersionAuthor {
+  const context = "version author";
+  const data = responseRecord(raw, context);
+  return {
+    blockIndex: expectNullableNumber(data, "blockIndex", context),
+    blockId: expectNullableString(data, "blockId", context),
+    actorKey: expectString(data, "actorKey", context),
+    name: expectString(data, "name", context),
+    colorIndex: expectNumber(data, "colorIndex", context),
+  };
+}
+
+function parseVersionSummary(raw: unknown): VersionSummary {
+  const context = "version summary";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    versionNum: expectNumber(data, "versionNum", context),
+    label: expectNullableString(data, "label", context),
+    kind: expectChoice(data, "kind", context, ["auto", "manual", "approval", "restore", "import"]),
+    snapshotEpoch: expectNumber(data, "snapshotEpoch", context),
+    authorsSummary: parseList(data["authorsSummary"], "version authors", parseVersionAuthor),
+    createdBy: expectNullableString(data, "createdBy", context),
+    createdAt: expectString(data, "createdAt", context),
+  };
+}
+
+function parseVersionNode(raw: unknown): VersionNode {
+  const context = "ProseMirror node";
+  const data = responseRecord(raw, context);
+  const node: VersionNode = { type: expectString(data, "type", context) };
+  if (data["attrs"] != null) node.attrs = responseRecord(data["attrs"], "node attributes");
+  if (data["text"] != null) node.text = expectString(data, "text", context);
+  if (data["content"] != null) node.content = parseList(data["content"], "node content", parseVersionNode);
+  if (data["marks"] != null) {
+    node.marks = parseList(data["marks"], "node marks", (raw) => {
+      const mark = responseRecord(raw, "node mark");
+      return {
+        type: expectString(mark, "type", "node mark"),
+        ...(mark["attrs"] == null ? {} : { attrs: responseRecord(mark["attrs"], "mark attributes") }),
+      };
+    });
+  }
+  return node;
+}
+
+function parseVersionDetail(raw: unknown): VersionDetail {
+  const context = "version detail";
+  const data = responseRecord(raw, context);
+  return {
+    ...parseVersionSummary(data),
+    pmJson: parseVersionNode(data["pmJson"]),
+    markdown: expectString(data, "markdown", context),
+  };
+}
+
+function parseDiffAuthor(raw: unknown): DiffAuthor {
+  const context = "diff author";
+  const data = responseRecord(raw, context);
+  return {
+    blockIndex: expectNumber(data, "blockIndex", context),
+    side: expectChoice(data, "side", context, ["old", "new"]),
+    authorId: expectString(data, "authorId", context),
+    authorName: expectString(data, "authorName", context),
+  };
+}
+
+function parseDiffSegment(raw: unknown): DiffSegment {
+  const context = "diff segment";
+  const data = responseRecord(raw, context);
+  return {
+    op: expectChoice(data, "op", context, ["equal", "insert", "delete"]),
+    text: expectString(data, "text", context),
+    author: data["author"] === null ? null : parseDiffAuthor(data["author"]),
+  };
+}
+
+function parseDiff(raw: unknown): DiffBlock[] {
+  const context = "diff block";
+  return parseList(raw, "version diff", (raw) => {
+    const data = responseRecord(raw, context);
+    return {
+      oldIndex: expectNullableNumber(data, "oldIndex", context),
+      newIndex: expectNullableNumber(data, "newIndex", context),
+      oldBlock: data["oldBlock"] === null ? null : parseVersionNode(data["oldBlock"]),
+      newBlock: data["newBlock"] === null ? null : parseVersionNode(data["newBlock"]),
+      segments: parseList(data["segments"], "diff segments", parseDiffSegment),
+      typeChanged: expectBoolean(data, "typeChanged", context),
+      attrsChanged: expectBoolean(data, "attrsChanged", context),
+    };
+  });
+}
+
+function parseReviewer(raw: unknown): ApprovalReviewer {
+  const context = "approval reviewer";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    reviewerId: expectString(data, "reviewerId", context),
+    reviewerName: expectString(data, "reviewerName", context),
+    colorIndex: expectNumber(data, "colorIndex", context),
+    requestedBy: expectString(data, "requestedBy", context),
+    status: expectChoice(data, "status", context, ["pending", "approved", "changes_requested"]),
+    versionId: expectNullableString(data, "versionId", context),
+    note: expectNullableString(data, "note", context),
+    requestedAt: expectString(data, "requestedAt", context),
+    decidedAt: expectNullableString(data, "decidedAt", context),
+  };
+}
+
+function parseApprovalFreshness(raw: unknown): ApprovalFreshness | null {
+  if (raw === null) return null;
+  const context = "approval freshness";
+  const freshness = responseRecord(raw, context);
+  const status = expectChoice(freshness, "status", context, ["fresh", "outdated"]);
+  return status === "fresh" ? { status } : { status, editCount: expectNumber(freshness, "editCount", context) };
+}
+
+function parseApprovalReport(raw: unknown): ApprovalReport {
+  const context = "approval report";
+  const data = responseRecord(raw, context);
+  return {
+    reviewers: parseList(data["reviewers"], "approval reviewers", parseReviewer),
+    reviewStatus: expectChoice(data, "reviewStatus", context, [
+      "draft", "in_review", "approved", "approved_outdated", "changes_requested",
+    ]),
+    freshness: parseApprovalFreshness(data["freshness"]),
+  };
+}
+
+export function listVersions(docId: string, before?: number): Promise<VersionSummary[]> {
+  const query = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
+  return requestEnvelope(docResource(docId, `versions${query}`), { method: "GET" },
+    (raw) => parseList(raw, "version list", parseVersionSummary));
+}
+
+export function createVersion(docId: string, label: string): Promise<VersionSummary> {
+  return requestEnvelope(docResource(docId, "versions"), {
+    method: "POST", body: JSON.stringify({ label }),
+  }, parseVersionSummary);
+}
+
+export function getVersion(docId: string, versionId: string): Promise<VersionDetail> {
+  return requestEnvelope(docResource(docId, `versions/${encodeURIComponent(versionId)}`),
+    { method: "GET" }, parseVersionDetail);
+}
+
+export function getVersionDiff(docId: string, versionId: string, compareTo = "current"): Promise<DiffBlock[]> {
+  const path = `versions/${encodeURIComponent(versionId)}/diff?compareTo=${encodeURIComponent(compareTo)}`;
+  return requestEnvelope(docResource(docId, path), { method: "GET" }, parseDiff);
+}
+
+export function restoreVersion(docId: string, versionId: string): Promise<VersionSummary> {
+  return requestEnvelope(docResource(docId, `versions/${encodeURIComponent(versionId)}/restore`),
+    { method: "POST" }, parseVersionSummary);
+}
+
+export function requestReview(docId: string, reviewerIds: string[]): Promise<ApprovalReport> {
+  return requestEnvelope(docResource(docId, "review-request"), {
+    method: "POST", body: JSON.stringify({ reviewerIds }),
+  }, parseApprovalReport);
+}
+
+export function submitApproval(docId: string, status: ApprovalDecision, note?: string): Promise<ApprovalReport> {
+  return requestEnvelope(docResource(docId, "approvals"), {
+    method: "POST", body: JSON.stringify({ status, note }),
+  }, parseApprovalReport);
+}
+
+export function listApprovals(docId: string): Promise<ApprovalReport> {
+  return requestEnvelope(docResource(docId, "approvals"), { method: "GET" }, parseApprovalReport);
+}
+
+export function getApprovalDiff(docId: string): Promise<DiffBlock[]> {
+  return requestEnvelope(docResource(docId, "approvals/diff"), { method: "GET" }, parseDiff);
+}
