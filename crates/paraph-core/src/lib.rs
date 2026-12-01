@@ -1,14 +1,30 @@
+pub mod approval;
 pub mod error;
 pub mod markdown;
+pub mod markdown_diff;
+pub mod resolution;
 pub mod schema;
 pub mod suggest;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+pub use approval::{
+    check_approval_staleness, compute_frontiers_attestation_hash, diff_prosemirror_versions,
+    ApprovalFreshness, AuthorAttribution, DiffBlock, DiffOp, DiffSegment, DiffSide,
+};
 pub use error::{CoreError, SchemaError, SuggestViolation};
 pub use markdown::{
-    project_markdown, project_markdown_and_summary, MarkdownExportMode, ProjectedMarkdown,
+    project_markdown, project_markdown_and_summary, project_markdown_with_comments, LineBadge,
+    LineBadgeKind, MarkdownExportMode, ProjectedMarkdown, ResolvedCommentSpan,
+};
+pub use markdown_diff::{
+    apply_raw_markdown_edit, parse_markdown_to_blocks, MarkdownDiffStats, WriteMode,
+};
+pub use resolution::{
+    accept_all_suggestions, accept_suggestion, extract_open_suggestions, reject_all_suggestions,
+    reject_suggestion, BulkResolutionOutcome, ResolutionOutcome, SkippedResolution, SuggestionKind,
+    SuggestionSummary,
 };
 pub use schema::{
     configure_loro_styles, export_prosemirror_json, import_prosemirror_json, init_empty_doc,
@@ -17,7 +33,9 @@ pub use schema::{
     ROOT_DOC_KEY,
 };
 pub use suggest::{
-    build_suggest_format_edit, build_suggest_format_edit_utf16, build_suggest_text_edit,
+    build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_format_edit,
+    build_suggest_format_edit_utf16, build_suggest_insert_blocks, build_suggest_join_blocks,
+    build_suggest_split_paragraph, build_suggest_split_paragraph_utf16, build_suggest_text_edit,
     build_suggest_text_edit_utf16, unicode_offset_to_utf16, utf16_offset_to_unicode,
     validate_suggest_update, validate_suggest_update_with_size_hint, withdraw_own_suggestion,
     FormatOp, SuggestCoalesceContext, SuggestOpResult, ValidatedSuggestDelta,

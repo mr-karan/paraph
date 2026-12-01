@@ -1,10 +1,14 @@
-use loro::{Container, LoroDoc, LoroList, LoroMap, LoroText, LoroValue, ValueOrContainer};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use loro::{
+    Container, ContainerTrait, LoroDoc, LoroList, LoroMap, LoroText, LoroValue, ValueOrContainer,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::schema::{
-    read_node_name, summarize_doc_validated, validate_doc_schema, DocSummary, ATTRIBUTES_KEY,
-    CHILDREN_KEY, ROOT_DOC_KEY,
+    block_op, block_suggestion, read_node_name, summarize_doc_validated, validate_doc_schema,
+    BlockOp, DocSummary, ATTRIBUTES_KEY, CHILDREN_KEY, ROOT_DOC_KEY,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +22,100 @@ pub enum MarkdownExportMode {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectedMarkdown {
     pub markdown: String,
+    #[serde(default)]
+    pub line_badges: Vec<LineBadge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolvedCommentSpan {
+    pub comment_id: String,
+    pub container_id: String,
+    pub start_utf16: usize,
+    pub end_utf16: usize,
+    pub author_name: String,
+    pub body_preview: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineBadgeKind {
+    Comment,
+    Suggestion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineBadge {
+    pub line: usize,
+    pub kind: LineBadgeKind,
+    pub count: usize,
+}
+
+#[derive(Default)]
+struct Review<'a> {
+    comments: &'a [ResolvedCommentSpan],
+    by_container: HashMap<&'a str, Vec<usize>>,
+    badges: bool,
+}
+
+#[derive(Default)]
+struct Rendered {
+    text: String,
+    events: Vec<(usize, LineBadgeKind, String)>,
+    breaks: usize,
+}
+
+impl Rendered {
+    fn plain(text: String) -> Self {
+        Self {
+            breaks: line_breaks(&text),
+            text,
+            events: Vec::new(),
+        }
+    }
+
+    fn push_str(&mut self, text: &str) {
+        self.breaks += line_breaks(text);
+        self.text.push_str(text);
+    }
+
+    fn append(&mut self, rendered: Self) {
+        self.events.extend(
+            rendered
+                .events
+                .into_iter()
+                .map(|(line, kind, id)| (line + self.breaks, kind, id)),
+        );
+        self.push_str(&rendered.text);
+    }
+
+    fn replace_text(&mut self, text: String) {
+        self.breaks = line_breaks(&text);
+        self.text = text;
+    }
+
+    fn collapse_lines(&mut self, replacement: &str) {
+        for (line, _, _) in &mut self.events {
+            *line = 0;
+        }
+        self.replace_text(self.text.replace('\n', replacement));
+    }
+
+    fn join(items: impl IntoIterator<Item = Self>, separator: &str) -> Self {
+        let mut result = Self::default();
+        for (i, item) in items.into_iter().enumerate() {
+            if i > 0 {
+                result.push_str(separator);
+            }
+            result.append(item);
+        }
+        result
+    }
+}
+
+fn line_breaks(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count()
 }
 
 /// Projects the canonical `"doc"` container tree to lossless CommonMark + GFM Markdown.
@@ -26,7 +124,7 @@ pub fn project_markdown(
     mode: MarkdownExportMode,
 ) -> Result<ProjectedMarkdown, CoreError> {
     validate_doc_schema(doc)?;
-    project_markdown_validated(doc, mode)
+    project_markdown_validated(doc, mode, &Review::default())
 }
 
 /// Validates schema once and projects both Markdown and structural `DocSummary`.
@@ -35,48 +133,82 @@ pub fn project_markdown_and_summary(
     mode: MarkdownExportMode,
 ) -> Result<(ProjectedMarkdown, DocSummary), CoreError> {
     validate_doc_schema(doc)?;
-    let projected = project_markdown_validated(doc, mode)?;
+    let projected = project_markdown_validated(doc, mode, &Review::default())?;
     let summary = summarize_doc_validated(doc);
     Ok((projected, summary))
+}
+
+pub fn project_markdown_with_comments(
+    doc: &LoroDoc,
+    mode: MarkdownExportMode,
+    open_comments: &[ResolvedCommentSpan],
+) -> Result<ProjectedMarkdown, CoreError> {
+    validate_doc_schema(doc)?;
+    let mut review = Review {
+        comments: open_comments,
+        badges: true,
+        ..Review::default()
+    };
+    for (index, comment) in open_comments.iter().enumerate() {
+        if comment.start_utf16 < comment.end_utf16 {
+            review
+                .by_container
+                .entry(&comment.container_id)
+                .or_default()
+                .push(index);
+        }
+    }
+    project_markdown_validated(doc, mode, &review)
 }
 
 fn project_markdown_validated(
     doc: &LoroDoc,
     mode: MarkdownExportMode,
+    review: &Review<'_>,
 ) -> Result<ProjectedMarkdown, CoreError> {
     let root = doc.get_map(ROOT_DOC_KEY);
-    let blocks: Vec<String> = if let Some(ValueOrContainer::Container(Container::List(children))) =
-        root.get(CHILDREN_KEY)
-    {
-        render_blocks_in_list(&children, mode, false)?
+    let blocks = render_child_blocks(&root, mode, false, review)?;
+    let rendered = Rendered::join(blocks, "\n\n");
+    let mut badges = BTreeMap::<_, BTreeSet<_>>::new();
+    for (line, kind, id) in rendered.events {
+        badges
+            .entry((1 + line.min(rendered.breaks), kind))
+            .or_default()
+            .insert(id);
+    }
+    Ok(ProjectedMarkdown {
+        markdown: rendered.text,
+        line_badges: badges
             .into_iter()
-            .map(|(_, content)| content)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    // An initialized empty doc contains a single empty paragraph; project cleanly to "".
-    let markdown = if blocks.len() == 1 && blocks[0].is_empty() {
-        String::new()
-    } else {
-        blocks.join("\n\n")
-    };
-
-    Ok(ProjectedMarkdown { markdown })
+            .map(|((line, kind), ids)| LineBadge {
+                line,
+                kind,
+                count: ids.len(),
+            })
+            .collect(),
+    })
 }
 
-fn suggestion_block_op(map: &LoroMap) -> Option<String> {
-    let Some(ValueOrContainer::Container(Container::Map(attrs))) = map.get(ATTRIBUTES_KEY) else {
-        return None;
-    };
-    let Some(ValueOrContainer::Value(LoroValue::Map(sb))) = attrs.get("suggestionBlock") else {
-        return None;
-    };
-    match sb.get("op") {
-        Some(LoroValue::String(op)) => Some(op.to_string()),
-        _ => None,
+fn annotate_block(map: &LoroMap, rendered: &mut Rendered, review: &Review<'_>) {
+    if !review.badges {
+        return;
     }
+    let Some(ValueOrContainer::Container(Container::Map(attrs))) = map.get(ATTRIBUTES_KEY) else {
+        return;
+    };
+    let Some(ValueOrContainer::Value(LoroValue::Map(suggestion))) = attrs.get("suggestionBlock")
+    else {
+        return;
+    };
+    if let Some(LoroValue::String(id)) = suggestion.get("id") {
+        rendered
+            .events
+            .push((0, LineBadgeKind::Suggestion, id.to_string()));
+    }
+}
+
+fn suggestion_block_op(map: &LoroMap) -> Option<BlockOp> {
+    block_suggestion(map).as_ref().and_then(block_op)
 }
 
 fn read_attr_string(map: &LoroMap, key: &str) -> Option<String> {
@@ -114,51 +246,47 @@ fn render_block(
     map: &LoroMap,
     mode: MarkdownExportMode,
     in_table_cell: bool,
-) -> Result<Option<String>, CoreError> {
+    review: &Review<'_>,
+) -> Result<Option<Rendered>, CoreError> {
     let block_op = suggestion_block_op(map);
-    if mode == MarkdownExportMode::AcceptedBaseline && block_op.as_deref() == Some("insert") {
+    if mode == MarkdownExportMode::AcceptedBaseline && block_op.is_some_and(BlockOp::is_insertion) {
         return Ok(None);
     }
 
     let node_name = read_node_name(map)?;
-    let rendered = match node_name.as_str() {
-        "paragraph" => {
-            let inline = render_inline_children(map, mode, in_table_cell)?;
+    let mut rendered = match node_name.as_str() {
+        "paragraph" | "heading" => {
+            let (mut inline, had_source_content) =
+                render_inline_children(map, mode, in_table_cell, review)?;
             if mode == MarkdownExportMode::AcceptedBaseline
-                && inline.had_source_content
+                && had_source_content
                 && inline.text.is_empty()
             {
-                return Ok(None);
+                return Ok(review.badges.then_some(inline));
             }
-            if in_table_cell {
-                inline.text
-            } else {
-                escape_line_leading_syntax(&inline.text)
+            if node_name == "heading" {
+                let level = read_attr_i64(map, "level").unwrap_or(1).clamp(1, 6) as usize;
+                let hashes = "#".repeat(level);
+                inline.collapse_lines(" ");
+                let text = inline.text.trim_end();
+                inline.replace_text(if text.is_empty() {
+                    hashes
+                } else {
+                    format!("{hashes} {text}")
+                });
+            } else if !in_table_cell {
+                inline.replace_text(escape_line_leading_syntax(&inline.text));
             }
-        }
-        "heading" => {
-            let level = read_attr_i64(map, "level").unwrap_or(1).clamp(1, 6) as usize;
-            let hashes = "#".repeat(level);
-            let inline = render_inline_children(map, mode, in_table_cell)?;
-            if mode == MarkdownExportMode::AcceptedBaseline
-                && inline.had_source_content
-                && inline.text.is_empty()
-            {
-                return Ok(None);
-            }
-            let text = inline.text.replace('\n', " ").trim_end().to_owned();
-            if text.is_empty() {
-                hashes
-            } else {
-                format!("{hashes} {text}")
-            }
+            inline
         }
         "blockquote" => {
-            let inner = render_child_blocks(map, mode, in_table_cell)?.join("\n\n");
-            if inner.is_empty() {
-                ">".to_owned()
-            } else {
+            let mut inner = Rendered::join(
+                render_child_blocks(map, mode, in_table_cell, review)?,
+                "\n\n",
+            );
+            inner.replace_text(
                 inner
+                    .text
                     .split('\n')
                     .map(|line| {
                         if line.is_empty() {
@@ -168,57 +296,42 @@ fn render_block(
                         }
                     })
                     .collect::<Vec<_>>()
-                    .join("\n")
-            }
+                    .join("\n"),
+            );
+            inner
         }
-        "bulletList" => render_list(map, ListKind::Bullet, mode)?,
+        "bulletList" => render_list(map, ListKind::Bullet, mode, review)?,
         "orderedList" => {
             let start = read_attr_i64(map, "start").unwrap_or(1).max(0) as usize;
-            render_list(map, ListKind::Ordered(start), mode)?
+            render_list(map, ListKind::Ordered(start), mode, review)?
         }
-        "taskList" => render_list(map, ListKind::Task, mode)?,
-        "codeBlock" => match render_code_block(map, mode) {
+        "taskList" => render_list(map, ListKind::Task, mode, review)?,
+        "codeBlock" => match render_code_block(map, mode, review) {
             Some(code) => code,
             None => return Ok(None),
         },
-        "table" => render_table(map, mode)?,
-        "horizontalRule" => "---".to_owned(),
-        "listItem" => render_list_item(map, "- ", 2, mode)?,
-        "taskItem" => {
-            let checked = read_attr_bool(map, "checked").unwrap_or(false);
-            let prefix = if checked { "- [x] " } else { "- [ ] " };
-            render_list_item(map, prefix, 2, mode)?
-        }
-        _ => String::new(),
+        "table" => render_table(map, mode, review)?,
+        "horizontalRule" => Rendered::plain("---".to_owned()),
+        _ => Rendered::default(),
     };
 
-    let rendered = if mode == MarkdownExportMode::CriticMarkup {
-        match block_op.as_deref() {
-            Some("delete")
-                if !rendered.is_empty() && !is_fully_wrapped_by(&rendered, "{--", "--}") =>
-            {
-                format!("{{--{rendered}--}}")
-            }
-            Some("insert")
-                if !rendered.is_empty() && !is_fully_wrapped_by(&rendered, "{++", "++}") =>
-            {
-                format!("{{++{rendered}++}}")
-            }
-            _ => rendered,
-        }
-    } else {
-        rendered
-    };
-
+    render_block_critic(&mut rendered, block_op, mode);
+    annotate_block(map, &mut rendered, review);
     Ok(Some(rendered))
 }
 
-fn render_blocks_in_list(
-    children: &LoroList,
-    mode: MarkdownExportMode,
-    in_table_cell: bool,
-) -> Result<Vec<(String, String)>, CoreError> {
-    render_blocks_in_list_from(children, 0, mode, in_table_cell)
+fn render_block_critic(rendered: &mut Rendered, op: Option<BlockOp>, mode: MarkdownExportMode) {
+    if mode != MarkdownExportMode::CriticMarkup || rendered.text.is_empty() {
+        return;
+    }
+    let (open, close) = match op {
+        Some(BlockOp::Delete) => ("{--", "--}"),
+        Some(BlockOp::Insert) => ("{++", "++}"),
+        _ => return,
+    };
+    if !is_fully_wrapped_by(&rendered.text, open, close) {
+        rendered.replace_text(format!("{open}{}{close}", rendered.text));
+    }
 }
 
 fn render_blocks_in_list_from(
@@ -226,47 +339,41 @@ fn render_blocks_in_list_from(
     start_idx: usize,
     mode: MarkdownExportMode,
     in_table_cell: bool,
-) -> Result<Vec<(String, String)>, CoreError> {
-    let mut out: Vec<(String, String)> = Vec::new();
+    review: &Review<'_>,
+) -> Result<Vec<(String, Rendered)>, CoreError> {
+    let mut out: Vec<(String, Rendered)> = Vec::new();
     for idx in start_idx..children.len() {
         let Some(ValueOrContainer::Container(Container::Map(child_map))) = children.get(idx) else {
             continue;
         };
         let node_name = read_node_name(&child_map)?;
-        if mode == MarkdownExportMode::AcceptedBaseline
-            && suggestion_block_op(&child_map).as_deref() == Some("split")
-            && matches!(node_name.as_str(), "paragraph" | "heading")
+        let op = suggestion_block_op(&child_map);
+        let rendered = render_block(&child_map, mode, in_table_cell, review)?;
+        let hidden_inline = rendered
+            .as_ref()
+            .is_some_and(|body| body.text.is_empty() && !body.events.is_empty());
+        if hidden_inline
+            || (review.badges
+                && mode == MarkdownExportMode::AcceptedBaseline
+                && op.is_some_and(BlockOp::is_insertion))
         {
-            if let Some((prev_name, prev_content)) = out.last_mut() {
-                if matches!(prev_name.as_str(), "paragraph" | "heading") {
-                    let inline = render_inline_children(&child_map, mode, in_table_cell)?;
-                    if inline.had_source_content && inline.text.is_empty() {
-                        continue;
-                    }
-                    if prev_name == "heading" {
-                        let split_text = inline.text.replace('\n', " ");
-                        let split_trimmed = split_text.trim_end();
-                        if !split_trimmed.is_empty() {
-                            if prev_content.chars().all(|c| c == '#') {
-                                prev_content.push(' ');
-                            }
-                            prev_content.push_str(split_trimmed);
-                        }
-                    } else {
-                        let appended = if in_table_cell {
-                            inline.text
-                        } else {
-                            escape_subsequent_lines_leading_syntax(&inline.text)
-                        };
-                        prev_content.push_str(&appended);
-                    }
-                    continue;
-                }
+            // Hidden suggestions occupy the end of the preceding visible line.
+            let mut hidden = rendered.unwrap_or_default();
+            if !hidden_inline {
+                annotate_block(&child_map, &mut hidden, review);
             }
-        }
-        if let Some(rendered) = render_block(&child_map, mode, in_table_cell)? {
+            if let Some((_, previous)) = out.last_mut() {
+                previous.append(hidden);
+            } else {
+                out.push((String::new(), hidden));
+            }
+        } else if let Some(rendered) = rendered {
             out.push((node_name, rendered));
         }
+    }
+    if out.first().is_some_and(|(name, _)| name.is_empty()) && out.len() > 1 {
+        let (_, hidden) = out.remove(0);
+        out[0].1.events.extend(hidden.events);
     }
     Ok(out)
 }
@@ -275,14 +382,17 @@ fn render_child_blocks(
     map: &LoroMap,
     mode: MarkdownExportMode,
     in_table_cell: bool,
-) -> Result<Vec<String>, CoreError> {
+    review: &Review<'_>,
+) -> Result<Vec<Rendered>, CoreError> {
     let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) else {
         return Ok(Vec::new());
     };
-    Ok(render_blocks_in_list(&children, mode, in_table_cell)?
-        .into_iter()
-        .map(|(_, content)| content)
-        .collect())
+    Ok(
+        render_blocks_in_list_from(&children, 0, mode, in_table_cell, review)?
+            .into_iter()
+            .map(|(_, content)| content)
+            .collect(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -292,89 +402,46 @@ enum ListKind {
     Task,
 }
 
-fn append_indented_list_block(out: &mut String, node_name: &str, content: &str, indent: &str) {
-    let is_nested_list = matches!(node_name, "bulletList" | "orderedList" | "taskList");
-    if is_nested_list {
-        out.push('\n');
-    } else {
-        out.push_str("\n\n");
-    }
-    for (line_idx, line) in content.split('\n').enumerate() {
-        if line_idx > 0 {
+fn indent_tail(text: &str, first: &str, indent: &str) -> String {
+    let mut out = String::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
             out.push('\n');
         }
-        if !line.is_empty() {
-            out.push_str(indent);
-            out.push_str(line);
-        }
+        let prefix = if index == 0 { first } else { indent };
+        out.push_str(if line.is_empty() {
+            prefix.trim_end()
+        } else {
+            prefix
+        });
+        out.push_str(line);
     }
+    out
 }
 
-fn try_merge_split_list_item(
-    prev_item: &mut String,
-    prev_indent_width: usize,
-    item_children: &LoroList,
-    mode: MarkdownExportMode,
-) -> Result<bool, CoreError> {
-    let indent = " ".repeat(prev_indent_width);
-    for idx in 0..item_children.len() {
-        let Some(ValueOrContainer::Container(Container::Map(child_map))) = item_children.get(idx)
-        else {
-            continue;
-        };
-        if suggestion_block_op(&child_map).as_deref() == Some("insert") {
-            continue;
-        }
-        let node_name = read_node_name(&child_map)?;
-        if !matches!(node_name.as_str(), "paragraph" | "heading") {
-            if render_block(&child_map, mode, false)?.is_none() {
-                continue;
-            }
-            return Ok(false);
-        }
-
-        let inline = render_inline_children(&child_map, mode, false)?;
-        if inline.had_source_content && inline.text.is_empty() {
-            continue;
-        }
-
-        let first_text = if node_name == "heading" {
-            inline.text.replace('\n', " ").trim_end().to_owned()
-        } else {
-            escape_subsequent_lines_leading_syntax(&inline.text)
-        };
-
-        let mut lines = first_text.split('\n');
-        if let Some(first_line) = lines.next() {
-            prev_item.push_str(first_line);
-        }
-        for cont in lines {
-            prev_item.push('\n');
-            if !cont.is_empty() {
-                prev_item.push_str(&indent);
-                prev_item.push_str(cont);
-            }
-        }
-
-        let remaining = render_blocks_in_list_from(item_children, idx + 1, mode, false)?;
-        for (child_name, content) in remaining {
-            append_indented_list_block(prev_item, &child_name, &content, &indent);
-        }
-        return Ok(true);
-    }
-    Ok(false)
+fn append_indented_list_block(
+    out: &mut Rendered,
+    node_name: &str,
+    mut content: Rendered,
+    indent: &str,
+) {
+    let is_nested_list = matches!(node_name, "bulletList" | "orderedList" | "taskList");
+    out.push_str(if is_nested_list { "\n" } else { "\n\n" });
+    content.replace_text(indent_tail(&content.text, indent, indent));
+    out.append(content);
 }
 
 fn render_list(
     map: &LoroMap,
     kind: ListKind,
     mode: MarkdownExportMode,
-) -> Result<String, CoreError> {
+    review: &Review<'_>,
+) -> Result<Rendered, CoreError> {
     let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) else {
-        return Ok(String::new());
+        return Ok(Rendered::default());
     };
-
-    let mut items: Vec<(String, usize)> = Vec::new();
+    let mut items: Vec<(Rendered, usize)> = Vec::new();
+    let mut hidden = Rendered::default();
     let mut ordinal = match kind {
         ListKind::Ordered(start) => start,
         _ => 1,
@@ -385,69 +452,44 @@ fn render_list(
             continue;
         };
         let item_op = suggestion_block_op(&item_map);
-        if mode == MarkdownExportMode::AcceptedBaseline {
-            if item_op.as_deref() == Some("insert") {
-                continue;
+        if mode == MarkdownExportMode::AcceptedBaseline
+            && item_op.is_some_and(BlockOp::is_insertion)
+        {
+            if let Some((previous, _)) = items.last_mut() {
+                let mut annotation = Rendered::default();
+                annotate_block(&item_map, &mut annotation, review);
+                previous.append(annotation);
+            } else {
+                annotate_block(&item_map, &mut hidden, review);
             }
-            if item_op.as_deref() == Some("split") {
-                if let Some((prev_item, prev_indent_width)) = items.last_mut() {
-                    if let Some(ValueOrContainer::Container(Container::List(item_children))) =
-                        item_map.get(CHILDREN_KEY)
-                    {
-                        if try_merge_split_list_item(
-                            prev_item,
-                            *prev_indent_width,
-                            &item_children,
-                            mode,
-                        )? {
-                            continue;
-                        }
-                    }
-                }
-            }
+            continue;
         }
 
         let (marker, indent_width) = match kind {
-            ListKind::Bullet => ("- ".to_owned(), 2usize),
+            ListKind::Bullet => ("- ".to_owned(), 2),
             ListKind::Ordered(_) => {
-                let m = format!("{ordinal}. ");
+                let marker = format!("{ordinal}. ");
                 ordinal += 1;
-                let w = m.len();
-                (m, w)
+                let width = marker.len();
+                (marker, width)
             }
             ListKind::Task => {
                 let checked = read_attr_bool(&item_map, "checked").unwrap_or(false);
-                let m = if checked { "- [x] " } else { "- [ ] " };
-                (m.to_owned(), 2usize)
+                (if checked { "- [x] " } else { "- [ ] " }.to_owned(), 2)
             }
         };
 
-        let mut rendered_item = render_list_item(&item_map, &marker, indent_width, mode)?;
-        if mode == MarkdownExportMode::CriticMarkup {
-            match item_op.as_deref() {
-                Some("delete")
-                    if !rendered_item.is_empty()
-                        && !is_fully_wrapped_by(&rendered_item, "{--", "--}") =>
-                {
-                    rendered_item = format!("{{--{rendered_item}--}}");
-                }
-                Some("insert")
-                    if !rendered_item.is_empty()
-                        && !is_fully_wrapped_by(&rendered_item, "{++", "++}") =>
-                {
-                    rendered_item = format!("{{++{rendered_item}++}}");
-                }
-                _ => {}
-            }
-        }
-        items.push((rendered_item, indent_width));
+        let mut rendered = render_list_item(&item_map, &marker, indent_width, mode, review)?;
+        render_block_critic(&mut rendered, item_op, mode);
+        annotate_block(&item_map, &mut rendered, review);
+        rendered.events.append(&mut hidden.events);
+        items.push((rendered, indent_width));
     }
-
-    Ok(items
-        .into_iter()
-        .map(|(text, _)| text)
-        .collect::<Vec<_>>()
-        .join("\n"))
+    hidden.append(Rendered::join(
+        items.into_iter().map(|(text, _)| text),
+        "\n",
+    ));
+    Ok(hidden)
 }
 
 fn render_list_item(
@@ -455,46 +497,28 @@ fn render_list_item(
     marker: &str,
     indent_width: usize,
     mode: MarkdownExportMode,
-) -> Result<String, CoreError> {
+    review: &Review<'_>,
+) -> Result<Rendered, CoreError> {
     let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) else {
-        return Ok(marker.trim_end().to_owned());
+        return Ok(Rendered::plain(marker.trim_end().to_owned()));
     };
-
     let indent = " ".repeat(indent_width);
-    let rendered_children = render_blocks_in_list(&children, mode, false)?;
-
-    if rendered_children.is_empty() {
-        return Ok(marker.trim_end().to_owned());
+    let mut children = render_blocks_in_list_from(&children, 0, mode, false, review)?.into_iter();
+    let Some((_, mut out)) = children.next() else {
+        return Ok(Rendered::plain(marker.trim_end().to_owned()));
+    };
+    out.replace_text(indent_tail(&out.text, marker, &indent));
+    for (child_name, content) in children {
+        append_indented_list_block(&mut out, &child_name, content, &indent);
     }
-
-    let mut out = String::new();
-    for (idx, (child_name, content)) in rendered_children.iter().enumerate() {
-        if idx == 0 {
-            let mut lines = content.split('\n');
-            if let Some(first) = lines.next() {
-                if first.is_empty() {
-                    out.push_str(marker.trim_end());
-                } else {
-                    out.push_str(marker);
-                    out.push_str(first);
-                }
-            }
-            for cont in lines {
-                out.push('\n');
-                if !cont.is_empty() {
-                    out.push_str(&indent);
-                    out.push_str(cont);
-                }
-            }
-        } else {
-            append_indented_list_block(&mut out, child_name, content, &indent);
-        }
-    }
-
     Ok(out)
 }
 
-fn render_code_block(map: &LoroMap, mode: MarkdownExportMode) -> Option<String> {
+fn render_code_block(
+    map: &LoroMap,
+    mode: MarkdownExportMode,
+    review: &Review<'_>,
+) -> Option<Rendered> {
     let raw_lang = read_attr_string(map, "language")
         .or_else(|| read_attr_string(map, "lang"))
         .unwrap_or_default();
@@ -502,149 +526,71 @@ fn render_code_block(map: &LoroMap, mode: MarkdownExportMode) -> Option<String> 
         .chars()
         .filter(|&c| c != '\n' && c != '\r' && c != '`')
         .collect();
-
-    let mut code = String::new();
+    let mut code = Rendered::default();
     let mut had_source_content = false;
     if let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) {
         for idx in 0..children.len() {
             if let Some(ValueOrContainer::Container(Container::Text(text))) = children.get(idx) {
-                let (chunk, chunk_had_source) = extract_code_block_text(&text, mode);
+                let (chunk, chunk_had_source) = extract_code_block_text(&text, mode, review);
                 had_source_content |= chunk_had_source;
-                code.push_str(&chunk);
+                code.append(chunk);
             }
         }
     }
-
-    if mode == MarkdownExportMode::AcceptedBaseline && had_source_content && code.is_empty() {
-        return None;
+    if mode == MarkdownExportMode::AcceptedBaseline && had_source_content && code.text.is_empty() {
+        return review.badges.then_some(code);
     }
 
-    let max_ticks = max_contiguous_char(&code, '`');
+    let max_ticks = max_contiguous_char(&code.text, '`');
     let fence = "`".repeat(max_ticks.max(2) + 1);
-
-    let mut out = String::new();
-    out.push_str(&fence);
-    out.push_str(lang.trim());
-    out.push('\n');
-    if !code.is_empty() {
-        out.push_str(&code);
-        if !code.ends_with('\n') {
-            out.push('\n');
-        }
+    let mut out = Rendered::plain(format!("{fence}{}\n", lang.trim()));
+    let has_code = !code.text.is_empty();
+    out.append(code);
+    if has_code {
+        out.push_str("\n");
     }
     out.push_str(&fence);
     Some(out)
 }
 
-fn extract_code_block_text(text: &LoroText, mode: MarkdownExportMode) -> (String, bool) {
-    let LoroValue::List(runs) = text.get_richtext_value() else {
-        let plain = text.to_string();
-        let had = !plain.is_empty();
-        return (plain, had);
-    };
-    let mut segments: Vec<(CriticState, String)> = Vec::new();
-    let mut had_source_content = false;
-    for run in runs.iter() {
-        let LoroValue::Map(run_map) = run else {
-            continue;
-        };
-        let Some(LoroValue::String(s)) = run_map.get("insert") else {
-            continue;
-        };
-        if s.is_empty() {
-            continue;
-        }
-        had_source_content = true;
-        let mut ins_ids: Vec<&str> = Vec::new();
-        let mut del_ids: Vec<&str> = Vec::new();
-        if let Some(LoroValue::Map(attrs)) = run_map.get("attributes") {
-            for (k, v) in attrs.iter() {
-                if matches!(v, LoroValue::Null | LoroValue::Bool(false)) {
-                    continue;
-                }
-                if let Some(id) = k.strip_prefix("suggestionInsert:") {
-                    ins_ids.push(id);
-                } else if let Some(id) = k.strip_prefix("suggestionDelete:") {
-                    del_ids.push(id);
-                }
-            }
-        }
-        if mode == MarkdownExportMode::AcceptedBaseline {
-            if ins_ids.is_empty() {
-                if let Some(last) = segments.last_mut() {
-                    if last.0 == CriticState::None {
-                        last.1.push_str(s.as_str());
-                        continue;
-                    }
-                }
-                segments.push((CriticState::None, s.to_string()));
-            }
-            continue;
-        }
-
-        let critic = critic_state_from_ids(&ins_ids, &del_ids);
-        if let Some(last) = segments.last_mut() {
-            if last.0 == critic {
-                last.1.push_str(s.as_str());
-                continue;
-            }
-        }
-        segments.push((critic, s.to_string()));
-    }
-
-    let mut out = String::new();
-    let mut idx = 0;
-    while idx < segments.len() {
-        if idx + 1 < segments.len() {
-            if let (CriticState::Delete(Some(del_id)), CriticState::Insert(Some(ins_id))) =
-                (&segments[idx].0, &segments[idx + 1].0)
-            {
-                if del_id == ins_id {
-                    out.push_str("{~~");
-                    out.push_str(&segments[idx].1);
-                    out.push_str("~>");
-                    out.push_str(&segments[idx + 1].1);
-                    out.push_str("~~}");
-                    idx += 2;
-                    continue;
-                }
-            }
-        }
-        match &segments[idx].0 {
-            CriticState::None => out.push_str(&segments[idx].1),
-            CriticState::Insert(_) => {
-                out.push_str("{++");
-                out.push_str(&segments[idx].1);
-                out.push_str("++}");
-            }
-            CriticState::Delete(_) => {
-                out.push_str("{--");
-                out.push_str(&segments[idx].1);
-                out.push_str("--}");
-            }
-            CriticState::InsertAndDelete => {
-                out.push_str("{++{--");
-                out.push_str(&segments[idx].1);
-                out.push_str("--}++}");
-            }
-        }
-        idx += 1;
-    }
-    (out, had_source_content)
+fn extract_code_block_text(
+    text: &LoroText,
+    mode: MarkdownExportMode,
+    review: &Review<'_>,
+) -> (Rendered, bool) {
+    let mut pieces = Vec::new();
+    let mut rendered = Rendered::default();
+    let mut line = 0;
+    let had_source =
+        collect_loro_text_runs(text, mode, review, &mut pieces, &mut rendered, &mut line);
+    let runs: Vec<_> = pieces
+        .into_iter()
+        .filter_map(|piece| match piece {
+            InlinePiece::Text { text, marks } => Some((text, marks)),
+            InlinePiece::Raw(_) => None,
+        })
+        .collect();
+    rendered.replace_text(render_review_runs(&runs, review, false, true));
+    (rendered, had_source)
 }
 
-fn render_table(map: &LoroMap, mode: MarkdownExportMode) -> Result<String, CoreError> {
+fn render_table(
+    map: &LoroMap,
+    mode: MarkdownExportMode,
+    review: &Review<'_>,
+) -> Result<Rendered, CoreError> {
     let Some(ValueOrContainer::Container(Container::List(row_list))) = map.get(CHILDREN_KEY) else {
-        return Ok(String::new());
+        return Ok(Rendered::default());
     };
 
-    let mut rows: Vec<Vec<(String, Option<String>)>> = Vec::new();
+    let mut row_annotations = Vec::new();
+    let mut rows: Vec<Vec<(Rendered, Option<String>)>> = Vec::new();
     for r_idx in 0..row_list.len() {
         let Some(ValueOrContainer::Container(Container::Map(row_map))) = row_list.get(r_idx) else {
             continue;
         };
         if mode == MarkdownExportMode::AcceptedBaseline
-            && suggestion_block_op(&row_map).as_deref() == Some("insert")
+            && suggestion_block_op(&row_map).is_some_and(BlockOp::is_insertion)
         {
             continue;
         }
@@ -660,26 +606,32 @@ fn render_table(map: &LoroMap, mode: MarkdownExportMode) -> Result<String, CoreE
                     continue;
                 };
                 if mode == MarkdownExportMode::AcceptedBaseline
-                    && suggestion_block_op(&cell_map).as_deref() == Some("insert")
+                    && suggestion_block_op(&cell_map).is_some_and(BlockOp::is_insertion)
                 {
                     continue;
                 }
                 let align = read_attr_string(&cell_map, "align");
-                let cell_blocks = render_child_blocks(&cell_map, mode, true)?;
-                let cell_text = cell_blocks.join("<br>").replace('\n', "<br>");
-                cells.push((cell_text, align));
+                let mut cell =
+                    Rendered::join(render_child_blocks(&cell_map, mode, true, review)?, "<br>");
+                cell.collapse_lines("<br>");
+                render_block_critic(&mut cell, suggestion_block_op(&cell_map), mode);
+                annotate_block(&cell_map, &mut cell, review);
+                cells.push((cell, align));
             }
         }
+        let mut annotation = Rendered::default();
+        annotate_block(&row_map, &mut annotation, review);
+        row_annotations.push(annotation.events);
         rows.push(cells);
     }
 
     if rows.is_empty() {
-        return Ok(String::new());
+        return Ok(Rendered::default());
     }
 
     let col_count = rows.iter().map(Vec::len).max().unwrap_or(0);
     if col_count == 0 {
-        return Ok(String::new());
+        return Ok(Rendered::default());
     }
 
     // Determine column alignment from the first row (falling back to any row defining alignment).
@@ -693,23 +645,29 @@ fn render_table(map: &LoroMap, mode: MarkdownExportMode) -> Result<String, CoreE
         }
     }
 
-    let format_row = |cells: &[(String, Option<String>)]| -> String {
-        let mut line = String::from("|");
-        for col_idx in 0..col_count {
-            let content = cells
-                .get(col_idx)
-                .map(|(text, _)| text.as_str())
-                .unwrap_or("");
-            line.push(' ');
-            line.push_str(content);
+    let format_row = |cells: Vec<(Rendered, Option<String>)>| -> Rendered {
+        let mut line = Rendered::plain("|".to_owned());
+        let cell_count = cells.len();
+        for (cell, _) in cells {
+            line.push_str(" ");
+            line.append(cell);
             line.push_str(" |");
+        }
+        for _ in cell_count..col_count {
+            line.push_str("  |");
         }
         line
     };
 
-    let mut lines = Vec::with_capacity(rows.len() + 1);
-    lines.push(format_row(&rows[0]));
-
+    let mut rows = rows
+        .into_iter()
+        .zip(row_annotations)
+        .map(|(cells, events)| {
+            let mut line = format_row(cells);
+            line.events.extend(events);
+            line
+        });
+    let mut out = rows.next().unwrap();
     let mut sep = String::from("|");
     for align in &col_aligns {
         let marker = match align.as_deref() {
@@ -722,13 +680,13 @@ fn render_table(map: &LoroMap, mode: MarkdownExportMode) -> Result<String, CoreE
         sep.push_str(marker);
         sep.push_str(" |");
     }
-    lines.push(sep);
-
-    for row in rows.iter().skip(1) {
-        lines.push(format_row(row));
+    out.push_str("\n");
+    out.push_str(&sep);
+    for row in rows {
+        out.push_str("\n");
+        out.append(row);
     }
-
-    Ok(lines.join("\n"))
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -759,6 +717,8 @@ fn critic_state_from_ids(ins_ids: &[&str], del_ids: &[&str]) -> CriticState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EffectiveMarks {
     critic: CriticState,
+    escape_critic: bool,
+    comments: Vec<usize>,
     link: Option<LinkAttr>,
     strike: bool,
     bold: bool,
@@ -770,6 +730,8 @@ impl Default for EffectiveMarks {
     fn default() -> Self {
         Self {
             critic: CriticState::None,
+            escape_critic: false,
+            comments: Vec::new(),
             link: None,
             strike: false,
             bold: false,
@@ -785,155 +747,117 @@ enum InlinePiece {
     Raw(String),
 }
 
-struct RenderedInline {
-    text: String,
-    had_source_content: bool,
-}
-
 fn render_inline_children(
     map: &LoroMap,
     mode: MarkdownExportMode,
     in_table_cell: bool,
-) -> Result<RenderedInline, CoreError> {
-    let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) else {
-        return Ok(RenderedInline {
-            text: String::new(),
-            had_source_content: false,
-        });
-    };
-
-    let mut pieces = Vec::new();
-    let had_source_content = collect_inline_pieces(&children, mode, in_table_cell, &mut pieces)?;
-
-    let mut out = String::new();
-    let mut idx = 0;
-    while idx < pieces.len() {
-        match &pieces[idx] {
-            InlinePiece::Raw(raw) => {
-                out.push_str(raw);
-                idx += 1;
-            }
-            InlinePiece::Text { .. } => {
-                let start = idx;
-                while idx < pieces.len() && matches!(pieces[idx], InlinePiece::Text { .. }) {
-                    idx += 1;
-                }
-                let mut runs: Vec<(String, EffectiveMarks)> = Vec::new();
-                for piece in &pieces[start..idx] {
-                    if let InlinePiece::Text { text, marks } = piece {
-                        if let Some(last) = runs.last_mut() {
-                            if last.1 == *marks {
-                                last.0.push_str(text);
-                                continue;
-                            }
-                        }
-                        runs.push((text.clone(), marks.clone()));
-                    }
-                }
-                out.push_str(&render_text_runs_at_level(&runs, 0, in_table_cell));
-            }
-        }
-    }
-
-    Ok(RenderedInline {
-        text: out,
-        had_source_content,
-    })
-}
-
-fn collect_inline_pieces(
-    children: &LoroList,
-    mode: MarkdownExportMode,
-    in_table_cell: bool,
-    out: &mut Vec<InlinePiece>,
-) -> Result<bool, CoreError> {
+    review: &Review<'_>,
+) -> Result<(Rendered, bool), CoreError> {
+    let mut rendered = Rendered::default();
     let mut had_source_content = false;
-    for idx in 0..children.len() {
-        let Some(child) = children.get(idx) else {
-            continue;
-        };
-        match child {
-            ValueOrContainer::Container(Container::Text(text)) => {
-                had_source_content |= collect_loro_text_runs(&text, mode, out);
-            }
-            ValueOrContainer::Container(Container::Map(child_map)) => {
-                let name = read_node_name(&child_map)?;
-                let op = suggestion_block_op(&child_map);
-                if matches!(name.as_str(), "hardBreak" | "image") {
+    let mut pieces = Vec::new();
+    let mut line = 0;
+    if let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) {
+        for idx in 0..children.len() {
+            match children.get(idx) {
+                Some(ValueOrContainer::Container(Container::Text(text))) => {
+                    had_source_content |= collect_loro_text_runs(
+                        &text,
+                        mode,
+                        review,
+                        &mut pieces,
+                        &mut rendered,
+                        &mut line,
+                    );
+                }
+                Some(ValueOrContainer::Container(Container::Map(child_map))) => {
+                    let name = read_node_name(&child_map)?;
                     had_source_content = true;
-                }
-                if mode == MarkdownExportMode::AcceptedBaseline && op.as_deref() == Some("insert") {
-                    continue;
-                }
-                match name.as_str() {
-                    "hardBreak" => {
-                        if in_table_cell {
-                            out.push(InlinePiece::Raw("<br>".to_owned()));
-                        } else {
-                            out.push(InlinePiece::Raw("  \n".to_owned()));
-                        }
+                    let op = suggestion_block_op(&child_map);
+                    let first_event = rendered.events.len();
+                    annotate_block(&child_map, &mut rendered, review);
+                    for (offset, _, _) in &mut rendered.events[first_event..] {
+                        *offset = line;
                     }
-                    "image" => {
-                        let src = read_attr_string(&child_map, "src").unwrap_or_default();
-                        let alt = read_attr_string(&child_map, "alt").unwrap_or_default();
-                        let title = read_attr_string(&child_map, "title");
-                        let mut rendered =
-                            render_image(&src, &alt, title.as_deref(), in_table_cell);
-                        if mode == MarkdownExportMode::CriticMarkup {
-                            match op.as_deref() {
-                                Some("insert") => {
-                                    rendered = format!("{{++{rendered}++}}");
-                                }
-                                Some("delete") => {
-                                    rendered = format!("{{--{rendered}--}}");
-                                }
-                                _ => {}
-                            }
-                        }
-                        out.push(InlinePiece::Raw(rendered));
+                    if mode == MarkdownExportMode::AcceptedBaseline
+                        && op.is_some_and(BlockOp::is_insertion)
+                    {
+                        continue;
                     }
-                    _ => {}
+                    let raw = match name.as_str() {
+                        "hardBreak" if in_table_cell => "<br>".to_owned(),
+                        "hardBreak" => "  \n".to_owned(),
+                        "image" => {
+                            let src = read_attr_string(&child_map, "src").unwrap_or_default();
+                            let alt = read_attr_string(&child_map, "alt").unwrap_or_default();
+                            let title = read_attr_string(&child_map, "title");
+                            render_image(&src, &alt, title.as_deref(), in_table_cell)
+                        }
+                        _ => unreachable!("validated inline node"),
+                    };
+                    let mut atom = Rendered::plain(raw);
+                    render_block_critic(&mut atom, op, mode);
+                    line += atom.breaks;
+                    pieces.push(InlinePiece::Raw(atom.text));
                 }
+                _ => unreachable!("validated inline container"),
             }
-            _ => {}
         }
     }
-    Ok(had_source_content)
+
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for piece in pieces {
+        match piece {
+            InlinePiece::Raw(raw) => {
+                text.push_str(&render_review_runs(&runs, review, in_table_cell, false));
+                runs.clear();
+                text.push_str(&raw);
+            }
+            InlinePiece::Text { text, marks } => runs.push((text, marks)),
+        }
+    }
+    text.push_str(&render_review_runs(&runs, review, in_table_cell, false));
+    rendered.replace_text(text);
+    Ok((rendered, had_source_content))
 }
 
 fn collect_loro_text_runs(
     text: &LoroText,
     mode: MarkdownExportMode,
+    review: &Review<'_>,
     out: &mut Vec<InlinePiece>,
+    rendered: &mut Rendered,
+    line: &mut usize,
 ) -> bool {
     let LoroValue::List(runs) = text.get_richtext_value() else {
-        let plain = text.to_string();
-        if !plain.is_empty() {
-            out.push(InlinePiece::Text {
-                text: plain,
-                marks: EffectiveMarks::default(),
-            });
-            return true;
-        }
-        return false;
+        unreachable!("Loro rich text is a list of runs");
     };
-
+    let comments = if review.by_container.is_empty() {
+        &[][..]
+    } else {
+        review
+            .by_container
+            .get(text.id().to_string().as_str())
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut utf16 = 0;
     let mut had_source_content = false;
     for run in runs.iter() {
         let LoroValue::Map(run_map) = run else {
-            continue;
+            unreachable!()
         };
-        let Some(LoroValue::String(text_str)) = run_map.get("insert") else {
-            continue;
+        let LoroValue::String(text_str) = &run_map["insert"] else {
+            unreachable!()
         };
         if text_str.is_empty() {
             continue;
         }
         had_source_content = true;
-
         let mut marks = EffectiveMarks::default();
-        let mut ins_ids: Vec<&str> = Vec::new();
-        let mut del_ids: Vec<&str> = Vec::new();
+        let mut ins_ids = Vec::new();
+        let mut del_ids = Vec::new();
+        let mut format_ids = Vec::new();
 
         if let Some(LoroValue::Map(attrs_map)) = run_map.get("attributes") {
             for (key, val) in attrs_map.iter() {
@@ -944,8 +868,11 @@ fn collect_loro_text_runs(
                     ins_ids.push(id);
                 } else if let Some(id) = key.strip_prefix("suggestionDelete:") {
                     del_ids.push(id);
-                } else if key.starts_with("suggestionFormat:") {
-                    // Format suggestions are non-baseline metadata.
+                } else if let Some((id, _)) = key
+                    .strip_prefix("suggestionFormat:")
+                    .and_then(|key| key.split_once(':'))
+                {
+                    format_ids.push(id);
                 } else {
                     match key.as_str() {
                         "bold" => marks.bold = true,
@@ -973,20 +900,122 @@ fn collect_loro_text_runs(
             }
         }
 
-        if mode == MarkdownExportMode::AcceptedBaseline && !ins_ids.is_empty() {
-            continue;
+        let hidden = mode == MarkdownExportMode::AcceptedBaseline && !ins_ids.is_empty();
+        let raw = text_str.as_str();
+        let breaks = if hidden { 0 } else { line_breaks(raw) };
+        if review.badges {
+            let last_line = breaks - usize::from(!hidden && raw.ends_with('\n'));
+            for id in ins_ids.iter().chain(&del_ids).chain(&format_ids) {
+                for offset in 0..=last_line {
+                    rendered.events.push((
+                        *line + offset,
+                        LineBadgeKind::Suggestion,
+                        (*id).to_owned(),
+                    ));
+                }
+            }
         }
-
         if mode == MarkdownExportMode::CriticMarkup {
             marks.critic = critic_state_from_ids(&ins_ids, &del_ids);
+            marks.escape_critic = true;
         }
-
-        out.push(InlinePiece::Text {
-            text: text_str.to_string(),
-            marks,
-        });
+        if comments.is_empty() {
+            if !hidden {
+                out.push(InlinePiece::Text {
+                    text: raw.to_owned(),
+                    marks,
+                });
+            }
+        } else {
+            let mut start = 0;
+            let mut active = Vec::new();
+            let mut chunk_line = *line;
+            for (byte, ch) in raw.char_indices() {
+                let end = utf16 + ch.len_utf16();
+                let covering: Vec<_> = comments
+                    .iter()
+                    .copied()
+                    .filter(|&index| {
+                        let comment = &review.comments[index];
+                        comment.start_utf16 < end && utf16 < comment.end_utf16
+                    })
+                    .collect();
+                if active != covering {
+                    if !hidden && mode == MarkdownExportMode::CriticMarkup && start < byte {
+                        marks.comments = active;
+                        out.push(InlinePiece::Text {
+                            text: raw[start..byte].to_owned(),
+                            marks: marks.clone(),
+                        });
+                    }
+                    active = covering;
+                    start = byte;
+                }
+                for &index in &active {
+                    let id = &review.comments[index].comment_id;
+                    if !rendered.events.last().is_some_and(|(line, kind, last_id)| {
+                        *line == chunk_line && *kind == LineBadgeKind::Comment && last_id == id
+                    }) {
+                        rendered
+                            .events
+                            .push((chunk_line, LineBadgeKind::Comment, id.clone()));
+                    }
+                }
+                utf16 = end;
+                chunk_line += usize::from(!hidden && ch == '\n');
+            }
+            if !hidden {
+                if mode == MarkdownExportMode::CriticMarkup {
+                    marks.comments = active;
+                    out.push(InlinePiece::Text {
+                        text: raw[start..].to_owned(),
+                        marks,
+                    });
+                } else {
+                    out.push(InlinePiece::Text {
+                        text: raw.to_owned(),
+                        marks,
+                    });
+                }
+            }
+        }
+        *line += breaks;
     }
     had_source_content
+}
+
+fn render_review_runs(
+    runs: &[(String, EffectiveMarks)],
+    review: &Review<'_>,
+    in_table_cell: bool,
+    literal: bool,
+) -> String {
+    let mut out = String::new();
+    let groups = runs.chunk_by(|(_, a), (_, b)| a.comments == b.comments);
+    let mut last_group = HashMap::new();
+    for (i, group) in groups.clone().enumerate() {
+        for &index in &group[0].1.comments {
+            last_group.insert(index, i);
+        }
+    }
+    for (i, group) in groups.enumerate() {
+        let comments = &group[0].1.comments;
+        for _ in comments {
+            out.push_str("{==");
+        }
+        out.push_str(&render_text_runs_at_level(group, 0, in_table_cell, literal));
+        for &index in comments.iter().rev() {
+            out.push_str("==}");
+            if last_group.get(&index) == Some(&i) {
+                let comment = &review.comments[index];
+                let note = format!("{}: {}", comment.author_name, comment.body_preview)
+                    .replace(['\n', '\r'], " ");
+                let note = escape_critic_braces(&escape_plain_text(&note, in_table_cell));
+                out.push_str(&format!("{{>>{note}<<}}"));
+            }
+        }
+    }
+    out
 }
 
 /// Canonical nesting order from outermost to innermost:
@@ -1000,6 +1029,7 @@ fn render_text_runs_at_level(
     runs: &[(String, EffectiveMarks)],
     level: usize,
     in_table_cell: bool,
+    literal: bool,
 ) -> String {
     if runs.is_empty() {
         return String::new();
@@ -1026,10 +1056,18 @@ fn render_text_runs_at_level(
                         (segments[s_idx].0, segments[s_idx + 1].0)
                     {
                         if del_id == ins_id {
-                            let del_inner =
-                                render_text_runs_at_level(segments[s_idx].1, 1, in_table_cell);
-                            let ins_inner =
-                                render_text_runs_at_level(segments[s_idx + 1].1, 1, in_table_cell);
+                            let del_inner = render_text_runs_at_level(
+                                segments[s_idx].1,
+                                1,
+                                in_table_cell,
+                                literal,
+                            );
+                            let ins_inner = render_text_runs_at_level(
+                                segments[s_idx + 1].1,
+                                1,
+                                in_table_cell,
+                                literal,
+                            );
                             out.push_str("{~~");
                             out.push_str(&del_inner);
                             out.push_str("~>");
@@ -1040,7 +1078,7 @@ fn render_text_runs_at_level(
                         }
                     }
                 }
-                let inner = render_text_runs_at_level(segments[s_idx].1, 1, in_table_cell);
+                let inner = render_text_runs_at_level(segments[s_idx].1, 1, in_table_cell, literal);
                 match segments[s_idx].0 {
                     CriticState::None => out.push_str(&inner),
                     CriticState::Insert(_) => {
@@ -1063,6 +1101,7 @@ fn render_text_runs_at_level(
             }
             out
         }
+        _ if literal => runs.iter().map(|(text, _)| text.as_str()).collect(),
         1 => {
             let mut out = String::new();
             let mut i = 0;
@@ -1072,7 +1111,7 @@ fn render_text_runs_at_level(
                 while i < runs.len() && runs[i].1.link == link {
                     i += 1;
                 }
-                let inner = render_text_runs_at_level(&runs[start..i], 2, in_table_cell);
+                let inner = render_text_runs_at_level(&runs[start..i], 2, in_table_cell, false);
                 if let Some(link_attr) = link {
                     out.push_str(&render_link(&inner, &link_attr, in_table_cell));
                 } else {
@@ -1100,7 +1139,12 @@ fn render_text_runs_at_level(
                 if is_code {
                     out.push_str(&render_inline_code(&combined, in_table_cell));
                 } else {
-                    out.push_str(&escape_plain_text(&combined, in_table_cell));
+                    let escaped = escape_plain_text(&combined, in_table_cell);
+                    if runs[start].1.escape_critic {
+                        out.push_str(&escape_critic_braces(&escaped));
+                    } else {
+                        out.push_str(&escaped);
+                    }
                 }
             }
             out
@@ -1123,7 +1167,7 @@ fn render_delimited_level(
         while i < runs.len() && pred(&runs[i].1) == active {
             i += 1;
         }
-        let inner = render_text_runs_at_level(&runs[start..i], level + 1, in_table_cell);
+        let inner = render_text_runs_at_level(&runs[start..i], level + 1, in_table_cell, false);
         if active {
             out.push_str(&wrap_with_whitespace_outside(&inner, delim));
         } else {
@@ -1154,11 +1198,27 @@ fn wrap_with_whitespace_outside(text: &str, delim: &str) -> String {
     out
 }
 
+fn escape_critic_braces(input: &str) -> String {
+    input.replace('{', "\\{").replace('}', "\\}")
+}
+
+pub(crate) fn project_baseline_block(map: &LoroMap) -> Result<Option<String>, CoreError> {
+    Ok(render_block(
+        map,
+        MarkdownExportMode::AcceptedBaseline,
+        false,
+        &Review::default(),
+    )?
+    .map(|rendered| rendered.text))
+}
+
 fn escape_plain_text(input: &str, in_table_cell: bool) -> String {
     let mut out = String::with_capacity(input.len());
     for c in input.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '<' | '>')
-            || (in_table_cell && c == '|')
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '<' | '>' | '&'
+        ) || (in_table_cell && c == '|')
         {
             out.push('\\');
         }
@@ -1213,14 +1273,6 @@ fn escape_line_leading_syntax(text: &str) -> String {
         .map(escape_single_line_leading_syntax)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn escape_subsequent_lines_leading_syntax(text: &str) -> String {
-    let Some((first, rest)) = text.split_once('\n') else {
-        return text.to_owned();
-    };
-    let escaped_rest = escape_line_leading_syntax(rest);
-    format!("{first}\n{escaped_rest}")
 }
 
 fn is_fully_wrapped_by(s: &str, open: &str, close: &str) -> bool {
@@ -1284,7 +1336,7 @@ fn render_link(label: &str, link: &LinkAttr, in_table_cell: bool) -> String {
 }
 
 fn render_image(src: &str, alt: &str, title: Option<&str>, in_table_cell: bool) -> String {
-    let escaped_alt = escape_image_alt(alt, in_table_cell);
+    let escaped_alt = escape_plain_text(alt, in_table_cell);
     let dest = format_destination(src, in_table_cell);
     match title {
         Some(t) if !t.is_empty() => {
@@ -1293,17 +1345,6 @@ fn render_image(src: &str, alt: &str, title: Option<&str>, in_table_cell: bool) 
         }
         _ => format!("![{escaped_alt}]({dest})"),
     }
-}
-
-fn escape_image_alt(alt: &str, in_table_cell: bool) -> String {
-    let mut out = String::with_capacity(alt.len());
-    for c in alt.chars() {
-        if matches!(c, '\\' | '[' | ']') || (in_table_cell && c == '|') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 fn percent_encode_char(out: &mut String, c: char) {
@@ -1316,10 +1357,10 @@ fn percent_encode_char(out: &mut String, c: char) {
 
 fn format_destination(raw: &str, in_table_cell: bool) -> String {
     let cleaned: String = raw.chars().filter(|&c| c != '\r' && c != '\n').collect();
-    let needs_angle = cleaned
+    let needs_encoding = cleaned
         .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>'));
-    if needs_angle {
+        .any(|c| c.is_whitespace() || matches!(c, '<' | '>'));
+    if needs_encoding {
         let mut encoded = String::with_capacity(cleaned.len() + 2);
         encoded.push('<');
         for c in cleaned.chars() {
@@ -1334,10 +1375,18 @@ fn format_destination(raw: &str, in_table_cell: bool) -> String {
         }
         encoded.push('>');
         encoded
-    } else if in_table_cell {
-        escape_table_pipes(&cleaned)
     } else {
-        cleaned
+        let escaped = cleaned.replace('\\', "\\\\").replace('&', "\\&");
+        let escaped = if in_table_cell {
+            escape_table_pipes(&escaped)
+        } else {
+            escaped
+        };
+        if cleaned.contains(['(', ')']) {
+            format!("<{escaped}>")
+        } else {
+            escaped
+        }
     }
 }
 
@@ -1347,7 +1396,7 @@ fn escape_title(title: &str, in_table_cell: bool) -> String {
         if c == '\r' || c == '\n' {
             continue;
         }
-        if matches!(c, '\\' | '"') || (in_table_cell && c == '|') {
+        if matches!(c, '\\' | '"' | '&') || (in_table_cell && c == '|') {
             out.push('\\');
         }
         out.push(c);
@@ -1792,7 +1841,7 @@ mod tests {
             .markdown;
         assert_eq!(
             baseline,
-            "Standardize on Postgres 14 today.Unaccepted split block\n\nProposed deleted baseline block"
+            "Standardize on Postgres 14 today.\n\nProposed deleted baseline block"
         );
 
         let critic = project_markdown(&doc, MarkdownExportMode::CriticMarkup)
@@ -1950,7 +1999,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_split_baseline_omits_insert_only_paragraphs_and_emits_block_critic_markup() {
+    fn hides_pending_split_blocks_and_emits_block_critic_markup() {
         let doc = doc_from_pm(json!({
             "type": "doc",
             "content": [
@@ -2045,10 +2094,7 @@ mod tests {
 
         let (baseline, summary) =
             project_markdown_and_summary(&doc, MarkdownExportMode::AcceptedBaseline).unwrap();
-        assert_eq!(
-            baseline.markdown,
-            "First half second half.\n\n---\n\nStandalone split after HR\n\noldA"
-        );
+        assert_eq!(baseline.markdown, "First half \n\n---\n\noldA");
         assert_eq!(summary.open_suggestion_count, 7);
 
         let critic = project_markdown(&doc, MarkdownExportMode::CriticMarkup)
@@ -2070,7 +2116,7 @@ mod tests {
     }
 
     #[test]
-    fn merges_split_ordered_list_item_without_midline_escaping_or_misindentation() {
+    fn hides_split_blocks_in_ordered_lists() {
         let doc = doc_from_pm(json!({
             "type": "doc",
             "content": [{
@@ -2117,12 +2163,9 @@ mod tests {
         let md = project_markdown(&doc, MarkdownExportMode::AcceptedBaseline)
             .unwrap()
             .markdown;
-        assert_eq!(
-            md,
-            "10. Lead # tail   - bullet after br\n\n    Followup body."
-        );
+        assert_eq!(md, "10. Lead ");
 
-        // Also verify paragraph split inside wide ordered list preserves 4-space continuation indent.
+        // A split paragraph inside a list item is hidden as well.
         let doc_para = doc_from_pm(json!({
             "type": "doc",
             "content": [{
@@ -2168,9 +2211,6 @@ mod tests {
         let md_para = project_markdown(&doc_para, MarkdownExportMode::AcceptedBaseline)
             .unwrap()
             .markdown;
-        assert_eq!(
-            md_para,
-            "10. Lead - mid  \n    \\- next line\n\n    Second block."
-        );
+        assert_eq!(md_para, "10. Lead ");
     }
 }

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use loro::{
-    CommitOptions, Container, ExpandType, LoroDoc, LoroList, LoroMap, LoroText, LoroValue,
-    StyleConfig, StyleConfigMap, ToJson, ValueOrContainer,
+    CommitOptions, Container, ContainerID, ContainerTrait, ExpandType, LoroDoc, LoroList, LoroMap,
+    LoroText, LoroValue, StyleConfig, StyleConfigMap, ToJson, ValueOrContainer,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map as JsonMap, Value as JsonValue};
@@ -13,6 +13,7 @@ pub const ROOT_DOC_KEY: &str = "doc";
 pub const NODE_NAME_KEY: &str = "nodeName";
 pub const ATTRIBUTES_KEY: &str = "attributes";
 pub const CHILDREN_KEY: &str = "children";
+pub(crate) const SUGGESTION_BLOCK_KEY: &str = "suggestionBlock";
 
 pub const MAX_SCHEMA_DEPTH: usize = 32;
 
@@ -93,6 +94,258 @@ pub struct DocSummary {
     pub open_suggestion_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockOp {
+    Insert,
+    Delete,
+    Split,
+    Join,
+    Attr,
+}
+
+impl BlockOp {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Insert => "insert",
+            Self::Delete => "delete",
+            Self::Split => "split",
+            Self::Join => "join",
+            Self::Attr => "attr",
+        }
+    }
+
+    pub(crate) fn is_insertion(self) -> bool {
+        matches!(self, Self::Insert | Self::Split)
+    }
+}
+
+pub(crate) fn block_op(value: &LoroValue) -> Option<BlockOp> {
+    let LoroValue::Map(fields) = value else {
+        return None;
+    };
+    match fields.get("op")? {
+        LoroValue::String(op) => match op.as_str() {
+            "insert" => Some(BlockOp::Insert),
+            "delete" => Some(BlockOp::Delete),
+            "split" => Some(BlockOp::Split),
+            "join" => Some(BlockOp::Join),
+            "attr" => Some(BlockOp::Attr),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn node_attrs(node: &LoroMap) -> Option<LoroMap> {
+    match node.get(ATTRIBUTES_KEY) {
+        Some(ValueOrContainer::Container(Container::Map(attrs))) => Some(attrs),
+        _ => None,
+    }
+}
+
+pub(crate) fn node_children(node: &LoroMap) -> Option<LoroList> {
+    match node.get(CHILDREN_KEY) {
+        Some(ValueOrContainer::Container(Container::List(children))) => Some(children),
+        _ => None,
+    }
+}
+
+pub(crate) fn block_suggestion(node: &LoroMap) -> Option<LoroValue> {
+    match node_attrs(node)?.get(SUGGESTION_BLOCK_KEY)? {
+        ValueOrContainer::Value(value @ LoroValue::Map(_)) => Some(value),
+        _ => None,
+    }
+}
+
+pub(crate) struct BlockReplacement {
+    pub(crate) node_id: ContainerID,
+    pub(crate) source_group: String,
+}
+
+pub(crate) fn source_group_digest(ids: impl IntoIterator<Item = ContainerID>) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    for id in ids {
+        let id = id.to_string();
+        hash.update((id.len() as u64).to_be_bytes());
+        hash.update(id);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[derive(Default)]
+pub(crate) struct BlockGroups {
+    pub(crate) sources: BTreeMap<usize, BlockReplacement>,
+    pub(crate) replacements: BTreeMap<usize, String>,
+}
+
+pub(crate) fn block_groups(siblings: &LoroList) -> BlockGroups {
+    use crate::suggest::extract_str_field;
+
+    let mut groups = BlockGroups::default();
+    let mut sources: Vec<(usize, ContainerID)> = Vec::new();
+    let mut group_id = String::new();
+    let mut active_group = None;
+    for i in 0..siblings.len() {
+        let marker = match siblings.get(i) {
+            Some(ValueOrContainer::Container(Container::Map(node))) => {
+                block_suggestion(&node).map(|meta| (node.id(), meta))
+            }
+            _ => None,
+        };
+        let Some((node_id, meta)) = marker else {
+            sources.clear();
+            active_group = None;
+            continue;
+        };
+        let id = extract_str_field(&meta, "id").unwrap_or_default();
+        if group_id != id {
+            sources.clear();
+            active_group = None;
+            id.clone_into(&mut group_id);
+        }
+        if block_op(&meta).is_some_and(BlockOp::is_insertion) {
+            if !sources.is_empty() {
+                let source_group = source_group_digest(sources.iter().map(|(_, id)| id.clone()));
+                for (source, _) in sources.drain(..) {
+                    groups.sources.insert(
+                        source,
+                        BlockReplacement {
+                            node_id: node_id.clone(),
+                            source_group: source_group.clone(),
+                        },
+                    );
+                }
+                active_group = Some(source_group);
+            }
+            if let Some(group) = &active_group {
+                groups.replacements.insert(i, group.clone());
+            }
+        } else {
+            active_group = None;
+            sources.push((i, node_id));
+        }
+    }
+    groups
+}
+
+pub(crate) fn block_source_digest(node: &LoroMap) -> Result<String, CoreError> {
+    use sha2::{Digest, Sha256};
+
+    let mut source = export_node_to_pm_value(node, ViewProjection::Full)?
+        .ok_or_else(|| CoreError::InvalidInput("cannot snapshot replacement source".into()))?;
+    if let Some(attrs) = source.get_mut("attrs").and_then(JsonValue::as_object_mut) {
+        attrs.remove(SUGGESTION_BLOCK_KEY);
+        if attrs.is_empty() {
+            source
+                .as_object_mut()
+                .expect("projected node is an object")
+                .remove("attrs");
+        }
+    }
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&source)?)
+    ))
+}
+
+pub(crate) fn previous_block_state(
+    value: &LoroValue,
+) -> (Option<&str>, Option<&loro::LoroMapValue>) {
+    let LoroValue::Map(fields) = value else {
+        return (None, None);
+    };
+    let previous_type = match fields
+        .get("previousType")
+        .or_else(|| fields.get("prevNodeName"))
+    {
+        Some(LoroValue::String(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    let previous_attrs = match fields
+        .get("previousAttrs")
+        .or_else(|| fields.get("prevAttrs"))
+    {
+        Some(LoroValue::Map(attrs)) => Some(attrs),
+        _ => None,
+    };
+    (previous_type, previous_attrs)
+}
+
+fn validate_block_suggestion(node_name: &str, value: &ValueOrContainer) -> Result<(), SchemaError> {
+    if matches!(value, ValueOrContainer::Value(LoroValue::Null)) {
+        return Ok(());
+    }
+    let invalid = |reason: &str| SchemaError::InvalidContainerChild {
+        parent: node_name.to_owned(),
+        reason: format!("invalid suggestionBlock: {reason}"),
+    };
+    let ValueOrContainer::Value(value @ LoroValue::Map(fields)) = value else {
+        return Err(invalid("expected a metadata map"));
+    };
+    if node_name == "doc" {
+        return Err(invalid("root cannot carry a block suggestion"));
+    }
+    let op = block_op(value).ok_or_else(|| invalid("unknown operation"))?;
+    if !matches!(fields.get("id"), Some(LoroValue::String(id)) if !id.is_empty() && !id.contains(':'))
+    {
+        return Err(invalid("expected a non-empty id without colons"));
+    }
+    if !matches!(fields.get("authorId"), Some(LoroValue::String(id)) if !id.is_empty())
+        || !matches!(fields.get("authorName"), Some(LoroValue::String(_)))
+    {
+        return Err(invalid("expected authorId and authorName"));
+    }
+    // Older snapshots and ProseMirror imports omitted timestamps.
+    match fields.get("createdAt") {
+        None | Some(LoroValue::I64(_)) => {}
+        Some(LoroValue::Double(time)) if time.is_finite() => {}
+        _ => return Err(invalid("expected a numeric createdAt")),
+    }
+    match fields.get("parentId") {
+        None | Some(LoroValue::Null) => {}
+        Some(LoroValue::String(id))
+            if !id.is_empty()
+                && !id.contains(':')
+                && fields.get("id") != fields.get("parentId") => {}
+        _ => return Err(invalid("expected a distinct parentId or null")),
+    }
+    for key in ["previousType", "prevNodeName"] {
+        match fields.get(key) {
+            None => {}
+            Some(LoroValue::String(name))
+                if op == BlockOp::Attr
+                    && name.as_str() != "doc"
+                    && ALLOWED_BLOCK_OR_INLINE_NODES.contains(&name.as_str()) => {}
+            _ => return Err(invalid("invalid previousType")),
+        }
+    }
+    for key in ["previousAttrs", "prevAttrs"] {
+        match fields.get(key) {
+            None => {}
+            Some(LoroValue::Map(attrs))
+                if op == BlockOp::Attr && !attrs.contains_key(SUGGESTION_BLOCK_KEY) => {}
+            _ => return Err(invalid("invalid previousAttrs")),
+        }
+    }
+    let (previous_type, previous_attrs) = previous_block_state(value);
+    if previous_type.unwrap_or(node_name) == "heading" {
+        match previous_attrs.and_then(|attrs| attrs.get("level")) {
+            None | Some(LoroValue::I64(1..=6)) => {}
+            Some(LoroValue::Double(level))
+                if level.fract() == 0.0 && (1.0..=6.0).contains(level) => {}
+            _ => return Err(invalid("invalid previous heading level")),
+        }
+    }
+    if previous_type.unwrap_or(node_name) == "image"
+        && previous_attrs.is_some_and(|attrs| !matches!(attrs.get("src"), Some(LoroValue::String(src)) if is_safe_image_src(src.as_str())))
+    {
+        return Err(invalid("invalid previous image source"));
+    }
+    Ok(())
+}
+
 /// Configures Peritext style expand rules identically on server and WASM:
 /// - `bold`, `italic`, `strike` -> `ExpandType::After`
 /// - `code`, `link` -> `ExpandType::None`
@@ -160,7 +413,7 @@ fn get_or_insert_map(map: &LoroMap, key: &str) -> Result<LoroMap, CoreError> {
     Ok(map.insert_container(key, LoroMap::new())?)
 }
 
-fn get_or_insert_list(map: &LoroMap, key: &str) -> Result<LoroList, CoreError> {
+pub(crate) fn get_or_insert_list(map: &LoroMap, key: &str) -> Result<LoroList, CoreError> {
     if let Some(ValueOrContainer::Container(Container::List(existing))) = map.get(key) {
         return Ok(existing);
     }
@@ -236,6 +489,13 @@ fn validate_node_map(map: &LoroMap, depth: usize) -> Result<(), SchemaError> {
             });
         }
     };
+
+    if let Some(value) = attrs_map_opt
+        .as_ref()
+        .and_then(|attrs| attrs.get(SUGGESTION_BLOCK_KEY))
+    {
+        validate_block_suggestion(&node_name, &value)?;
+    }
 
     if node_name == "heading" {
         if let Some(attrs_map) = &attrs_map_opt {
@@ -497,39 +757,61 @@ pub fn export_prosemirror_json(doc: &LoroDoc, mode: ViewProjection) -> Result<Ve
     Ok(serde_json::to_vec(&pm_doc)?)
 }
 
-fn export_node_to_pm_value(
+pub(crate) fn export_node_to_pm_value(
     map: &LoroMap,
     mode: ViewProjection,
 ) -> Result<Option<JsonValue>, CoreError> {
-    let node_name = read_node_name(map)?;
+    export_projected_node(map, mode, false)
+}
 
-    let mut attrs_json = JsonMap::new();
-    if let Some(ValueOrContainer::Container(Container::Map(attrs_map))) = map.get(ATTRIBUTES_KEY) {
-        let deep = attrs_map.get_deep_value().to_json_value();
-        if let JsonValue::Object(obj) = deep {
-            for (k, v) in obj {
-                if mode == ViewProjection::AcceptedBaseline && k == "suggestionBlock" {
-                    if let Some(op) = v.get("op").and_then(JsonValue::as_str) {
-                        if op == "insert" || op == "split" {
-                            return Ok(None);
-                        }
+fn export_projected_node(
+    map: &LoroMap,
+    mode: ViewProjection,
+    has_replacement: bool,
+) -> Result<Option<JsonValue>, CoreError> {
+    let mut node_name = read_node_name(map)?;
+    let mut attrs_json = node_attrs(map)
+        .map(|attrs| val_to_json_obj(&attrs.get_deep_value()))
+        .unwrap_or_default();
+    if mode == ViewProjection::AcceptedBaseline {
+        attrs_json.remove(SUGGESTION_BLOCK_KEY);
+        if let Some(suggestion) = block_suggestion(map) {
+            match block_op(&suggestion) {
+                Some(op) if op.is_insertion() => return Ok(None),
+                Some(BlockOp::Attr)
+                    if !has_replacement
+                        && crate::suggest::extract_str_field(&suggestion, "sourceGroup")
+                            .is_none() =>
+                {
+                    let (previous_type, previous_attrs) = previous_block_state(&suggestion);
+                    if let Some(previous_type) = previous_type {
+                        node_name = previous_type.to_owned();
                     }
-                    continue;
+                    if let Some(previous_attrs) = previous_attrs {
+                        attrs_json = val_to_json_obj(&LoroValue::Map(previous_attrs.clone()));
+                    }
                 }
-                attrs_json.insert(k, v);
+                _ => {}
             }
         }
     }
 
     let mut content_arr = Vec::new();
     if let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) {
+        let replacements = if mode == ViewProjection::AcceptedBaseline {
+            block_groups(&children).sources
+        } else {
+            BTreeMap::new()
+        };
         for idx in 0..children.len() {
             let Some(child) = children.get(idx) else {
                 continue;
             };
             match child {
                 ValueOrContainer::Container(Container::Map(child_map)) => {
-                    if let Some(child_val) = export_node_to_pm_value(&child_map, mode)? {
+                    if let Some(child_val) =
+                        export_projected_node(&child_map, mode, replacements.contains_key(&idx))?
+                    {
                         content_arr.push(child_val);
                     }
                 }
@@ -684,7 +966,7 @@ pub fn import_prosemirror_json(doc: &LoroDoc, pm_json: &[u8]) -> Result<(), Core
     Ok(())
 }
 
-fn clear_loro_map(map: &LoroMap) -> Result<(), CoreError> {
+pub(crate) fn clear_loro_map(map: &LoroMap) -> Result<(), CoreError> {
     let mut keys = Vec::new();
     map.for_each(|k, _| keys.push(k.to_owned()));
     for k in keys {
@@ -693,7 +975,7 @@ fn clear_loro_map(map: &LoroMap) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn populate_children_from_pm(
+pub(crate) fn populate_children_from_pm(
     parent_list: &LoroList,
     content_val: Option<&JsonValue>,
 ) -> Result<(), CoreError> {
@@ -743,23 +1025,36 @@ fn populate_children_from_pm(
                 text_container.mark(range, &loro_key, loro_val)?;
             }
         } else {
-            let child_map = parent_list.push_container(LoroMap::new())?;
-            child_map.insert(NODE_NAME_KEY, item_type)?;
-            let attrs_map = get_or_insert_map(&child_map, ATTRIBUTES_KEY)?;
-            if let Some(JsonValue::Object(attrs_obj)) = item.get("attrs") {
-                for (k, v) in attrs_obj {
-                    if !v.is_null() {
-                        attrs_map.insert(k, json_to_loro_value(v))?;
-                    }
-                }
-            }
-            let grand_children = get_or_insert_list(&child_map, CHILDREN_KEY)?;
-            populate_children_from_pm(&grand_children, item.get("content"))?;
+            insert_pm_node(parent_list, parent_list.len(), item)?;
             idx += 1;
         }
     }
 
     Ok(())
+}
+
+pub(crate) fn insert_pm_node(
+    parent_list: &LoroList,
+    index: usize,
+    item: &JsonValue,
+) -> Result<LoroMap, CoreError> {
+    let item_type = item
+        .get("type")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| CoreError::InvalidInput("PM node missing 'type'".to_owned()))?;
+    let child_map = parent_list.insert_container(index, LoroMap::new())?;
+    child_map.insert(NODE_NAME_KEY, item_type)?;
+    let attrs = get_or_insert_map(&child_map, ATTRIBUTES_KEY)?;
+    if let Some(JsonValue::Object(fields)) = item.get("attrs") {
+        for (key, value) in fields {
+            if !value.is_null() {
+                attrs.insert(key, json_to_loro_value(value))?;
+            }
+        }
+    }
+    let children = get_or_insert_list(&child_map, CHILDREN_KEY)?;
+    populate_children_from_pm(&children, item.get("content"))?;
+    Ok(child_map)
 }
 
 fn pm_mark_json_to_loro(mark: &JsonValue) -> Option<(String, LoroValue)> {
@@ -868,13 +1163,9 @@ fn accumulate_summary(
         _ => {}
     }
 
-    if let Some(ValueOrContainer::Container(Container::Map(attrs))) = map.get(ATTRIBUTES_KEY) {
-        if let Some(ValueOrContainer::Value(LoroValue::Map(sug_block))) =
-            attrs.get("suggestionBlock")
-        {
-            if let Some(LoroValue::String(id)) = sug_block.get("id") {
-                suggestion_ids.insert(id.to_string());
-            }
+    if let Some(LoroValue::Map(block)) = block_suggestion(map) {
+        if let Some(LoroValue::String(id)) = block.get("id") {
+            suggestion_ids.insert(id.to_string());
         }
     }
 

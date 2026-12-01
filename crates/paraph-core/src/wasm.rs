@@ -1,22 +1,32 @@
 mod runtime;
 mod value;
 
-use loro::{ContainerID, ExportMode, LoroDoc as InnerDoc};
+use loro::{ContainerID, ExportMode, LoroDoc as InnerDoc, ToJson};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use wasm_bindgen::prelude::*;
 
-use crate::markdown::{project_markdown, MarkdownExportMode};
+use crate::approval::{check_approval_staleness, diff_prosemirror_versions, AuthorAttribution};
+use crate::markdown::{
+    project_markdown, project_markdown_with_comments, MarkdownExportMode, ResolvedCommentSpan,
+};
+use crate::markdown_diff::{apply_raw_markdown_edit, WriteMode};
 use crate::schema::{
     export_prosemirror_json, init_empty_doc, summarize_doc, validate_doc_schema, VerifiedActor,
     ViewProjection,
 };
 use runtime::LoroDoc;
-use value::{js_error, parse_json};
+use value::{from_js, js_error, parse_json};
 
+use crate::resolution::{
+    accept_all_suggestions, accept_suggestion, extract_open_suggestions, reject_all_suggestions,
+    reject_suggestion,
+};
 use crate::suggest::{
-    build_suggest_format_edit_utf16, build_suggest_text_edit_utf16, withdraw_own_suggestion,
-    FormatOp, SuggestCoalesceContext, SuggestOpResult,
+    build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_format_edit_utf16,
+    build_suggest_insert_blocks, build_suggest_join_blocks, build_suggest_split_paragraph_utf16,
+    build_suggest_text_edit_utf16, withdraw_own_suggestion, FormatOp, SuggestCoalesceContext,
+    SuggestOpResult,
 };
 
 #[wasm_bindgen(js_name = paraphCoreVersion)]
@@ -50,6 +60,106 @@ export interface WasmSuggestOpResult {
     createdNew: boolean;
     removedEmptySuggestion: boolean;
 }
+export type WasmSuggestionKind =
+    | "insert" | "delete" | "replace" | "format"
+    | "block_insert" | "block_delete" | "block_split" | "block_join" | "block_attr" | "multi_block";
+export interface WasmSuggestionSummary {
+    id: string;
+    parentId: string | null;
+    authorId: string;
+    authorName: string;
+    createdAt: number;
+    kind: WasmSuggestionKind;
+    summaryText: string;
+    anchorContainerId: ContainerID;
+    blockCount: number;
+    childIds: string[];
+}
+export interface WasmResolutionOutcome {
+    sugId: string;
+    cascadedChildIds: string[];
+}
+export interface WasmBulkResolutionOutcome {
+    resolutions: WasmResolutionOutcome[];
+    skipped: { sugId: string; reason: string }[];
+}
+export type WasmJsonValue = null | boolean | number | string | WasmJsonValue[] | WasmNodeAttrs;
+export interface WasmNodeAttrs {
+    [key: string]: WasmJsonValue;
+}
+export interface WasmPmMark {
+    type: string;
+    attrs?: WasmNodeAttrs;
+}
+export interface WasmPmNode {
+    type: string;
+    attrs?: WasmNodeAttrs;
+    content?: WasmPmNode[];
+    text?: string;
+    marks?: WasmPmMark[];
+}
+export type WasmBlockConversion = "paragraph" | "heading" | "blockquote" | "bulletList" | "orderedList" | "taskList";
+export interface ResolvedCommentSpan {
+    commentId: string;
+    containerId: ContainerID;
+    startUtf16: number;
+    endUtf16: number;
+    authorName: string;
+    bodyPreview: string;
+}
+export interface LineBadge {
+    line: number;
+    kind: "comment" | "suggestion";
+    count: number;
+}
+export interface ProjectedMarkdown {
+    markdown: string;
+    lineBadges: LineBadge[];
+}
+export type MarkdownWriteMode =
+    | { type: "directEdit" }
+    | { type: "asSuggestion"; sugId: string; nowMs: number };
+export interface MarkdownDiffStats {
+    blocksUnchanged: number;
+    blocksModified: number;
+    blocksInserted: number;
+    blocksDeleted: number;
+    supersededSuggestionIds: string[];
+}
+export type ApprovalFreshness =
+    | { status: "fresh" }
+    | { status: "outdated"; editCount: number };
+export interface AuthorAttribution {
+    blockIndex: number;
+    side: "old" | "new";
+    authorId: string;
+    authorName: string;
+}
+export type DiffOp = "equal" | "insert" | "delete";
+export interface DiffSegment {
+    op: DiffOp;
+    text: string;
+    author: AuthorAttribution | null;
+}
+export type VersionJsonValue =
+    | null | boolean | number | string | VersionJsonValue[]
+    | { [key: string]: VersionJsonValue };
+export interface VersionNode {
+    type: string;
+    attrs?: { [key: string]: VersionJsonValue };
+    content?: VersionNode[];
+    text?: string;
+    marks?: { type: string; attrs?: { [key: string]: VersionJsonValue } }[];
+}
+export interface DiffBlock {
+    oldIndex: number | null;
+    newIndex: number | null;
+    oldBlock: VersionNode | null;
+    newBlock: VersionNode | null;
+    segments: DiffSegment[];
+    typeChanged: boolean;
+    attrsChanged: boolean;
+}
 "#;
 
 #[derive(Serialize)]
@@ -70,6 +180,15 @@ fn suggest_response(res: SuggestOpResult) -> Result<JsValue, JsValue> {
     };
     let json = serde_json::to_string(&response).map_err(js_error)?;
     Ok(parse_json(&json))
+}
+
+fn json_response(value: impl Serialize) -> Result<JsValue, JsValue> {
+    let json = serde_json::to_string(&value).map_err(js_error)?;
+    Ok(parse_json(&json))
+}
+
+fn parse_container_id(id: &str) -> Result<ContainerID, JsValue> {
+    ContainerID::try_from(id).map_err(|_| js_error(format!("invalid ContainerID '{id}'")))
 }
 
 #[wasm_bindgen]
@@ -120,8 +239,7 @@ impl LoroDoc {
         new_sug_id: &str,
         ctx_json: &str,
     ) -> Result<JsValue, JsValue> {
-        let cid = ContainerID::try_from(container_id)
-            .map_err(|_| JsValue::from_str(&format!("invalid ContainerID '{container_id}'")))?;
+        let cid = parse_container_id(container_id)?;
         let actor: VerifiedActor = serde_json::from_str(actor_json).map_err(js_error)?;
         let ctx: SuggestCoalesceContext = serde_json::from_str(ctx_json).map_err(js_error)?;
 
@@ -156,8 +274,7 @@ impl LoroDoc {
         new_sug_id: &str,
         now_ms: f64,
     ) -> Result<JsValue, JsValue> {
-        let cid = ContainerID::try_from(container_id)
-            .map_err(|_| JsValue::from_str(&format!("invalid ContainerID '{container_id}'")))?;
+        let cid = parse_container_id(container_id)?;
         let actor: VerifiedActor = serde_json::from_str(actor_json).map_err(js_error)?;
         let format_op = match op {
             "add" => FormatOp::Add,
@@ -194,6 +311,161 @@ impl LoroDoc {
         suggest_response(result)
     }
 
+    #[wasm_bindgen(js_name = extractOpenSuggestions, unchecked_return_type = "WasmSuggestionSummary[]")]
+    pub fn extract_open_suggestions(&self) -> Result<JsValue, JsValue> {
+        json_response(extract_open_suggestions(&self.inner).map_err(js_error)?)
+    }
+
+    #[wasm_bindgen(js_name = acceptSuggestion, unchecked_return_type = "WasmResolutionOutcome")]
+    pub fn accept_suggestion(&self, sug_id: &str) -> Result<JsValue, JsValue> {
+        json_response(
+            self.with_events(|doc| accept_suggestion(doc, sug_id))
+                .map_err(js_error)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name = rejectSuggestion, unchecked_return_type = "WasmResolutionOutcome")]
+    pub fn reject_suggestion(&self, sug_id: &str) -> Result<JsValue, JsValue> {
+        json_response(
+            self.with_events(|doc| reject_suggestion(doc, sug_id))
+                .map_err(js_error)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name = acceptAllSuggestions, unchecked_return_type = "WasmBulkResolutionOutcome")]
+    pub fn accept_all_suggestions(&self) -> Result<JsValue, JsValue> {
+        json_response(self.with_events(accept_all_suggestions).map_err(js_error)?)
+    }
+
+    #[wasm_bindgen(js_name = rejectAllSuggestions, unchecked_return_type = "WasmBulkResolutionOutcome")]
+    pub fn reject_all_suggestions(&self) -> Result<JsValue, JsValue> {
+        json_response(self.with_events(reject_all_suggestions).map_err(js_error)?)
+    }
+
+    #[wasm_bindgen(js_name = suggestSplitParagraph, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_split_paragraph(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] block_id: &str,
+        offset_utf16: usize,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(block_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_split_paragraph_utf16(
+                    doc,
+                    &id,
+                    offset_utf16,
+                    &actor,
+                    sug_id,
+                    now_ms as i64,
+                )
+            })
+            .map_err(js_error)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name = suggestJoinBlocks, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_join_blocks(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] left_block_id: &str,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(left_block_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_join_blocks(doc, &id, &actor, sug_id, now_ms as i64)
+            })
+            .map_err(js_error)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name = suggestDeleteMultiblock, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_delete_multiblock(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] parent_list_id: &str,
+        start: usize,
+        end: usize,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(parent_list_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_delete_multiblock(doc, &id, start..end, &actor, sug_id, now_ms as i64)
+            })
+            .map_err(js_error)?,
+        )
+    }
+
+    #[wasm_bindgen(js_name = suggestInsertBlocks, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_insert_blocks(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] parent_list_id: &str,
+        index: usize,
+        #[wasm_bindgen(unchecked_param_type = "WasmPmNode[]")] blocks: JsValue,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(parent_list_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        let blocks = from_js(&blocks)?.to_json_value();
+        let blocks = blocks
+            .as_array()
+            .ok_or_else(|| js_error("blocks must be an array"))?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_insert_blocks(doc, &id, index, blocks, &actor, sug_id, now_ms as i64)
+            })
+            .map_err(js_error)?,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = suggestBlockAttr, unchecked_return_type = "WasmSuggestOpResult")]
+    pub fn suggest_block_attr(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ContainerID")] parent_list_id: &str,
+        start: usize,
+        end: usize,
+        #[wasm_bindgen(unchecked_param_type = "WasmBlockConversion")] target_type: &str,
+        #[wasm_bindgen(unchecked_param_type = "WasmNodeAttrs")] attrs: JsValue,
+        actor_json: &str,
+        sug_id: &str,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let id = parse_container_id(parent_list_id)?;
+        let actor = serde_json::from_str(actor_json).map_err(js_error)?;
+        let attrs = from_js(&attrs)?.to_json_value();
+        let attrs = attrs
+            .as_object()
+            .ok_or_else(|| js_error("attrs must be an object"))?;
+        suggest_response(
+            self.with_events(|doc| {
+                build_suggest_block_attr(
+                    doc,
+                    &id,
+                    start..end,
+                    target_type,
+                    attrs,
+                    &actor,
+                    sug_id,
+                    now_ms as i64,
+                )
+            })
+            .map_err(js_error)?,
+        )
+    }
+
     #[wasm_bindgen(js_name = withdrawOwnSuggestion)]
     pub fn withdraw_own_suggestion(&self, sug_id: &str, actor_json: &str) -> Result<(), JsValue> {
         let actor: VerifiedActor = serde_json::from_str(actor_json).map_err(js_error)?;
@@ -201,4 +473,65 @@ impl LoroDoc {
             .map(|_| ())
             .map_err(js_error)
     }
+
+    #[wasm_bindgen(js_name = projectMarkdownWithBadges, unchecked_return_type = "ProjectedMarkdown")]
+    pub fn project_markdown_with_badges(
+        &self,
+        critic_markup: bool,
+        open_comments_json: &str,
+    ) -> Result<JsValue, JsValue> {
+        let comments: Vec<ResolvedCommentSpan> =
+            serde_json::from_str(open_comments_json).map_err(js_error)?;
+        let mode = if critic_markup {
+            MarkdownExportMode::CriticMarkup
+        } else {
+            MarkdownExportMode::AcceptedBaseline
+        };
+        let projected =
+            project_markdown_with_comments(&self.inner, mode, &comments).map_err(js_error)?;
+        let json = serde_json::to_string(&projected).map_err(js_error)?;
+        Ok(parse_json(&json))
+    }
+
+    #[wasm_bindgen(js_name = applyRawMarkdownEdit, unchecked_return_type = "MarkdownDiffStats")]
+    pub fn apply_raw_markdown_edit(
+        &self,
+        new_markdown: &str,
+        mode_json: &str,
+        actor_json: &str,
+    ) -> Result<JsValue, JsValue> {
+        let mode: WriteMode = serde_json::from_str(mode_json).map_err(js_error)?;
+        let actor: VerifiedActor = serde_json::from_str(actor_json).map_err(js_error)?;
+        let stats = self
+            .with_events(|doc| apply_raw_markdown_edit(doc, new_markdown, mode, &actor))
+            .map_err(js_error)?;
+        let json = serde_json::to_string(&stats).map_err(js_error)?;
+        Ok(parse_json(&json))
+    }
+
+    /// Compare against the Full ProseMirror snapshot captured at approval time.
+    #[wasm_bindgen(js_name = checkApprovalStaleness, unchecked_return_type = "ApprovalFreshness")]
+    pub fn check_approval_staleness(
+        &self,
+        approved_full_pm_json: &str,
+    ) -> Result<JsValue, JsValue> {
+        let status = check_approval_staleness(approved_full_pm_json.as_bytes(), &self.inner)
+            .map_err(js_error)?;
+        let json = serde_json::to_string(&status).map_err(js_error)?;
+        Ok(parse_json(&json))
+    }
+}
+
+#[wasm_bindgen(js_name = diffProsemirrorVersions, unchecked_return_type = "DiffBlock[]")]
+pub fn diff_prosemirror_versions_js(
+    older_pm_json: &str,
+    newer_pm_json: &str,
+    authors_json: &str,
+) -> Result<JsValue, JsValue> {
+    let authors: Vec<AuthorAttribution> = serde_json::from_str(authors_json).map_err(js_error)?;
+    let diff =
+        diff_prosemirror_versions(older_pm_json.as_bytes(), newer_pm_json.as_bytes(), &authors)
+            .map_err(js_error)?;
+    let json = serde_json::to_string(&diff).map_err(js_error)?;
+    Ok(parse_json(&json))
 }

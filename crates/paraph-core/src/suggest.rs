@@ -1,3 +1,9 @@
+mod blocks;
+pub use blocks::{
+    build_suggest_block_attr, build_suggest_delete_multiblock, build_suggest_insert_blocks,
+    build_suggest_join_blocks, build_suggest_split_paragraph, build_suggest_split_paragraph_utf16,
+};
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -12,9 +18,11 @@ use serde_json::Value as JsonValue;
 
 use crate::error::{CoreError, SuggestViolation};
 use crate::schema::{
-    configure_loro_styles, is_safe_link_href, json_to_loro_value, read_node_name,
-    validate_doc_schema, VerifiedActor, ALLOWED_CONTENT_MARKS, ATTRIBUTES_KEY, CHILDREN_KEY,
-    MAX_SCHEMA_DEPTH, NODE_NAME_KEY, ROOT_DOC_KEY,
+    block_groups, block_op, block_source_digest, block_suggestion, configure_loro_styles,
+    is_safe_link_href, json_to_loro_value, previous_block_state, read_node_name,
+    validate_doc_schema, BlockOp, BlockReplacement, VerifiedActor, ALLOWED_CONTENT_MARKS,
+    ATTRIBUTES_KEY, CHILDREN_KEY, MAX_SCHEMA_DEPTH, NODE_NAME_KEY, ROOT_DOC_KEY,
+    SUGGESTION_BLOCK_KEY,
 };
 
 pub const DEFAULT_COALESCE_WINDOW_MS: i64 = 5_000;
@@ -195,7 +203,7 @@ pub fn build_suggest_format_edit_utf16(
     )
 }
 
-fn validate_sug_id(sug_id: &str) -> Result<(), CoreError> {
+pub(crate) fn validate_sug_id(sug_id: &str) -> Result<(), CoreError> {
     if sug_id.is_empty() || sug_id.contains(':') {
         return Err(CoreError::InvalidInput(format!(
             "suggestion id '{sug_id}' must be non-empty and must not contain ':'"
@@ -219,11 +227,11 @@ fn validate_actor_can_suggest(actor: &VerifiedActor) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn is_active_mark_value(val: &LoroValue) -> bool {
+pub(crate) fn is_active_mark_value(val: &LoroValue) -> bool {
     !matches!(val, LoroValue::Null | LoroValue::Bool(false))
 }
 
-fn extract_str_field<'a>(val: &'a LoroValue, field: &str) -> Option<&'a str> {
+pub(crate) fn extract_str_field<'a>(val: &'a LoroValue, field: &str) -> Option<&'a str> {
     let LoroValue::Map(map) = val else {
         return None;
     };
@@ -233,7 +241,7 @@ fn extract_str_field<'a>(val: &'a LoroValue, field: &str) -> Option<&'a str> {
     }
 }
 
-fn extract_parent_id(val: &LoroValue) -> Result<Option<String>, String> {
+pub(crate) fn extract_parent_id(val: &LoroValue) -> Result<Option<String>, String> {
     let LoroValue::Map(map) = val else {
         return Err("suggestion metadata must be a map".to_owned());
     };
@@ -638,7 +646,7 @@ fn find_text_in_node(
     Ok(None)
 }
 
-fn doc_contains_suggestion_id(doc: &LoroDoc, sug_id: &str) -> bool {
+pub(crate) fn doc_contains_suggestion_id(doc: &LoroDoc, sug_id: &str) -> bool {
     let root = doc.get_map(ROOT_DOC_KEY);
     node_contains_suggestion_id(&root, sug_id, 0)
 }
@@ -736,6 +744,14 @@ pub fn build_suggest_text_edit(
     }
 
     configure_loro_styles(doc);
+    check_inline_edit(doc, container_id)?;
+    let scope = enclosing_insertion(doc, container_id);
+    let block_parent = scope
+        .as_ref()
+        .and_then(|scope| scope.other_author_parent(actor));
+    let own_block = scope
+        .as_ref()
+        .filter(|scope| scope.author_id == actor.actor_key);
     let text = match find_reachable_text_or_empty_textblock(doc, container_id)? {
         TextEditTarget::Text { text, .. } => text,
         TextEditTarget::EmptyTextblock { block_map, .. } => {
@@ -763,18 +779,15 @@ pub fn build_suggest_text_edit(
             let insert_char_len = insert_text.chars().count();
             let new_text = children.push_container(LoroText::new())?;
             new_text.insert(0, insert_text)?;
-            let meta = make_suggestion_meta(new_sug_id, actor, ctx.now_ms, None);
-            new_text.mark(
-                0..insert_char_len,
-                &format!("suggestionInsert:{new_sug_id}"),
-                meta,
-            )?;
+            let id = own_block.map_or(new_sug_id, |scope| scope.id.as_str());
+            let meta = make_suggestion_meta(id, actor, ctx.now_ms, block_parent.as_deref());
+            new_text.mark(0..insert_char_len, &format!("suggestionInsert:{id}"), meta)?;
             doc.commit_with(CommitOptions::new().origin(SUGGEST_ORIGIN));
             let update_bytes = doc.export(ExportMode::updates(&prev_vv))?;
             return Ok(SuggestOpResult {
-                sug_id: new_sug_id.to_owned(),
-                parent_id: None,
-                created_new: true,
+                sug_id: id.to_owned(),
+                parent_id: block_parent,
+                created_new: own_block.is_none(),
                 removed_empty_suggestion: false,
                 update_bytes,
             });
@@ -797,10 +810,14 @@ pub fn build_suggest_text_edit(
     // Case 1: Pure insertion (delete_range is empty).
     if delete_range.is_empty() {
         let pos = delete_range.start;
-        let parent_id = strictly_enclosing_other_author_insert(&chars, pos, &actor.actor_key);
+        let parent_id =
+            strictly_enclosing_other_author_insert(&chars, pos, &actor.actor_key).or(block_parent);
 
-        let mut chosen_sug_id = new_sug_id.to_owned();
-        let mut created_new = true;
+        let mut chosen_sug_id = own_block
+            .filter(|_| parent_id.is_none())
+            .map_or(new_sug_id, |scope| scope.id.as_str())
+            .to_owned();
+        let mut created_new = chosen_sug_id == new_sug_id;
         let mut resolved_parent = parent_id.clone();
 
         if ctx.within_window() {
@@ -939,7 +956,8 @@ pub fn build_suggest_text_edit(
             }
             own_delete_ranges.push(abs_idx..(abs_idx + 1));
         } else {
-            let parent = innermost_other_author_insert(&chars[abs_idx], &actor.actor_key);
+            let parent = innermost_other_author_insert(&chars[abs_idx], &actor.actor_key)
+                .or_else(|| block_parent.clone());
             keep_for_del_mark.push((abs_idx, parent));
         }
     }
@@ -1095,6 +1113,7 @@ pub fn build_suggest_format_edit(
     }
 
     configure_loro_styles(doc);
+    check_inline_edit(doc, container_id)?;
     let (text, owner_node_name) = find_reachable_text(doc, container_id)?;
     if owner_node_name == "codeBlock" {
         return Err(CoreError::InvalidInput(
@@ -1112,11 +1131,14 @@ pub fn build_suggest_format_edit(
     doc.commit();
     let prev_vv = doc.oplog_vv();
     let chars = char_attrs_snapshot(&text);
+    let block_parent =
+        enclosing_insertion(doc, container_id).and_then(|scope| scope.other_author_parent(actor));
 
     // Group sub-ranges by enclosing other-author suggestionInsert parent_id.
     let mut mark_runs: Vec<(Range<usize>, Option<String>)> = Vec::new();
     for idx in range.clone() {
-        let parent = innermost_other_author_insert(&chars[idx], &actor.actor_key);
+        let parent = innermost_other_author_insert(&chars[idx], &actor.actor_key)
+            .or_else(|| block_parent.clone());
         if let Some((last_r, last_p)) = mark_runs.last_mut() {
             if last_r.end == idx && last_p == &parent {
                 last_r.end = idx + 1;
@@ -1339,25 +1361,75 @@ fn withdraw_in_text(
 // ============================================================================
 
 #[derive(Debug, Clone)]
+struct InsertionScope {
+    id: String,
+    author_id: String,
+}
+
+impl InsertionScope {
+    fn from_node(node: &LoroMap) -> Option<Self> {
+        let meta = block_suggestion(node)?;
+        if !block_op(&meta)?.is_insertion() {
+            return None;
+        }
+        Some(Self {
+            id: extract_str_field(&meta, "id")?.to_owned(),
+            author_id: extract_str_field(&meta, "authorId")?.to_owned(),
+        })
+    }
+
+    fn other_author_parent(&self, actor: &VerifiedActor) -> Option<String> {
+        (self.author_id != actor.actor_key).then(|| self.id.clone())
+    }
+}
+
+fn enclosing_insertion(doc: &LoroDoc, id: &ContainerID) -> Option<InsertionScope> {
+    doc.get_path_to_container(id)?
+        .iter()
+        .rev()
+        .find_map(|(id, _)| match doc.get_container(id.clone()) {
+            Some(Container::Map(node)) => InsertionScope::from_node(&node),
+            _ => None,
+        })
+}
+
+fn has_pending_source(doc: &LoroDoc, id: &ContainerID) -> bool {
+    doc.get_path_to_container(id).is_some_and(|path| {
+        path.iter()
+            .any(|(id, _)| match doc.get_container(id.clone()) {
+                Some(Container::Map(node)) => block_suggestion(&node)
+                    .and_then(|meta| block_op(&meta))
+                    .is_some_and(|op| !op.is_insertion()),
+                _ => false,
+            })
+    })
+}
+
+fn check_inline_edit(doc: &LoroDoc, id: &ContainerID) -> Result<(), CoreError> {
+    if has_pending_source(doc, id) {
+        return Err(CoreError::InvalidInput(
+            "block has a pending structural suggestion".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
 enum ContainerRole {
     DocRootMap,
-    NodeMap {
-        #[allow(dead_code)]
-        node_name: String,
-    },
+    NodeMap,
     NodeAttrsMap {
         owner_node_id: ContainerID,
         #[allow(dead_code)]
         owner_node_name: String,
     },
     NodeChildrenList {
-        #[allow(dead_code)]
-        owner_node_id: ContainerID,
-        #[allow(dead_code)]
         owner_node_name: String,
+        insertion: Option<InsertionScope>,
     },
     Text {
         owner_node_name: String,
+        insertion: Option<InsertionScope>,
     },
 }
 
@@ -1375,13 +1447,14 @@ fn collect_reachable_containers(doc: &LoroDoc) -> HashMap<ContainerID, Container
         return map;
     }
     map.insert(root.id(), ContainerRole::DocRootMap);
-    collect_node_containers(&root, &mut map, 0);
+    collect_node_containers(&root, &mut map, None, 0);
     map
 }
 
 fn collect_node_containers(
     node_map: &LoroMap,
     out: &mut HashMap<ContainerID, ContainerRole>,
+    inherited: Option<&InsertionScope>,
     depth: usize,
 ) {
     if depth > MAX_SCHEMA_DEPTH {
@@ -1389,6 +1462,11 @@ fn collect_node_containers(
     }
     let node_name = read_node_name(node_map).unwrap_or_default();
     let owner_id = node_map.id();
+    let scope = InsertionScope::from_node(node_map);
+    let insertion = scope.as_ref().or(inherited);
+    if depth > 0 {
+        out.insert(owner_id.clone(), ContainerRole::NodeMap);
+    }
 
     if let Some(ValueOrContainer::Container(Container::Map(attrs))) = node_map.get(ATTRIBUTES_KEY) {
         out.insert(
@@ -1405,8 +1483,8 @@ fn collect_node_containers(
         out.insert(
             children.id(),
             ContainerRole::NodeChildrenList {
-                owner_node_id: owner_id.clone(),
                 owner_node_name: node_name.clone(),
+                insertion: insertion.cloned(),
             },
         );
         for idx in 0..children.len() {
@@ -1416,18 +1494,12 @@ fn collect_node_containers(
                         text.id(),
                         ContainerRole::Text {
                             owner_node_name: node_name.clone(),
+                            insertion: insertion.cloned(),
                         },
                     );
                 }
                 Some(ValueOrContainer::Container(Container::Map(child_map))) => {
-                    let child_name = read_node_name(&child_map).unwrap_or_default();
-                    out.insert(
-                        child_map.id(),
-                        ContainerRole::NodeMap {
-                            node_name: child_name,
-                        },
-                    );
-                    collect_node_containers(&child_map, out, depth + 1);
+                    collect_node_containers(&child_map, out, insertion, depth + 1);
                 }
                 _ => {}
             }
@@ -1527,6 +1599,15 @@ fn validate_suggestion_actor_meta(
             )));
         }
     }
+    if extract_parent_id(val)
+        .map_err(SuggestViolation::InvalidNestedParent)?
+        .as_deref()
+        == Some(expected_id)
+    {
+        return Err(SuggestViolation::InvalidNestedParent(format!(
+            "{kind} '{expected_id}' cannot be its own parent"
+        )));
+    }
     if !has_valid_timestamp(val) {
         return Err(SuggestViolation::UnauthorizedMarkChange(format!(
             "{kind} '{expected_id}' is missing numeric createdAt"
@@ -1589,6 +1670,7 @@ fn validate_suggestion_block_meta(
     val: &LoroValue,
     actor: &VerifiedActor,
     allowed_ops: &[&str],
+    expected_parent: Option<&str>,
 ) -> Result<String, SuggestViolation> {
     let Some(id) = extract_str_field(val, "id") else {
         return Err(SuggestViolation::UnauthorizedBlockMutation(
@@ -1596,6 +1678,15 @@ fn validate_suggestion_block_meta(
         ));
     };
     validate_suggestion_actor_meta(val, id, actor, "suggestionBlock")?;
+    if extract_parent_id(val)
+        .map_err(SuggestViolation::InvalidNestedParent)?
+        .as_deref()
+        != expected_parent
+    {
+        return Err(SuggestViolation::InvalidNestedParent(format!(
+            "structural proposal must have parentId {expected_parent:?}"
+        )));
+    }
     let op = extract_str_field(val, "op").unwrap_or("");
     if !allowed_ops.contains(&op) {
         return Err(SuggestViolation::UnauthorizedBlockMutation(format!(
@@ -1738,6 +1829,11 @@ fn validate_captured_diffs(
     let baseline_reachable = collect_reachable_containers(baseline_doc);
     let shadow_reachable = collect_reachable_containers(shadow);
 
+    let mut structural = StructuralValidation {
+        shadow,
+        baseline_reachable: &baseline_reachable,
+        groups: HashMap::new(),
+    };
     let mut touched_ids: BTreeSet<String> = BTreeSet::new();
     let mut validated_new_containers: HashSet<ContainerID> = HashSet::new();
     let mut deleted_baseline_containers: HashSet<ContainerID> = HashSet::new();
@@ -1763,12 +1859,19 @@ fn validate_captured_diffs(
         };
 
         match (base_role, diff) {
-            (ContainerRole::Text { owner_node_name }, OwnedDiff::Text(deltas)) => {
+            (
+                ContainerRole::Text {
+                    owner_node_name,
+                    insertion,
+                },
+                OwnedDiff::Text(deltas),
+            ) => {
                 validate_existing_text_diff(
                     baseline_doc,
                     shadow,
                     cid,
                     owner_node_name,
+                    insertion.as_ref(),
                     deltas,
                     actor,
                     &mut touched_ids,
@@ -1776,7 +1879,8 @@ fn validate_captured_diffs(
             }
             (
                 ContainerRole::NodeChildrenList {
-                    owner_node_name, ..
+                    owner_node_name,
+                    insertion,
                 },
                 OwnedDiff::List(items),
             ) => {
@@ -1785,6 +1889,7 @@ fn validate_captured_diffs(
                     shadow,
                     cid,
                     owner_node_name,
+                    insertion.as_ref(),
                     items,
                     actor,
                     &mut touched_ids,
@@ -1797,7 +1902,7 @@ fn validate_captured_diffs(
                     "Suggest role cannot mutate root 'doc' map".to_owned(),
                 ));
             }
-            (ContainerRole::NodeMap { .. }, OwnedDiff::Map(updated)) => {
+            (ContainerRole::NodeMap, OwnedDiff::Map(updated)) => {
                 let base_map = baseline_doc.get_map(cid.clone());
                 if !node_is_own_inserted_block(&base_map, &actor.actor_key) {
                     return Err(SuggestViolation::UnauthorizedBlockMutation(format!(
@@ -1837,6 +1942,7 @@ fn validate_captured_diffs(
                     baseline_doc,
                     cid,
                     owner_node_id,
+                    &mut structural,
                     updated,
                     actor,
                     &mut touched_ids,
@@ -1877,17 +1983,27 @@ fn validate_captured_diffs(
         }
     }
 
+    if let Some(id) =
+        crate::resolution::foreign_suggestion_id(baseline_doc, &touched_ids, &actor.actor_key)
+    {
+        return Err(SuggestViolation::SpoofedAttribution(format!(
+            "suggestion '{id}' already belongs to another author"
+        )));
+    }
+
     Ok(ValidatedSuggestDelta {
         touched_suggestion_ids: touched_ids.into_iter().collect(),
         exact_snapshot_bytes,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_existing_text_diff(
     baseline_doc: &LoroDoc,
     shadow: &LoroDoc,
     cid: &ContainerID,
     owner_node_name: &str,
+    insertion: Option<&InsertionScope>,
     deltas: &[TextDelta],
     actor: &VerifiedActor,
     touched_ids: &mut BTreeSet<String>,
@@ -1896,6 +2012,8 @@ fn validate_existing_text_diff(
     let shadow_text = shadow.get_text(cid.clone());
     let base_chars = char_attrs_snapshot(&base_text);
     let shadow_chars = char_attrs_snapshot(&shadow_text);
+    let block_parent = insertion.and_then(|scope| scope.other_author_parent(actor));
+    let pending_source = has_pending_source(baseline_doc, cid) || has_pending_source(shadow, cid);
 
     let mut base_pos = 0usize;
     let mut shadow_pos = 0usize;
@@ -1915,10 +2033,18 @@ fn validate_existing_text_diff(
                     for offset in 0..*retain {
                         let b_attrs = &base_chars[base_pos + offset];
                         let s_attrs = &shadow_chars[shadow_pos + offset];
+                        if pending_source
+                            && s_attrs
+                                .iter()
+                                .any(|(key, value)| b_attrs.get(key) != Some(value))
+                        {
+                            return Err(pending_source_violation());
+                        }
                         validate_retained_char_attr_diff(
                             b_attrs,
                             s_attrs,
                             owner_node_name,
+                            block_parent.as_deref(),
                             actor,
                             touched_ids,
                         )?;
@@ -1960,6 +2086,9 @@ fn validate_existing_text_diff(
                 base_pos = del_end;
             }
             TextDelta::Insert { insert, .. } => {
+                if pending_source {
+                    return Err(pending_source_violation());
+                }
                 let char_len = insert.chars().count();
                 if shadow_pos + char_len > shadow_chars.len() {
                     return Err(SuggestViolation::MalformedUpdate(format!(
@@ -1976,6 +2105,7 @@ fn validate_existing_text_diff(
                         last_deleted_span.as_ref(),
                         base_pos,
                         owner_node_name,
+                        block_parent.as_deref(),
                         s_attrs,
                         actor,
                         touched_ids,
@@ -1993,6 +2123,7 @@ fn validate_retained_char_attr_diff(
     base_attrs: &BTreeMap<String, LoroValue>,
     shadow_attrs: &BTreeMap<String, LoroValue>,
     owner_node_name: &str,
+    block_parent: Option<&str>,
     actor: &VerifiedActor,
     touched_ids: &mut BTreeSet<String>,
 ) -> Result<(), SuggestViolation> {
@@ -2069,7 +2200,8 @@ fn validate_retained_char_attr_diff(
             }
         }
 
-        let expected_parent = innermost_other_author_insert(base_attrs, &actor.actor_key);
+        let expected_parent = innermost_other_author_insert(base_attrs, &actor.actor_key)
+            .or_else(|| block_parent.map(str::to_owned));
         let actual_parent = extract_parent_id(nv).map_err(SuggestViolation::InvalidNestedParent)?;
 
         if let Some(sug_id) = key.strip_prefix("suggestionDelete:") {
@@ -2136,6 +2268,7 @@ fn validate_inserted_char_attrs(
     deleted_span: Option<&Range<usize>>,
     base_pos: usize,
     owner_node_name: &str,
+    block_parent: Option<&str>,
     shadow_attrs: &BTreeMap<String, LoroValue>,
     actor: &VerifiedActor,
     touched_ids: &mut BTreeSet<String>,
@@ -2145,7 +2278,8 @@ fn validate_inserted_char_attrs(
         left_surviving_idx,
         right_surviving_idx,
         &actor.actor_key,
-    );
+    )
+    .or_else(|| block_parent.map(str::to_owned));
 
     let mut actor_insert_found: Option<(String, Option<String>)> = None;
 
@@ -2302,6 +2436,7 @@ fn validate_existing_list_diff(
     shadow: &LoroDoc,
     cid: &ContainerID,
     owner_node_name: &str,
+    insertion: Option<&InsertionScope>,
     items: &[ListDiffItem],
     actor: &VerifiedActor,
     touched_ids: &mut BTreeSet<String>,
@@ -2373,6 +2508,9 @@ fn validate_existing_list_diff(
                 base_idx += delete;
             }
             ListDiffItem::Insert { insert, is_move } => {
+                if has_pending_source(baseline_doc, cid) || has_pending_source(shadow, cid) {
+                    return Err(pending_source_violation());
+                }
                 if *is_move {
                     return Err(SuggestViolation::UnauthorizedBlockMutation(
                         "Suggest role cannot move blocks".to_owned(),
@@ -2381,11 +2519,19 @@ fn validate_existing_list_diff(
                 for inserted in insert {
                     match inserted {
                         ValueOrContainer::Container(Container::Map(new_map)) => {
+                            if insertion.is_some() && !is_textblock_node_name(owner_node_name) {
+                                return Err(SuggestViolation::UnauthorizedBlockMutation(
+                                    "cannot insert structural blocks inside an open block insertion".to_owned(),
+                                ));
+                            }
                             let shadow_map = shadow.get_map(new_map.id());
                             validate_newly_inserted_block_tree(
                                 &shadow_map,
                                 actor,
-                                true,
+                                None,
+                                insertion
+                                    .and_then(|scope| scope.other_author_parent(actor))
+                                    .as_deref(),
                                 touched_ids,
                                 validated_new_containers,
                                 0,
@@ -2397,6 +2543,10 @@ fn validate_existing_list_diff(
                                 &shadow_text,
                                 owner_node_name,
                                 actor,
+                                insertion
+                                    .and_then(|scope| scope.other_author_parent(actor))
+                                    .as_deref(),
+                                None,
                                 touched_ids,
                             )?;
                             validated_new_containers.insert(shadow_text.id());
@@ -2443,7 +2593,8 @@ fn collect_subtree_ids(node_map: &LoroMap, out: &mut HashSet<ContainerID>, depth
 fn validate_newly_inserted_block_tree(
     node_map: &LoroMap,
     actor: &VerifiedActor,
-    require_suggestion_block: bool,
+    inherited_block_id: Option<&str>,
+    expected_parent: Option<&str>,
     touched_ids: &mut BTreeSet<String>,
     validated_new_containers: &mut HashSet<ContainerID>,
     depth: usize,
@@ -2464,19 +2615,29 @@ fn validate_newly_inserted_block_tree(
         &["insert"]
     };
 
-    let mut has_valid_block_meta = false;
+    let mut own_block_id = None;
     if let Some(ValueOrContainer::Container(Container::Map(attrs))) = node_map.get(ATTRIBUTES_KEY) {
         validated_new_containers.insert(attrs.id());
         if let Some(ValueOrContainer::Value(val)) = attrs.get("suggestionBlock") {
             if is_active_mark_value(&val) {
-                let id = validate_suggestion_block_meta(&val, actor, allowed_new_ops)?;
-                touched_ids.insert(id);
-                has_valid_block_meta = true;
+                let id =
+                    validate_suggestion_block_meta(&val, actor, allowed_new_ops, expected_parent)?;
+                if inherited_block_id.is_some_and(|parent| id != parent) {
+                    return Err(SuggestViolation::InvalidNestedParent(
+                        "a newly inserted subtree must share its structural suggestion id"
+                            .to_owned(),
+                    ));
+                }
+                touched_ids.insert(id.clone());
+                own_block_id = Some(id);
             }
         }
     }
 
-    if require_suggestion_block && !has_valid_block_meta {
+    let block_id = inherited_block_id.or(own_block_id.as_deref());
+    if block_id.is_none()
+        || (matches!(node_name.as_str(), "image" | "hardBreak") && own_block_id.is_none())
+    {
         return Err(SuggestViolation::UnauthorizedBlockMutation(format!(
             "newly inserted block '{}' must carry valid suggestionBlock ({allowed_new_ops:?}) for actor '{}'",
             node_map.id(),
@@ -2490,14 +2651,22 @@ fn validate_newly_inserted_block_tree(
         for idx in 0..children.len() {
             match children.get(idx) {
                 Some(ValueOrContainer::Container(Container::Text(text))) => {
-                    validate_newly_inserted_text(&text, &node_name, actor, touched_ids)?;
+                    validate_newly_inserted_text(
+                        &text,
+                        &node_name,
+                        actor,
+                        None,
+                        block_id,
+                        touched_ids,
+                    )?;
                     validated_new_containers.insert(text.id());
                 }
                 Some(ValueOrContainer::Container(Container::Map(child_map))) => {
                     validate_newly_inserted_block_tree(
                         &child_map,
                         actor,
-                        false,
+                        block_id,
+                        None,
                         touched_ids,
                         validated_new_containers,
                         depth + 1,
@@ -2519,22 +2688,26 @@ fn validate_newly_inserted_text(
     text: &LoroText,
     owner_node_name: &str,
     actor: &VerifiedActor,
+    expected_parent: Option<&str>,
+    block_id: Option<&str>,
     touched_ids: &mut BTreeSet<String>,
 ) -> Result<(), SuggestViolation> {
     let chars = char_attrs_snapshot(text);
     for (idx, attrs) in chars.iter().enumerate() {
         let mut has_own_insert = false;
         for (key, val) in attrs {
-            if let Some(sug_id) = key.strip_prefix("suggestionInsert:") {
-                validate_suggestion_actor_meta(val, sug_id, actor, "suggestionInsert")?;
+            if key.starts_with("suggestion") {
                 let actual_parent =
                     extract_parent_id(val).map_err(SuggestViolation::InvalidNestedParent)?;
-                if actual_parent.is_some() {
+                if actual_parent.as_deref() != expected_parent {
                     return Err(SuggestViolation::InvalidNestedParent(format!(
-                        "newly inserted text container cannot claim parentId {actual_parent:?}"
+                        "new text claims parentId {actual_parent:?}, expected {expected_parent:?}"
                     )));
                 }
-                has_own_insert = true;
+            }
+            if let Some(sug_id) = key.strip_prefix("suggestionInsert:") {
+                validate_suggestion_actor_meta(val, sug_id, actor, "suggestionInsert")?;
+                has_own_insert |= block_id.is_none_or(|id| id == sug_id);
                 touched_ids.insert(sug_id.to_owned());
             } else if let Some(sug_id) = key.strip_prefix("suggestionDelete:") {
                 validate_suggestion_actor_meta(val, sug_id, actor, "suggestionDelete")?;
@@ -2552,11 +2725,7 @@ fn validate_newly_inserted_text(
                 };
                 validate_suggestion_format_meta(val, sug_id, target_mark, actor)?;
                 touched_ids.insert(sug_id.to_owned());
-            } else if ALLOWED_CONTENT_MARKS.contains(&key.as_str()) {
-                return Err(SuggestViolation::UnauthorizedMarkChange(format!(
-                    "newly inserted text cannot carry direct content mark '{key}'"
-                )));
-            } else {
+            } else if !(block_id.is_some() && ALLOWED_CONTENT_MARKS.contains(&key.as_str())) {
                 return Err(SuggestViolation::UnauthorizedMarkChange(format!(
                     "newly inserted text carries disallowed mark '{key}'"
                 )));
@@ -2573,10 +2742,123 @@ fn validate_newly_inserted_text(
     Ok(())
 }
 
+fn pending_source_violation() -> SuggestViolation {
+    SuggestViolation::UnauthorizedBlockMutation(
+        "cannot suggest an edit inside a pending structural suggestion source".to_owned(),
+    )
+}
+
+struct StructuralValidation<'a> {
+    shadow: &'a LoroDoc,
+    baseline_reachable: &'a HashMap<ContainerID, ContainerRole>,
+    groups: HashMap<ContainerID, BTreeMap<usize, BlockReplacement>>,
+}
+
+impl StructuralValidation<'_> {
+    fn verify_source(
+        &mut self,
+        source: &LoroMap,
+        meta: &LoroValue,
+    ) -> Result<(), SuggestViolation> {
+        let invalid = |message: &str| SuggestViolation::UnauthorizedBlockMutation(message.into());
+        let op = block_op(meta).ok_or_else(|| invalid("invalid structural operation"))?;
+        if op.is_insertion() {
+            return Ok(());
+        }
+        let path = self
+            .shadow
+            .get_path_to_container(&source.id())
+            .ok_or_else(|| invalid("structural source is unreachable"))?;
+        let [.., (list_id, _), (_, loro::Index::Seq(i))] = path.as_slice() else {
+            return Err(invalid("structural source must be in a sibling list"));
+        };
+        let list = self.shadow.get_list(list_id.clone());
+        let replacement = self
+            .groups
+            .entry(list_id.clone())
+            .or_insert_with(|| block_groups(&list).sources)
+            .get(i);
+        if matches!(op, BlockOp::Attr | BlockOp::Join)
+            && replacement.is_none_or(|replacement| {
+                self.baseline_reachable.contains_key(&replacement.node_id)
+            })
+        {
+            return Err(invalid(
+                "structural source needs a contiguous replacement in the same update",
+            ));
+        }
+        if op == BlockOp::Join {
+            let is_textblock = |node: &LoroMap| {
+                matches!(read_node_name(node).as_deref(), Ok("paragraph" | "heading"))
+            };
+            let previous = i.checked_sub(1).and_then(|i| list.get(i));
+            if !is_textblock(source)
+                || !matches!(previous,
+                Some(ValueOrContainer::Container(Container::Map(node)))
+                    if is_textblock(&node) && self.baseline_reachable.contains_key(&node.id()))
+            {
+                return Err(invalid("join needs a preceding compatible text block"));
+            }
+        }
+        let group = extract_str_field(meta, "sourceGroup");
+        if (group.is_some() || matches!(op, BlockOp::Attr | BlockOp::Join))
+            && (group.is_none()
+                || group != replacement.map(|replacement| replacement.source_group.as_str()))
+        {
+            return Err(invalid(
+                "structural source range does not match the staged replacement",
+            ));
+        }
+        let digest = extract_str_field(meta, "sourceDigest");
+        if digest.is_some() || replacement.is_some() {
+            let expected =
+                block_source_digest(source).map_err(|error| invalid(&error.to_string()))?;
+            if digest != Some(&expected) {
+                return Err(invalid(
+                    "structural source snapshot does not match the committed block",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn verify_attr_baseline(
+    node: &LoroMap,
+    attrs: &LoroMap,
+    metadata: &LoroValue,
+) -> Result<(), SuggestViolation> {
+    let (previous_type, previous_attrs) = previous_block_state(metadata);
+    let name = read_node_name(node)?;
+    let LoroValue::Map(current) = attrs.get_deep_value() else {
+        unreachable!("attributes are a map")
+    };
+    if previous_type.is_some_and(|previous| previous != name)
+        || previous_attrs.is_some_and(|previous| {
+            current
+                .iter()
+                .filter(|(key, value)| {
+                    key.as_str() != SUGGESTION_BLOCK_KEY && !matches!(value, LoroValue::Null)
+                })
+                .count()
+                != previous.len()
+                || previous
+                    .iter()
+                    .any(|(key, value)| current.get(key) != Some(value))
+        })
+    {
+        return Err(SuggestViolation::UnauthorizedBlockMutation(
+            "block conversion rollback state differs from the committed block".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_existing_attrs_diff(
     baseline_doc: &LoroDoc,
     attrs_cid: &ContainerID,
     owner_node_id: &ContainerID,
+    structural: &mut StructuralValidation<'_>,
     updated: &[(String, Option<ValueOrContainer>)],
     actor: &VerifiedActor,
     touched_ids: &mut BTreeSet<String>,
@@ -2648,7 +2930,22 @@ fn validate_existing_attrs_diff(
                             &["delete", "attr", "join"]
                         }
                     };
-                    let id = validate_suggestion_block_meta(new_val, actor, allowed_ops)?;
+                    let parent = old_sb
+                        .as_ref()
+                        .map(extract_parent_id)
+                        .transpose()
+                        .map_err(SuggestViolation::InvalidNestedParent)?
+                        .flatten();
+                    let id = validate_suggestion_block_meta(
+                        new_val,
+                        actor,
+                        allowed_ops,
+                        parent.as_deref(),
+                    )?;
+                    if block_op(new_val) == Some(BlockOp::Attr) {
+                        verify_attr_baseline(&base_owner, &base_attrs, new_val)?;
+                    }
+                    structural.verify_source(&base_owner, new_val)?;
                     touched_ids.insert(id);
                 }
             }
