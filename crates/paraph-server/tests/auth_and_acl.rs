@@ -2486,7 +2486,7 @@ async fn postgres_auth_oidc_share_links_acl_and_audit_logs() {
 async fn mobile_oidc_handoff_requires_private_flow_id_and_consumes_it_once() {
     use openidconnect::url::Url;
 
-    let (issuer_url, _) = start_mock_oidc_provider("paraph-client").await;
+    let (issuer_url, provider) = start_mock_oidc_provider("paraph-client").await;
     let issuer: SocketAddr = issuer_url.strip_prefix("http://").unwrap().parse().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -2500,37 +2500,51 @@ async fn mobile_oidc_handoff_requires_private_flow_id_and_consumes_it_once() {
         scopes: ["openid", "email", "profile", "groups"]
             .map(str::to_owned)
             .to_vec(),
+        groups_claim: "realm_access.roles".to_owned(),
+        ..OidcConfig::default()
     });
     let db = EphemeralSqlite::create();
     let store = DbStore::connect(db.url()).await.unwrap();
-    let (app, _) = build_app(config, store);
+    let (app, _) = build_app(config, store.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    let start = "/api/v1/auth/mobile/oidc/start";
+    async fn start_mobile_flow(address: SocketAddr, issuer: SocketAddr) -> (String, String) {
+        let response = http_req(
+            address,
+            "POST",
+            "/api/v1/auth/mobile/oidc/start",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(response.status, 200);
+        assert!(response.set_cookies().is_empty());
+        let flow = response.json();
+        let flow_id = flow["data"]["flowId"].as_str().unwrap().to_owned();
+        let authorize_url = flow["data"]["authorizeUrl"].as_str().unwrap();
+        let authorize = http_req(
+            issuer,
+            "GET",
+            authorize_url
+                .strip_prefix(&format!("http://{issuer}"))
+                .unwrap(),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(authorize.status, 302);
+        let callback_path = authorize
+            .header("location")
+            .unwrap()
+            .strip_prefix(&format!("http://{address}"))
+            .unwrap()
+            .to_owned();
+        (flow_id, callback_path)
+    }
+
     let complete = "/api/v1/auth/mobile/oidc/complete";
-    let response = http_req(address, "POST", start, None, None).await;
-    assert_eq!(response.status, 200);
-    assert!(response.set_cookies().is_empty());
-    let flow = response.json();
-    let flow_id = flow["data"]["flowId"].as_str().unwrap();
-    let authorize_url = flow["data"]["authorizeUrl"].as_str().unwrap();
-    let authorize = http_req(
-        issuer,
-        "GET",
-        authorize_url
-            .strip_prefix(&format!("http://{issuer}"))
-            .unwrap(),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(authorize.status, 302);
-    let callback_path = authorize
-        .header("location")
-        .unwrap()
-        .strip_prefix(&format!("http://{address}"))
-        .unwrap();
-    let browser = http_req(address, "GET", callback_path, None, None).await;
+    let (flow_id, callback_path) = start_mobile_flow(address, issuer).await;
+    let browser = http_req(address, "GET", &callback_path, None, None).await;
     assert_eq!(browser.status, 303);
     assert!(browser.set_cookies().is_empty());
     let callback = Url::parse(browser.header("location").unwrap()).unwrap();
@@ -2557,5 +2571,83 @@ async fn mobile_oidc_handoff_requires_private_flow_id_and_consumes_it_once() {
     let replay = http_req(address, "POST", complete, None, Some(&payload)).await;
     assert_eq!(replay.status, 401);
     assert!(replay.set_cookies().is_empty());
+    let (flow_id, callback_path) = start_mobile_flow(address, issuer).await;
+    let callback = Url::parse(&format!("http://{address}{callback_path}")).unwrap();
+    let params = callback.query_pairs().collect::<HashMap<_, _>>();
+    let state = &params["state"];
+    let redirect = http_req(
+        address,
+        "GET",
+        &format!("/api/v1/auth/oidc/callback?state={state}&error=access_denied"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(redirect.status, 303);
+    assert!(redirect
+        .header("location")
+        .unwrap()
+        .contains("error=oidc_provider_error"));
+
+    let mismatched = json!({ "flowId": flow_id, "code": params["code"], "state": "wrong" });
+    assert_eq!(
+        http_req(address, "POST", complete, None, Some(&mismatched))
+            .await
+            .status,
+        401
+    );
+
+    let (flow_id, callback_path) = start_mobile_flow(address, issuer).await;
+    let callback = Url::parse(&format!("http://{address}{callback_path}")).unwrap();
+    let params = callback.query_pairs().collect::<HashMap<_, _>>();
+    let bad_code = json!({ "flowId": flow_id, "code": "invalid", "state": params["state"] });
+    assert_eq!(
+        http_req(address, "POST", complete, None, Some(&bad_code))
+            .await
+            .status,
+        502
+    );
+
+    provider.next_identity.lock().unwrap().groups.clear();
+    let (flow_id, callback_path) = start_mobile_flow(address, issuer).await;
+    let callback = Url::parse(&format!("http://{address}{callback_path}")).unwrap();
+    let params = callback.query_pairs().collect::<HashMap<_, _>>();
+    let forbidden = json!({ "flowId": flow_id, "code": params["code"], "state": params["state"] });
+    assert_eq!(
+        http_req(address, "POST", complete, None, Some(&forbidden))
+            .await
+            .status,
+        403
+    );
+
+    let logs = store
+        .list_audit_logs(&paraph_server::store::AuditLogQuery {
+            action: Some("auth.login_failed".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(logs.total, 6);
+    let mut reasons: Vec<_> = logs
+        .items
+        .iter()
+        .map(|item| {
+            assert_eq!(item.metadata["method"], "oidc");
+            assert_eq!(item.metadata["client"], "mobile");
+            item.metadata["reason"].as_str().unwrap()
+        })
+        .collect();
+    reasons.sort_unstable();
+    assert_eq!(
+        reasons,
+        [
+            "GROUP_NOT_ALLOWED",
+            "OIDC_PROVIDER_ERROR",
+            "OIDC_STATE_INVALID",
+            "OIDC_STATE_INVALID",
+            "OIDC_STATE_MISMATCH",
+            "OIDC_UPSTREAM_ERROR",
+        ]
+    );
     server.abort();
 }

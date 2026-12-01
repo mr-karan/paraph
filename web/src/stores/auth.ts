@@ -110,7 +110,7 @@ export const useAuthStore = defineStore("auth", () => {
   function resetForServerChange(): void {
     inFlightLoad = null;
     applyAuthState({
-      authenticated: false, user: null, oidcEnabled: false,
+      authenticated: false, user: null, oidcEnabled: false, oidcDisplayName: null,
       localAuthEnabled: false, devOpenAccess: false,
     });
     loaded.value = false;

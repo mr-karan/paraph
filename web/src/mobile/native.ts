@@ -4,25 +4,36 @@ import {
   type PluginListenerHandle, type ShareOptions,
 } from "../../../mobile/plugins";
 
+export const HTTPS_REQUIRED = "This server requires HTTPS for sign-in. Use its HTTPS address or set the server's public_url to the LAN HTTP address.";
+
 const SERVER_KEY = "paraph.serverUrl";
 let serverUrl: string | null = null;
 
 type SocketEvent =
-  | { id: number; kind: "open" }
-  | { id: number; kind: "message"; data: string }
-  | { id: number; kind: "close"; code: number; reason: string };
+  | { id: string; kind: "open" }
+  | { id: string; kind: "message"; data: string }
+  | { id: string; kind: "close"; code: number; reason: string };
+
+interface NativeDownload {
+  id: string;
+  fileUrl: string;
+}
+
+interface NativeRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
 
 interface NativeTransport {
   configure(options: { server: string }): Promise<void>;
-  request(options: {
-    url: string;
-    method: string;
-    headers: Record<string, string>;
-    body?: string;
-  }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
-  connect(options: { id: number; url: string }): Promise<void>;
-  send(options: { id: number; data: string }): Promise<void>;
-  disconnect(options: { id: number }): Promise<void>;
+  request(options: NativeRequest & { downloadName: string }): Promise<NativeDownload>;
+  request(options: NativeRequest): Promise<{ status: number; headers: Record<string, string>; body: string }>;
+  releaseDownload(options: { id: string }): Promise<void>;
+  connect(options: { id: string; url: string }): Promise<void>;
+  send(options: { id: string; data: string }): Promise<void>;
+  disconnect(options: { id: string }): Promise<void>;
   authenticate(options: { url: string }): Promise<{ url: string }>;
   addListener(event: "socket", callback: (event: SocketEvent) => void): Promise<PluginListenerHandle>;
 }
@@ -115,36 +126,56 @@ function decodeBytes(encoded: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export function apiFetch(path: string, init?: RequestInit): Promise<Response>;
+export function apiFetch(path: string, init: RequestInit, downloadName: string): Promise<NativeDownload>;
+export async function apiFetch(path: string, init: RequestInit = {}, downloadName?: string): Promise<Response | NativeDownload> {
   const url = resolveApiUrl(path);
-  if (!isNativeMobile()) return fetch(url, { credentials: "same-origin", ...init });
+  if (!isNativeMobile()) {
+    if (downloadName !== undefined) throw new Error("Native download is unavailable.");
+    return fetch(url, { credentials: "same-origin", ...init });
+  }
   if (!serverUrl) throw new Error("Connect to a Paraph server first.");
-  return nativeFetch(url, { ...init, credentials: "include" });
+  const nativeInit = { ...init, credentials: "include" } satisfies RequestInit;
+  if (downloadName === undefined) return nativeFetch(url, nativeInit);
+  const request = await bridgeRequest(url, nativeInit);
+  return transport.request({ ...request, downloadName });
+}
+
+export async function shareApiDownload(path: string, filename: string): Promise<void> {
+  const { id, fileUrl } = await apiFetch(path, {}, filename);
+  try {
+    await nativeShare({ files: [fileUrl] });
+  } finally {
+    await transport.releaseDownload({ id }).catch(reportNativeError);
+  }
 }
 
 export function probeServer(base: string, path: "/healthz" | "/api/v1/health"): Promise<Response> {
   return nativeFetch(parseServerUrl(base) + path, { credentials: "omit" });
 }
 
-async function nativeFetch(url: string, init: RequestInit): Promise<Response> {
+async function bridgeRequest(url: string, init: RequestInit): Promise<NativeRequest> {
   const request = new Request(url, init);
-  const result = await transport.request({
+  return {
     url,
     method: request.method,
     headers: Object.fromEntries(request.headers),
     body: request.body ? encodeBytes(new Uint8Array(await request.arrayBuffer())) : undefined,
-  });
+  };
+}
+
+async function nativeFetch(url: string, init: RequestInit): Promise<Response> {
+  const request = await bridgeRequest(url, init);
+  const result = await transport.request(request);
   const emptyBody = [204, 205, 304].includes(result.status) || request.method === "HEAD";
   return new Response(emptyBody ? null : decodeBytes(result.body), {
     status: result.status, headers: result.headers,
   });
 }
 
-let nextSocketId = 0;
-
 class NativeSocket extends EventTarget {
   readyState: number = WebSocket.CONNECTING;
-  private readonly id = ++nextSocketId;
+  private readonly id = crypto.randomUUID();
   private listener: PluginListenerHandle | null = null;
 
   constructor(url: string) {

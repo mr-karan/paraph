@@ -250,9 +250,18 @@ pub async fn oidc_callback_handler(
         .as_deref()
         .filter(|value| oidc.is_native_callback(value))
     {
+        let code = query.code.as_deref().filter(|_| query.error.is_none());
+        if code.is_none() {
+            let reason = if query.error.is_some() {
+                "OIDC_PROVIDER_ERROR"
+            } else {
+                "OIDC_CODE_MISSING"
+            };
+            audit_mobile_oidc_failure(&state, &ctx, reason).await;
+        }
         let mut params = form_urlencoded::Serializer::new(String::new());
         params.append_pair("state", callback_state);
-        match query.code.as_deref().filter(|_| query.error.is_none()) {
+        match code {
             Some(code) => {
                 params.append_pair("code", code);
             }
@@ -343,7 +352,7 @@ pub async fn oidc_callback_handler(
         }
     };
 
-    let result = finish_oidc_login(&state, ctx, verified, false).await;
+    let result = finish_oidc_login(&state, &ctx, verified, false).await;
     match result {
         Ok(response) => attach_clear(response),
         Err(err) => oidc_failure(oidc_browser_error_code(&err), server_error_to_response(err)),
@@ -387,6 +396,21 @@ pub async fn mobile_oidc_start_handler(
     })
 }
 
+async fn audit_mobile_oidc_failure(state: &AppState, ctx: &RequestContext, reason: &str) {
+    record_audit(
+        &state.store,
+        None,
+        None,
+        None,
+        ctx.ip_addr.clone(),
+        ctx.user_agent.clone(),
+        None,
+        "auth.login_failed",
+        json!({ "method": "oidc", "client": "mobile", "reason": reason }),
+    )
+    .await;
+}
+
 pub async fn mobile_oidc_complete_handler(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
@@ -403,15 +427,28 @@ pub async fn mobile_oidc_complete_handler(
         .complete_callback(&body.flow_id, &body.code, &body.state, true)
         .await
     {
-        Ok(verified) => finish_oidc_login(&state, ctx, verified, true).await,
+        Ok(verified) => finish_oidc_login(&state, &ctx, verified, true).await,
         Err(err) => Err(err),
     };
-    with_no_store(result.unwrap_or_else(server_error_to_response))
+    with_no_store(match result {
+        Ok(response) => response,
+        Err(err) => {
+            let reason = match &err {
+                ServerError::Unauthorized { code, .. }
+                | ServerError::Forbidden { code, .. }
+                | ServerError::Conflict { code, .. } => code,
+                ServerError::AuthUpstream(_) => "OIDC_UPSTREAM_ERROR",
+                _ => "OIDC_LOGIN_FAILED",
+            };
+            audit_mobile_oidc_failure(&state, &ctx, reason).await;
+            server_error_to_response(err)
+        }
+    })
 }
 
 async fn finish_oidc_login(
     state: &AppState,
-    ctx: RequestContext,
+    ctx: &RequestContext,
     verified: OidcVerifiedUser,
     native: bool,
 ) -> Result<Response, ServerError> {
@@ -439,7 +476,7 @@ async fn finish_oidc_login(
                         ..
                     }
                 ) {
-                    return attach_clear(server_error_to_response(err));
+                    return Err(err);
                 }
             }
         }
@@ -450,7 +487,7 @@ async fn finish_oidc_login(
                         state.room_hub.notify_acl_change(doc).await;
                     }
                 }
-                Err(err) => return attach_clear(server_error_to_response(err)),
+                Err(err) => return Err(err),
             }
         }
     }
@@ -459,7 +496,7 @@ async fn finish_oidc_login(
     let ttl_days = state.config.auth.session_ttl_days;
     let expires_at = OffsetDateTime::now_utc() + TimeDuration::days(ttl_days as i64);
 
-    if let Err(err) = state
+    state
         .store
         .create_session(
             &token_hash,
@@ -468,18 +505,15 @@ async fn finish_oidc_login(
             ctx.user_agent.as_deref(),
             expires_at,
         )
-        .await
-    {
-        return Ok(server_error_to_response(err));
-    }
+        .await?;
 
     record_audit(
         &state.store,
         Some(user.id),
         None,
         None,
-        ctx.ip_addr,
-        ctx.user_agent,
+        ctx.ip_addr.clone(),
+        ctx.user_agent.clone(),
         None,
         "auth.login",
         json!({

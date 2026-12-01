@@ -17,11 +17,15 @@ import {
   DropdownMenuTrigger,
 } from "reka-ui";
 import {
+  downloadDocExport,
   exportDocUrl,
+  type DocExportFormat,
   importMarkdownRevision,
   type MarkdownDiffStats,
   type MarkdownImportMode,
 } from "../api/client";
+
+import { isNativeMobile } from "../mobile/native";
 
 const props = defineProps<{ docId: string; role: DocRole }>();
 const emit = defineEmits<{ imported: [stats: MarkdownDiffStats] }>();
@@ -34,6 +38,27 @@ const file = ref<File>();
 const mode = ref<MarkdownImportMode>("edit");
 const error = ref("");
 const running = ref(false);
+
+const exportError = ref("");
+const exporting = ref(false);
+const exportOptions = [
+  { format: "md", label: "Export clean .md" },
+  { format: "critic", label: "Export CriticMarkup .md" },
+  { format: "zip", label: "Export review bundle (.zip)" },
+] satisfies { format: DocExportFormat; label: string }[];
+
+async function exportNative(format: DocExportFormat) {
+  if (exporting.value) return;
+  exportError.value = "";
+  exporting.value = true;
+  try {
+    await downloadDocExport(props.docId, format);
+  } catch (err) {
+    exportError.value = err instanceof Error ? err.message : "Could not export the document.";
+  } finally {
+    exporting.value = false;
+  }
+}
 
 watch(canEdit, (ok) => {
   if (!ok) mode.value = "suggest";
@@ -100,15 +125,14 @@ function focusTrigger(event: Event) {
         :side-offset="6"
         @close-auto-focus="(event) => isOpen && event.preventDefault()"
       >
-        <DropdownMenuItem as-child>
-          <a :href="exportDocUrl(docId, 'md')" download>Export clean .md</a>
-        </DropdownMenuItem>
-        <DropdownMenuItem as-child>
-          <a :href="exportDocUrl(docId, 'critic')" download>Export CriticMarkup .md</a>
-        </DropdownMenuItem>
-        <DropdownMenuItem as-child>
-          <a :href="exportDocUrl(docId, 'zip')" download>Export review bundle (.zip)</a>
-        </DropdownMenuItem>
+        <template v-for="option in exportOptions" :key="option.format">
+          <DropdownMenuItem v-if="isNativeMobile()" :disabled="exporting" @select="exportNative(option.format)">
+            {{ option.label }}
+          </DropdownMenuItem>
+          <DropdownMenuItem v-else as-child>
+            <a :href="exportDocUrl(docId, option.format)" download>{{ option.label }}</a>
+          </DropdownMenuItem>
+        </template>
         <DropdownMenuSeparator v-if="canSuggest" />
         <DropdownMenuItem v-if="canSuggest" @select="openImport">
           Import .md revision
@@ -116,6 +140,8 @@ function focusTrigger(event: Event) {
       </DropdownMenuContent>
     </DropdownMenuPortal>
   </DropdownMenuRoot>
+
+  <span v-if="exportError" class="title-error badge badge-danger" role="alert">{{ exportError }}</span>
 
   <DialogRoot v-model:open="isOpen">
     <DialogPortal>

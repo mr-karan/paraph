@@ -3,7 +3,6 @@ import { createApp } from "vue";
 import App from "./App.vue";
 import { router } from "./router";
 import { initNativeKeyboard, initNativeServerUrl, isNativeMobile, listenForNativeLinks } from "./mobile/native";
-import { openNativeLink } from "./mobile/navigation";
 import { useDocSessionStore } from "./stores/session";
 import "./styles/editorial.css";
 
@@ -28,7 +27,7 @@ async function mountApp(): Promise<void> {
   app.mount("#app");
 
   if (isNativeMobile()) {
-    await router.isReady();
+    const [{ openNativeLink }] = await Promise.all([import("./mobile/navigation"), router.isReady()]);
     await listenForNativeLinks((url) => openNativeLink(router, url));
   }
 }

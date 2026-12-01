@@ -2,10 +2,14 @@
 import { computed, ref, watch } from "vue";
 import { adminAuditExportUrl, listAdminAuditLogs, type AuditLogEntry } from "../api/client";
 
+import { isNativeMobile, shareApiDownload } from "../mobile/native";
+
 const entries = ref<AuditLogEntry[]>([]);
 const total = ref(0);
 const loading = ref(true);
 const error = ref("");
+const exportError = ref("");
+const exporting = ref(false);
 const action = ref("");
 const docId = ref("");
 const actorUserId = ref("");
@@ -16,10 +20,25 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const documentIdInvalid = computed(() => invalidUuid(docId.value));
 const actorIdInvalid = computed(() => invalidUuid(actorUserId.value));
 const filtersInvalid = computed(() => documentIdInvalid.value || actorIdInvalid.value);
-const exports = computed(() => [
-  { label: "JSONL", href: adminAuditExportUrl("jsonl", appliedFilters.value) },
-  { label: "CSV", href: adminAuditExportUrl("csv", appliedFilters.value) },
-]);
+const exports = computed(() => (["jsonl", "csv"] as const).map((format) => ({
+  label: format.toUpperCase(),
+  href: adminAuditExportUrl(format, appliedFilters.value),
+  filename: `audit-logs.${format}`,
+})));
+
+async function exportNativeAudit(link: (typeof exports.value)[number]) {
+  if (filtersInvalid.value || exporting.value) return;
+  exporting.value = true;
+  exportError.value = "";
+  try {
+    await shareApiDownload(link.href, link.filename);
+  } catch (err) {
+    exportError.value = err instanceof Error ? err.message : "Could not export audit logs.";
+  } finally {
+    exporting.value = false;
+  }
+}
+
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 function invalidUuid(value: string) {
@@ -78,9 +97,14 @@ function formatDate(iso: string) {
       <button type="submit" class="btn" :disabled="loading || filtersInvalid">Apply filters</button>
     </form>
     <div class="admin-actions">
-      <a v-for="link in exports" :key="link.label" :href="filtersInvalid ? undefined : link.href"
-        :aria-disabled="filtersInvalid || undefined" class="btn btn-sm" download>Download {{ link.label }}</a>
+      <template v-for="link in exports" :key="link.label">
+        <button v-if="isNativeMobile()" type="button" class="btn btn-sm"
+          :disabled="filtersInvalid || exporting" @click="exportNativeAudit(link)">Download {{ link.label }}</button>
+        <a v-else :href="filtersInvalid ? undefined : link.href"
+          :aria-disabled="filtersInvalid || undefined" class="btn btn-sm" download>Download {{ link.label }}</a>
+      </template>
     </div>
+    <p v-if="exportError" class="docs-error-banner" role="alert">{{ exportError }}</p>
     <p v-if="error" class="docs-error-banner" role="alert">{{ error }}</p>
     <p v-if="loading" class="admin-muted" role="status">Loading audit logs...</p>
     <p v-else-if="!entries.length && !error" class="admin-muted">No matching events.</p>

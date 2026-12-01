@@ -1,5 +1,5 @@
 import type { Router } from "vue-router";
-import { completeNativeOidc, startNativeOidc } from "../api/client";
+import { ApiClientError, completeNativeOidc, startNativeOidc } from "../api/client";
 import { useAuthStore } from "../stores/auth";
 import { sanitizeSafeNextPath } from "../utils/redirect";
 import { closeOidcBrowser, getServerUrl, openOidcBrowser } from "./native";
@@ -40,7 +40,10 @@ export async function openNativeLink(router: Router, raw: string): Promise<void>
       await router.replace(flow.next);
     } catch (error) {
       console.error("Native sign-in failed", error);
-      await router.replace({ name: "login", query: { next: flow.next, error: "oidc_failed" } });
+      const code = error instanceof ApiClientError && error.code === "SECURE_COOKIE_REJECTED"
+        ? "secure_cookie_rejected"
+        : "oidc_failed";
+      await router.replace({ name: "login", query: { next: flow.next, error: code } });
     }
     return;
   }

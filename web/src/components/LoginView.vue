@@ -3,7 +3,7 @@ import { KeyRound, Lock, Moon, Sun } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ApiClientError, loginLocal } from "../api/client";
-import { isNativeMobile } from "../mobile/native";
+import { HTTPS_REQUIRED, isNativeMobile } from "../mobile/native";
 import { signInWithNativeOidc } from "../mobile/navigation";
 import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
@@ -43,6 +43,7 @@ const queryError = computed(() => {
     return null;
   }
   const code = raw.trim().toLowerCase();
+  if (code === "secure_cookie_rejected") return isNativeMobile() ? HTTPS_REQUIRED : null;
   if (code === "share_unavailable" && !isNativeMobile()) return null;
   return LOGIN_ERROR_MESSAGES[code] ?? null;
 });

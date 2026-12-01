@@ -14,7 +14,7 @@ import type {
   EditorInteractionMode,
   LoroDocType,
 } from "loro-prosemirror";
-import { apiFetch, getServerUrl, openSocket, probeServer, resolveWsUrl } from "../mobile/native";
+import { apiFetch, getServerUrl, HTTPS_REQUIRED, isNativeMobile, openSocket, probeServer, resolveWsUrl, shareApiDownload } from "../mobile/native";
 import {
   clampModeForRole,
   type ConnectionStatus,
@@ -879,6 +879,10 @@ async function requestEnvelope<T>(
       headers,
     });
   } catch (err) {
+    if (isNativeMobile() && typeof err === "object" && err !== null &&
+        "code" in err && err.code === "SECURE_COOKIE_REJECTED") {
+      throw new ApiClientError(0, err.code, HTTPS_REQUIRED);
+    }
     const detail = err instanceof Error ? err.message : String(err);
     throw new ApiClientError(0, "NETWORK_ERROR", `Network error: ${detail}`);
   }
@@ -2616,9 +2620,14 @@ export function exportDocUrl(docId: string, format: DocExportFormat): string {
   return `${docResource(docId, "export")}?format=${format}`;
 }
 
-export function downloadDocExport(docId: string, format: DocExportFormat): void {
+export async function downloadDocExport(docId: string, format: DocExportFormat): Promise<void> {
+  const url = exportDocUrl(docId, format);
+  if (isNativeMobile()) {
+    await shareApiDownload(url, format === "zip" ? "document.zip" : "document.md");
+    return;
+  }
   const link = document.createElement("a");
-  link.href = exportDocUrl(docId, format);
+  link.href = url;
   link.download = "";
   link.click();
 }

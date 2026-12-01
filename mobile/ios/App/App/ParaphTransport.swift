@@ -18,6 +18,7 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
     let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "configure", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "releaseDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "send", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise),
@@ -29,7 +30,7 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
     private var generation = 0
     private var cookies: [String: HTTPCookie] = [:]
     private var authentication: ASWebAuthenticationSession?
-    private var sockets: [Int: URLSessionWebSocketTask] = [:]
+    private var sockets: [String: URLSessionWebSocketTask] = [:]
 
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -48,10 +49,20 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
                 call.reject("Invalid Paraph server")
                 return
             }
+            if next == nil || (self.server != nil && self.server != next) {
+                let status = SecItemDelete(self.keychainQuery as CFDictionary)
+                guard status == errSecSuccess || status == errSecItemNotFound else {
+                    call.reject("Unable to clear the previous server session from Keychain")
+                    return
+                }
+            }
+            // The web view configures the transport again after a reload.
+            for socket in Array(self.sockets.values) {
+                self.finish(socket, code: 1001, reason: nil)
+                socket.cancel(with: .goingAway, reason: nil)
+            }
+            self.generation += 1
             if self.server != next {
-                self.sockets.values.forEach { $0.cancel(with: .goingAway, reason: nil) }
-                self.sockets.removeAll()
-                self.generation += 1
                 self.server = next
                 self.cookies = self.loadCookies()
             }
@@ -87,16 +98,30 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
                 }
                 request.httpBody = bytes
             }
-            request.setValue("ios", forHTTPHeaderField: "X-Paraph-Client")
             if !probe { self.addCookies(to: &request) }
             let generation = self.generation
+            if let fallbackName = call.getString("downloadName") {
+                guard !probe, method == "GET", url.path.hasPrefix("/api/v1/") else {
+                    call.reject("Invalid Paraph download")
+                    return
+                }
+                self.download(request, generation: generation, fallbackName: fallbackName, call: call)
+                return
+            }
             self.session.dataTask(with: request) { data, response, error in
                 guard error == nil, let response = response as? HTTPURLResponse else {
                     call.reject(error?.localizedDescription ?? "Paraph did not send an HTTP response")
                     return
                 }
-                if !probe && generation == self.generation {
-                    self.receiveCookies(from: response, url: url)
+                if !probe {
+                    guard generation == self.generation else {
+                        call.reject("The Paraph connection changed")
+                        return
+                    }
+                    guard self.receiveCookies(from: response, url: url) else {
+                        self.rejectSecureCookie(call)
+                        return
+                    }
                 }
                 let headers = ["Content-Type", "Content-Disposition", "Location"].reduce(into: [String: String]()) {
                     $0[$1] = response.value(forHTTPHeaderField: $1)
@@ -107,6 +132,68 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
                     "body": (data ?? Data()).base64EncodedString(),
                 ])
             }.resume()
+        }
+    }
+
+    private func rejectSecureCookie(_ call: CAPPluginCall) {
+        call.reject(
+            "This server requires HTTPS for sign-in. Use its HTTPS address or set the server's public_url to the LAN HTTP address.",
+            "SECURE_COOKIE_REJECTED"
+        )
+    }
+
+    private static var downloadRoot: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("ParaphDownloads", isDirectory: true)
+    }
+
+    private func download(_ request: URLRequest, generation: Int, fallbackName: String, call: CAPPluginCall) {
+        session.downloadTask(with: request) { temporaryFile, response, error in
+            guard error == nil, let temporaryFile, let response = response as? HTTPURLResponse,
+                  let url = request.url else {
+                call.reject(error?.localizedDescription ?? "Paraph did not send the file")
+                return
+            }
+            guard generation == self.generation else {
+                call.reject("The Paraph connection changed")
+                return
+            }
+            guard self.receiveCookies(from: response, url: url) else {
+                self.rejectSecureCookie(call)
+                return
+            }
+            guard (200..<300).contains(response.statusCode) else {
+                call.reject("The export failed (HTTP \(response.statusCode)).")
+                return
+            }
+            let id = UUID().uuidString
+            let directory = Self.downloadRoot.appendingPathComponent(id, isDirectory: true)
+            let name = response.suggestedFilename ?? fallbackName
+            let filename = (name as NSString).lastPathComponent
+            let file = directory.appendingPathComponent(
+                ["", ".", "..", "/"].contains(filename) ? "Paraph export" : filename
+            )
+            let fileManager = FileManager.default
+            do {
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+                try fileManager.moveItem(at: temporaryFile, to: file)
+                call.resolve(["id": id, "fileUrl": file.absoluteString])
+            } catch {
+                try? fileManager.removeItem(at: directory)
+                call.reject("Unable to save the Paraph export", nil, error)
+            }
+        }.resume()
+    }
+
+    @objc func releaseDownload(_ call: CAPPluginCall) {
+        guard let rawID = call.getString("id"), let id = UUID(uuidString: rawID) else {
+            call.reject("Invalid Paraph download ID")
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: Self.downloadRoot.appendingPathComponent(id.uuidString))
+            call.resolve()
+        } catch {
+            call.reject("Unable to remove the temporary Paraph export", nil, error)
         }
     }
 
@@ -138,8 +225,13 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
         }
     }
 
-    private func receiveCookies(from response: HTTPURLResponse, url: URL) {
-        guard let raw = response.value(forHTTPHeaderField: "Set-Cookie") else { return }
+    private func receiveCookies(from response: HTTPURLResponse, url: URL) -> Bool {
+        guard let raw = response.value(forHTTPHeaderField: "Set-Cookie") else { return true }
+        let host = url.host ?? ""
+        let octets = host.split(separator: ".")
+        let loopback = ["localhost", "::1", "[::1]"].contains(host)
+            || (octets.count == 4 && octets.first == "127" && octets.allSatisfy { UInt8($0) != nil })
+        let acceptsSecure = url.scheme == "https" || loopback
         // Foundation coalesces repeated header fields. Expires contains a comma followed by a date.
         let fields = raw.replacingOccurrences(
             of: ",\\s*(?=(?:__Host-)?paraph_[A-Za-z0-9_\\-]+=)", with: "\n", options: .regularExpression
@@ -151,15 +243,16 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
                 if cookie.value.isEmpty || cookie.expiresDate.map({ $0 <= Date() }) == true {
                     cookies.removeValue(forKey: cookie.name)
                 } else {
-                    // Paraph emits Secure cookies on HTTPS and on loopback HTTP only.
-                    let loopback = url.host == "localhost" || url.host == "[::1]" || url.host == "::1"
-                        || url.host?.hasPrefix("127.") == true
-                    if cookie.isSecure && url.scheme != "https" && !loopback { continue }
+                    if cookie.isSecure && !acceptsSecure {
+                        if ["__Host-paraph_session", "paraph_session"].contains(cookie.name) { return false }
+                        continue
+                    }
                     cookies[cookie.name] = cookie
                 }
             }
         }
         saveCookies()
+        return true
     }
 
     private var keychainQuery: [String: Any] {
@@ -214,7 +307,7 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
 
     @objc func connect(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let id = call.getInt("id"), let address = call.getString("url"), let url = URL(string: address),
+            guard let id = call.getString("id"), let address = call.getString("url"), let url = URL(string: address),
                   let server = self.server, Self.origin(url) == server, ["ws", "wss"].contains(url.scheme),
                   url.path.hasPrefix("/api/v1/docs/"), url.path.hasSuffix("/ws") else {
                 call.reject("Invalid Paraph WebSocket address")
@@ -224,6 +317,9 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
             self.addCookies(to: &request)
             let socket = self.session.webSocketTask(with: request)
             socket.maximumMessageSize = 16 * 1024 * 1024
+            if let previous = self.sockets.removeValue(forKey: id) {
+                previous.cancel(with: .goingAway, reason: nil)
+            }
             self.sockets[id] = socket
             socket.resume()
             call.resolve()
@@ -232,7 +328,7 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
 
     @objc func send(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let id = call.getInt("id"), let socket = self.sockets[id],
+            guard let id = call.getString("id"), let socket = self.sockets[id],
                   let encoded = call.getString("data"), let data = Data(base64Encoded: encoded) else {
                 call.reject("Invalid WebSocket frame")
                 return
@@ -246,14 +342,14 @@ final class ParaphTransport: CAPPlugin, CAPBridgedPlugin, URLSessionWebSocketDel
 
     @objc func disconnect(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if let id = call.getInt("id"), let socket = self.sockets.removeValue(forKey: id) {
+            if let id = call.getString("id"), let socket = self.sockets.removeValue(forKey: id) {
                 socket.cancel(with: .normalClosure, reason: nil)
             }
             call.resolve()
         }
     }
 
-    private func receive(id: Int, socket: URLSessionWebSocketTask) {
+    private func receive(id: String, socket: URLSessionWebSocketTask) {
         socket.receive { result in
             DispatchQueue.main.async {
                 guard self.sockets[id] === socket else { return }

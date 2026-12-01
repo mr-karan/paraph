@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isNativeMobile, nativeShare } from "../mobile/native";
+import { isNativeMobile, nativeShare, shareApiDownload } from "../mobile/native";
 import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
 import {
@@ -105,13 +105,27 @@ const activeShareLinks = computed(() =>
   shareLinks.value.filter((link) => link.revokedAt === null),
 );
 
-const exportJsonlHref = computed(() =>
-  props.docId ? docAuditExportUrl(props.docId, "jsonl") : "#",
-);
+const auditExports = computed(() => (["jsonl", "csv"] as const).map((format) => ({
+  format,
+  href: props.docId ? docAuditExportUrl(props.docId, format) : "#",
+  filename: `audit-logs.${format}`,
+})));
+const exportingAudit = ref(false);
 
-const exportCsvHref = computed(() =>
-  props.docId ? docAuditExportUrl(props.docId, "csv") : "#",
-);
+async function exportNativeAudit(href: string, filename: string) {
+  if (!isNativeMobile() || !props.docId || exportingAudit.value) return;
+  const docId = props.docId;
+  const sequence = dialogSessionSeq;
+  exportingAudit.value = true;
+  errorMessage.value = null;
+  try {
+    await shareApiDownload(href, filename);
+  } catch (error) {
+    if (isActiveForDoc(docId, sequence)) errorMessage.value = formatError(error);
+  } finally {
+    exportingAudit.value = false;
+  }
+}
 
 function formatError(err: unknown): string {
   if (err instanceof ApiClientError) {
@@ -1052,24 +1066,21 @@ onBeforeUnmount(() => {
                     <RefreshCw :size="13" />
                     <span>Refresh</span>
                   </button>
-                  <a
-                    :href="exportJsonlHref"
-                    download="audit-logs.jsonl"
+                  <component
+                    :is="isNativeMobile() ? 'button' : 'a'"
+                    v-for="link in auditExports"
+                    :key="link.format"
+                    :href="isNativeMobile() ? undefined : link.href"
+                    :download="isNativeMobile() ? undefined : link.filename"
+                    :type="isNativeMobile() ? 'button' : undefined"
+                    :disabled="isNativeMobile() ? exportingAudit : undefined"
                     class="btn"
-                    data-testid="btn-export-audit-jsonl"
+                    :data-testid="`btn-export-audit-${link.format}`"
+                    @click="exportNativeAudit(link.href, link.filename)"
                   >
                     <Download :size="13" />
-                    <span>Export JSONL</span>
-                  </a>
-                  <a
-                    :href="exportCsvHref"
-                    download="audit-logs.csv"
-                    class="btn"
-                    data-testid="btn-export-audit-csv"
-                  >
-                    <Download :size="13" />
-                    <span>Export CSV</span>
-                  </a>
+                    <span>Export {{ link.format.toUpperCase() }}</span>
+                  </component>
                 </div>
               </div>
 
