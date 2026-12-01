@@ -1,3 +1,4 @@
+pub(crate) mod agent;
 mod history;
 mod restore;
 
@@ -50,6 +51,7 @@ pub struct PeerIdentity {
     pub user_id: Option<Uuid>,
     pub link_id: Option<Uuid>,
     pub grant_token_hash: Option<Vec<u8>>,
+    pub api_token_hash: Option<Vec<u8>>,
     pub session_token_hash: Option<Vec<u8>>,
     pub anon_id: Option<String>,
     pub link_expires_at: Option<OffsetDateTime>,
@@ -706,6 +708,11 @@ impl DocRoomActor {
                     ));
                 } else {
                     self.handle_history(*command).await;
+                    if self.dirty_since_compaction && compact_deadline.is_none() {
+                        *compact_deadline = Some(Box::pin(tokio::time::sleep(
+                            Duration::from_secs(self.crdt.compact_interval_secs),
+                        )));
+                    }
                 }
             }
             RoomCommand::RefreshAcl => {
@@ -787,6 +794,27 @@ impl DocRoomActor {
         &self,
         identity: &PeerIdentity,
     ) -> Result<Option<crate::store::PeerRoleEvaluation>, ServerError> {
+        if let Some(hash) = &identity.api_token_hash {
+            let Some((user, token)) = self.store.authenticate_token(hash).await? else {
+                return Ok(None);
+            };
+            let Some(doc) = self.store.get_doc_by_id(self.doc_id).await? else {
+                return Ok(None);
+            };
+            if doc.trashed_at.is_some() || token.check_scope(&doc, &self.store).await.is_err() {
+                return Ok(None);
+            }
+            let role = if doc.owner_id == user {
+                Some(Role::Owner)
+            } else {
+                self.store.get_doc_member_role(doc.id, user).await?
+            };
+            return Ok(role.map(|r| crate::store::PeerRoleEvaluation {
+                role: r.min(token.role_ceiling),
+                session_expires_at: token.expires_at,
+                link_expires_at: None,
+            }));
+        }
         let evaluation = self
             .store
             .evaluate_peer_role(
@@ -1060,12 +1088,15 @@ impl DocRoomActor {
         let matching: Vec<_> = self
             .peers
             .iter()
-            .filter(|(_, peer)| peer.identity.session_token_hash.as_deref() == Some(token_hash))
+            .filter(|(_, peer)| {
+                peer.identity.session_token_hash.as_deref() == Some(token_hash)
+                    || peer.identity.api_token_hash.as_deref() == Some(token_hash)
+            })
             .map(|(&conn_id, _)| conn_id)
             .collect();
 
         for conn_id in matching {
-            self.send_auth_error(conn_id, "ERR_ACCESS_REVOKED", "session has been signed out");
+            self.send_auth_error(conn_id, "ERR_ACCESS_REVOKED", "credential has been revoked");
             self.disconnect_peer_with_close(conn_id, 4401, "access revoked");
         }
     }

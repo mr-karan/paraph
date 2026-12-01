@@ -6,6 +6,7 @@ mod auth;
 mod comments;
 mod export;
 mod teams;
+mod tokens;
 mod versions;
 
 use std::net::{IpAddr, SocketAddr};
@@ -118,6 +119,7 @@ pub enum DocScope {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct CreateDocRequest {
+    pub markdown: Option<String>,
     #[serde(rename = "teamId")]
     pub team_id: Option<Uuid>,
     pub title: Option<String>,
@@ -128,6 +130,7 @@ pub struct CreateDocRequest {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateDocMetaRequest {
+    pub trashed: Option<bool>,
     pub title: Option<String>,
     pub tags: Option<Vec<String>>,
 }
@@ -209,6 +212,22 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         )),
     };
 
+    let rest = rest_routes(&state);
+    let mcp = crate::mcp::routes(rest.clone().with_state(state.clone()));
+    rest.merge(mcp)
+        .fallback(assets::serve)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_context_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers_middleware,
+        ))
+        .with_state(state)
+}
+
+fn rest_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health_handler))
         // Auth routes
@@ -261,6 +280,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             "/api/v1/docs/{id}/audit-logs",
             get(acl::doc_audit_logs_handler),
         )
+        .merge(tokens::routes())
         .merge(teams::routes(state.clone()))
         .merge(comments::routes())
         .merge(versions::routes())
@@ -278,16 +298,6 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             post(export::import_markdown).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
-        .fallback(assets::serve)
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            request_context_middleware,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            security_headers_middleware,
-        ))
-        .with_state(state)
 }
 
 pub(crate) fn error_response(
@@ -494,18 +504,34 @@ async fn load_doc_and_authorize_with_mode(
     Ok((doc, access))
 }
 
+fn bearer_challenge(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    response
+}
+
 async fn request_context_middleware(
     State(state): State<AppState>,
     mut req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path();
-    let needs_context =
-        (path.starts_with("/api/") && path != "/api/v1/health") || path.starts_with("/s/");
+    let needs_context = (path.starts_with("/api/")
+        && (path != "/api/v1/health" || req.headers().contains_key(header::AUTHORIZATION)))
+        || path.starts_with("/s/")
+        || path == "/mcp";
     if !needs_context {
         return next.run(req).await;
     }
 
+    if path == "/mcp" && !validate_ws_origin(req.headers(), &state.config) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "INVALID_ORIGIN",
+            "request origin is not allowed",
+        );
+    }
     let peer_addr = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -522,9 +548,23 @@ async fn request_context_middleware(
     .await
     {
         Ok(ctx) => ctx,
+        Err(err) if path == "/mcp" && matches!(err, ServerError::Unauthorized { .. }) => {
+            return bearer_challenge(server_error_to_response(err))
+        }
         Err(err) => return server_error_to_response(err),
     };
 
+    if path == "/mcp"
+        && req.method() == axum::http::Method::POST
+        && ctx.api_token.is_none()
+        && !state.config.auth.dev_open_access
+    {
+        return bearer_challenge(error_response(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "bearer token required",
+        ));
+    }
     let slide_raw_token = if ctx.session_slid {
         ctx.raw_session_token.clone()
     } else {
@@ -636,6 +676,8 @@ async fn list_docs_handler(
     };
 
     let query = DocListQuery {
+        token_doc_id: ctx.api_token.as_ref().and_then(|t| t.doc_id),
+        token_team_id: ctx.api_token.as_ref().and_then(|t| t.team_id),
         q: params.q,
         team_id: params.team_id,
         personal: matches!(params.scope, Some(DocScope::Personal)),
@@ -647,7 +689,14 @@ async fn list_docs_handler(
     };
 
     match state.store.list_docs(&query).await {
-        Ok(page) => (StatusCode::OK, Json(ApiEnvelope { data: page })).into_response(),
+        Ok(mut page) => {
+            if let Some(token) = &ctx.api_token {
+                for doc in &mut page.items {
+                    doc.effective_role = doc.effective_role.map(|r| r.min(token.role_ceiling));
+                }
+            }
+            (StatusCode::OK, Json(ApiEnvelope { data: page })).into_response()
+        }
         Err(err) => server_error_to_response(err),
     }
 }
@@ -662,7 +711,7 @@ async fn create_doc_handler(
         Err(err) => return server_error_to_response(err),
     };
 
-    let req: CreateDocRequest = if body.is_empty() {
+    let mut req: CreateDocRequest = if body.is_empty() {
         CreateDocRequest::default()
     } else {
         match serde_json::from_slice(&body) {
@@ -677,6 +726,21 @@ async fn create_doc_handler(
         }
     };
 
+    if let Some(token) = &ctx.api_token {
+        if token.doc_id.is_some() {
+            return server_error_to_response(crate::auth::tokens::scope_denied("new document"));
+        }
+        if token
+            .team_id
+            .is_some_and(|team| req.team_id.is_some_and(|id| id != team))
+        {
+            return server_error_to_response(crate::auth::tokens::scope_denied("team"));
+        }
+        if !token.role_ceiling.can_edit() {
+            return error_response(StatusCode::FORBIDDEN, "FORBIDDEN", "edit access required");
+        }
+        req.team_id = req.team_id.or(token.team_id);
+    }
     let input = CreateDocInput {
         title: req.title,
         team_id: req.team_id,
@@ -685,12 +749,31 @@ async fn create_doc_handler(
         owner_id: Some(user.id),
     };
 
-    match state.store.create_doc(input).await {
+    let actor = paraph_core::VerifiedActor {
+        actor_key: format!("user:{}", user.id),
+        display_name: user.display_name.clone(),
+        role: ctx
+            .api_token
+            .as_ref()
+            .map_or(Role::Owner, |t| t.role_ceiling),
+    };
+    let snapshot = match crate::store::build_initial_doc_snapshot(
+        req.markdown.as_deref().map(|text| (text, actor)),
+        state.config.server.max_doc_bytes,
+    ) {
+        Ok(s) => s,
+        Err(e) => return server_error_to_response(e),
+    };
+    match state.store.create_doc_with_snapshot(input, snapshot).await {
         Ok(mut doc) => {
             if doc.team_id.is_some() {
                 state.room_hub.notify_acl_change(doc.id).await;
             }
-            doc.effective_role = Some(Role::Owner);
+            doc.effective_role = Some(
+                ctx.api_token
+                    .as_ref()
+                    .map_or(Role::Owner, |t| t.role_ceiling),
+            );
             record_audit(
                 &state.store,
                 Some(user.id),
@@ -780,23 +863,59 @@ async fn update_doc_handler(
         );
     };
 
-    let (_existing, access) =
-        match load_doc_and_authorize(&state, &headers, &ctx, id, Role::Edit).await {
-            Ok(ok) => ok,
-            Err(err) => return server_error_to_response(err),
-        };
-
-    match state.store.update_doc_meta(id, body.title, body.tags).await {
-        Ok(mut doc) => {
+    let required = if body.trashed.is_some() {
+        Role::Owner
+    } else {
+        Role::Edit
+    };
+    let (_, access) = match load_doc_and_authorize(&state, &headers, &ctx, id, required).await {
+        Ok(value) => value,
+        Err(e) => return server_error_to_response(e),
+    };
+    match state
+        .store
+        .update_doc_metadata(id, body.title, body.tags, body.trashed)
+        .await
+    {
+        Ok((mut doc, transition)) => {
             doc.effective_role = Some(access.role);
-            state
-                .room_hub
-                .broadcast_doc_event(doc.id, DocEvent::Updated(&doc))
-                .await;
+            if body.trashed == Some(true) {
+                state.room_hub.notify_doc_trashed(id).await;
+            } else {
+                state
+                    .room_hub
+                    .broadcast_doc_event(id, DocEvent::Updated(&doc))
+                    .await;
+            }
+            if let Some(trashed) = transition {
+                record_trash_audit(&state, &ctx, &access, &doc, trashed).await;
+            }
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
         Err(err) => server_error_to_response(err),
     }
+}
+
+async fn record_trash_audit(
+    state: &AppState,
+    ctx: &RequestContext,
+    access: &EffectiveDocAccess,
+    doc: &DocRecord,
+    trashed: bool,
+) {
+    let action = if trashed { "doc.trash" } else { "doc.restore" };
+    record_audit(
+        &state.store,
+        access.user.as_ref().map(|u| u.id),
+        None,
+        None,
+        ctx.ip_addr.clone(),
+        ctx.user_agent.clone(),
+        Some(doc.id),
+        action,
+        json!({"slug":doc.slug}),
+    )
+    .await;
 }
 
 async fn trash_doc_handler(
@@ -823,18 +942,7 @@ async fn trash_doc_handler(
         Ok(mut doc) => {
             doc.effective_role = Some(access.role);
             state.room_hub.notify_doc_trashed(doc.id).await;
-            record_audit(
-                &state.store,
-                access.user.as_ref().map(|u| u.id),
-                None,
-                None,
-                ctx.ip_addr,
-                ctx.user_agent,
-                Some(doc.id),
-                "doc.trash",
-                json!({ "slug": doc.slug }),
-            )
-            .await;
+            record_trash_audit(&state, &ctx, &access, &doc, true).await;
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
         Err(err) => server_error_to_response(err),
@@ -868,18 +976,7 @@ async fn restore_doc_handler(
                 .room_hub
                 .broadcast_doc_event(doc.id, DocEvent::Updated(&doc))
                 .await;
-            record_audit(
-                &state.store,
-                access.user.as_ref().map(|u| u.id),
-                None,
-                None,
-                ctx.ip_addr,
-                ctx.user_agent,
-                Some(doc.id),
-                "doc.restore",
-                json!({ "slug": doc.slug }),
-            )
-            .await;
+            record_trash_audit(&state, &ctx, &access, &doc, false).await;
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
         Err(err) => server_error_to_response(err),
@@ -935,7 +1032,7 @@ async fn doc_ws_handler(
             }
             Err(err) => return server_error_to_response(err),
         }
-    } else if state.config.auth.dev_open_access {
+    } else if state.config.auth.dev_open_access && ctx.api_token.is_none() {
         match state.store.get_or_create_doc_by_slug(&id_or_slug).await {
             Ok(found) => found,
             Err(err) => return server_error_to_response(err),
@@ -1010,6 +1107,7 @@ async fn doc_ws_handler(
             user_id: None,
             link_id: None,
             grant_token_hash: None,
+            api_token_hash: None,
             session_token_hash: None,
             session_expires_at: None,
             anon_id: None,
@@ -1028,6 +1126,7 @@ async fn doc_ws_handler(
             user_id: access.user.as_ref().map(|u| u.id),
             link_id: access.link_id,
             grant_token_hash: access.grant_token_hash,
+            api_token_hash: ctx.api_token.as_ref().map(|token| token.hash.clone()),
             session_token_hash: ctx.session_token_hash,
             session_expires_at: ctx.session_expires_at,
             anon_id: access.anon_id,

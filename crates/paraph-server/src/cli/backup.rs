@@ -20,7 +20,7 @@ use crate::store::attachments::{blob_path, read_blob, sniff_image, write_blob};
 use crate::DbStore;
 use schema::{Table, TABLES};
 
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
@@ -249,7 +249,7 @@ pub(super) fn verify(
 
     let mut manifest = manifest.ok_or_else(|| invalid("missing backup manifest"))?;
     let legacy = manifest.format_version == 1;
-    if !legacy && manifest.format_version != FORMAT_VERSION {
+    if !(1..=FORMAT_VERSION).contains(&manifest.format_version) {
         return Err(invalid(format!(
             "unsupported backup format version {}",
             manifest.format_version
@@ -259,6 +259,15 @@ pub(super) fn verify(
         return Err(invalid(
             "backup members or SHA-256 checksums differ from manifest.json",
         ));
+    }
+    if manifest.format_version < 3 {
+        if manifest.row_counts.contains_key("api_tokens")
+            || checksums.contains_key("tables/api_tokens.ndjson")
+        {
+            return Err(invalid("unexpected api_tokens table in legacy archive"));
+        }
+        staging.create("api_tokens.ndjson")?;
+        manifest.row_counts.insert("api_tokens".into(), 0);
     }
     if legacy {
         let team_tables = ["teams", "team_members", "doc_team_grants"];

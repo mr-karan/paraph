@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileText, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
+import { FileText, KeyRound, Moon, Plus, Search, Shield, Sun } from "lucide-vue-next";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -51,6 +51,11 @@ const groups = computed(() => {
   ];
   if (palette.canSearch && !actions.some((action) => action.id === "new")) {
     actions.push({ id: "new", label: "New Document", icon: Plus, run: newDocument });
+  }
+  if (palette.canSearch) {
+    actions.push({ id: "api-tokens", label: "Manage API & Agent Tokens (MCP)", icon: KeyRound, run: async () => {
+      await router.push({ name: "api-tokens" });
+    } });
   }
   if (auth.user?.isInstanceAdmin) {
     actions.push({ id: "admin", label: "Open Admin Console", icon: Shield, run: async () => {

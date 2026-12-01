@@ -25,6 +25,7 @@ fn data(value: JsonValue) -> Json<ApiEnvelope<JsonValue>> {
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
     let admin = Router::new()
+        .merge(super::tokens::admin_routes())
         .route(
             "/api/v1/admin/audit-logs",
             get(super::acl::admin_audit_logs_handler),
@@ -62,7 +63,11 @@ async fn require_admin(
     next: Next,
 ) -> Response {
     match require_authenticated_user(&ctx, &state.config, &state.store).await {
-        Ok(user) if user.is_instance_admin => next.run(request).await,
+        Ok(user)
+            if user.is_instance_admin && ctx.api_token.as_ref().is_none_or(|t| t.allow_admin) =>
+        {
+            next.run(request).await
+        }
         Ok(_) => error_response(
             StatusCode::FORBIDDEN,
             "ADMIN_REQUIRED",
@@ -85,19 +90,50 @@ struct TeamQuery {
     scope: Option<Scope>,
 }
 
+enum TeamScope {
+    All,
+    One(Uuid),
+    NoTeam,
+}
+
+async fn token_team_scope(
+    ctx: &RequestContext,
+    state: &AppState,
+) -> Result<TeamScope, ServerError> {
+    if let Some(token) = &ctx.api_token {
+        if let Some(team) = token.team_id {
+            return Ok(TeamScope::One(team));
+        }
+        if let Some(doc) = token.doc_id {
+            return Ok(state
+                .store
+                .get_doc_by_id(doc)
+                .await?
+                .and_then(|d| d.team_id)
+                .map_or(TeamScope::NoTeam, TeamScope::One));
+        }
+    }
+    Ok(TeamScope::All)
+}
+
 async fn list(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
     Query(input): Query<TeamQuery>,
 ) -> Reply {
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
+    let team = match token_team_scope(&ctx, &state).await? {
+        TeamScope::All => None,
+        TeamScope::One(team) => Some(team),
+        TeamScope::NoTeam => return Ok(data(json!({"items":[]}))),
+    };
     let items = state
         .store
         .teams(
             user.id,
             input.q.as_deref().unwrap_or_default(),
             matches!(input.scope, Some(Scope::Mine)),
-            None,
+            team,
         )
         .await?;
     Ok(data(json!({"items":items})))
@@ -121,6 +157,11 @@ async fn detail(
     Path(team): Path<Uuid>,
 ) -> Reply {
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
+    match token_team_scope(&ctx, &state).await? {
+        TeamScope::All => {}
+        TeamScope::One(id) if id == team => {}
+        _ => return Err(crate::auth::tokens::scope_denied("team").into()),
+    }
     team_detail(&state, user.id, team).await
 }
 
@@ -128,7 +169,7 @@ async fn overview(State(state): State<AppState>) -> Reply {
     let (users, sessions, docs, teams) = state.store.overview_counts().await?;
     let cfg = state.config.oidc.clone().unwrap_or_default();
     Ok(data(json!({
-        "userCount": users,
+        "userCount": users,"mcpEndpointUrl":super::tokens::endpoint(&state),
         "activeSessionCount": sessions,
         "docCount": docs,
         "teamCount": teams,

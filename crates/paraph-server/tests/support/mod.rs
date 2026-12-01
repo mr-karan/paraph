@@ -379,6 +379,19 @@ impl RawWsClient {
         jar: Option<&CookieJar>,
         origin: Option<&str>,
     ) -> Result<Self, u16> {
+        Self::connect_authenticated(addr, path, jar, origin, None).await
+    }
+
+    pub async fn connect_authenticated(
+        addr: SocketAddr,
+        path: &str,
+        jar: Option<&CookieJar>,
+        origin: Option<&str>,
+        token: Option<&str>,
+    ) -> Result<Self, u16> {
+        let bearer = token
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
         let mut stream = TcpStream::connect(addr).await.expect("connect ws");
         let cookie_line = jar
             .and_then(|j| j.header_value())
@@ -390,7 +403,7 @@ impl RawWsClient {
         let req = format!(
             "GET {path} HTTP/1.1\r\n\
              Host: {addr}\r\n\
-             {origin_line}\
+             {bearer}{origin_line}\
              {cookie_line}\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\

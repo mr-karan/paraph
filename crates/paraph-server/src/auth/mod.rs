@@ -19,8 +19,11 @@ use crate::config::{normalize_ip, Config, IpCidr};
 use crate::error::ServerError;
 use crate::store::{min_opt_time, DbStore, DocRecord, UserRecord, DEFAULT_OWNER_ID};
 
+use crate::store::tokens::AuthenticatedApiToken;
+
 #[derive(Debug, Clone)]
 pub struct RequestContext {
+    pub api_token: Option<AuthenticatedApiToken>,
     pub session_user: Option<UserRecord>,
     pub session_token_hash: Option<Vec<u8>>,
     pub raw_session_token: Option<String>,
@@ -68,6 +71,38 @@ pub async fn extract_request_context(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(256).collect::<String>());
 
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        let invalid = || ServerError::Unauthorized {
+            code: "INVALID_API_TOKEN",
+            message: "invalid or inactive bearer token".into(),
+        };
+        let (scheme, raw) = value
+            .to_str()
+            .ok()
+            .and_then(|v| v.split_once(' '))
+            .ok_or_else(invalid)?;
+        if headers.get_all(header::AUTHORIZATION).iter().count() != 1
+            || !scheme.eq_ignore_ascii_case("Bearer")
+            || !tokens::valid_api_token(raw)
+        {
+            return Err(invalid());
+        }
+        let (user_id, token) = store
+            .authenticate_token(&sha256_bytes(raw))
+            .await?
+            .ok_or_else(invalid)?;
+        let user = store.get_user_by_id(user_id).await?.ok_or_else(invalid)?;
+        return Ok(RequestContext {
+            session_user: Some(user),
+            session_expires_at: token.expires_at,
+            api_token: Some(token),
+            session_token_hash: None,
+            raw_session_token: None,
+            session_slid: false,
+            ip_addr,
+            user_agent,
+        });
+    }
     let (session_user, session_token_hash, raw_session_token, session_slid, session_expires_at) =
         if let Some(raw_token) = get_cookie(headers, cookie_policy.session_cookie_name()) {
             let token_hash = sha256_bytes(&raw_token);
@@ -89,6 +124,7 @@ pub async fn extract_request_context(
         };
 
     Ok(RequestContext {
+        api_token: None,
         session_user,
         session_token_hash,
         raw_session_token,
@@ -187,6 +223,9 @@ pub(crate) async fn resolve_doc_access_with_mode(
     store: &DbStore,
     mode: DocAccessMode,
 ) -> Result<Option<EffectiveDocAccess>, ServerError> {
+    if let Some(token) = &ctx.api_token {
+        token.check_scope(doc, store).await?;
+    }
     let member_role = if let Some(user) = &ctx.session_user {
         if doc.owner_id == user.id {
             Some(Role::Owner)
@@ -208,7 +247,9 @@ pub(crate) async fn resolve_doc_access_with_mode(
 
     let cap_cookie_name = cookie_policy.cap_cookie_name(doc.id);
     let mut valid_grant: Option<ValidCapGrant> = None;
-    if let Some(raw_cookie) = get_cookie(headers, &cap_cookie_name) {
+    if let Some(raw_cookie) =
+        get_cookie(headers, &cap_cookie_name).filter(|_| ctx.api_token.is_none())
+    {
         // Strictly accept ONLY server-minted capability grant tokens (`cap_...`), never raw `sl_...` tokens.
         if is_valid_cap_grant_token(&raw_cookie) {
             let grant_hash = sha256_bytes(&raw_cookie);
@@ -244,6 +285,10 @@ pub(crate) async fn resolve_doc_access_with_mode(
     };
 
     if let Some(role) = effective_role {
+        let role = ctx
+            .api_token
+            .as_ref()
+            .map_or(role, |token| role.min(token.role_ceiling));
         if let Some(user) = &ctx.session_user {
             let (link_id, grant_token_hash, link_expires_at) = match &valid_grant {
                 Some(g) => {
@@ -298,7 +343,7 @@ pub(crate) async fn resolve_doc_access_with_mode(
         }
     }
 
-    if config.auth.dev_open_access {
+    if config.auth.dev_open_access && ctx.api_token.is_none() {
         let default_user = store.get_user_by_id(DEFAULT_OWNER_ID).await?;
         let display_name = default_user
             .as_ref()

@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="paraph-shell">
-    <header class="app-header home-header">
+    <header class="app-header home-header docs-home-header">
       <div class="header-left">
         <span class="brand-lockup" aria-label="Paraph">
           <svg width="20" height="20" aria-hidden="true"><use href="#icon-paraph" /></svg>
@@ -685,6 +685,7 @@ onBeforeUnmount(() => {
 
       <div class="header-right">
         <RouterLink v-if="auth.user?.isInstanceAdmin" to="/admin" class="btn btn-ghost" data-testid="link-admin-console">Admin</RouterLink>
+        <RouterLink v-if="auth.authenticated || auth.devOpenAccess" :to="{ name: 'api-tokens' }" class="btn btn-ghost" data-testid="link-api-tokens">API &amp; MCP</RouterLink>
         <button
           v-if="palette.available"
           type="button"

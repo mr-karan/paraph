@@ -4,25 +4,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::{types::Text, FromRow};
 use uuid::Uuid;
 
-macro_rules! database {
-    ($store:expr, $sqlite_pool:ident, |$pool:ident, $id:ident, $now:ident| $body:block) => {{
-        match $store {
-            DbStore::Postgres(db) => {
-                let $pool = &db.pool;
-                let $id = |id: Uuid| id;
-                let $now = time::OffsetDateTime::now_utc;
-                $body
-            }
-            DbStore::Sqlite(db) => {
-                let $pool = &db.$sqlite_pool;
-                let $id = |id: Uuid| id.to_string();
-                let $now = super::now_rfc3339_utc;
-                $body
-            }
-        }
-    }};
-}
-
 #[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TeamSummary {

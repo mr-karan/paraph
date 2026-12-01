@@ -30,6 +30,13 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Forward MCP messages from stdin to a Paraph server
+    Mcp {
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        token: Option<String>,
+    },
     #[command(flatten)]
     Archive(ArchiveCommand),
 }
@@ -47,6 +54,13 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Command::Mcp { url, token } => match paraph_server::cli::mcp::bridge(url, token).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("paraph mcp: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Archive(command) => {
             let filter =
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));

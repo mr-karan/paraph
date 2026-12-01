@@ -372,10 +372,9 @@ async fn mutate(
         anon_id: access.anon_id.as_deref(),
         display_name: &access.display_name,
         can_moderate: access.role == Role::Owner
-            || access
-                .user
-                .as_ref()
-                .is_some_and(|user| user.is_instance_admin),
+            || access.user.as_ref().is_some_and(|user| {
+                user.is_instance_admin && ctx.api_token.as_ref().is_none_or(|t| t.allow_admin)
+            }),
     };
     let mutation = input()?;
     let (action, status, transition) = match &mutation {

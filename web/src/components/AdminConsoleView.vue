@@ -8,6 +8,7 @@ import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 import AdminAuditLogs from "./AdminAuditLogs.vue";
 import AdminTeams from "./AdminTeams.vue";
+import AdminTokens from "./AdminTokens.vue";
 import AdminUsers from "./AdminUsers.vue";
 
 const auth = useAuthStore();
@@ -22,6 +23,7 @@ const tabs = [
   { id: "users", label: "Users & Sessions" },
   { id: "teams", label: "Teams & OIDC" },
   { id: "audit", label: "Audit Logs" },
+  { id: "tokens", label: "Tokens & MCP" },
 ];
 
 async function loadAuth() {
@@ -57,7 +59,7 @@ watch([() => auth.user?.isInstanceAdmin, activeTab], async ([isAdmin, tab], _, o
 </script>
 
 <template>
-  <div class="paraph-shell">
+  <div class="paraph-shell admin-shell">
     <header class="app-header home-header">
       <div class="header-left">
         <span class="brand-lockup">
@@ -120,6 +122,7 @@ watch([() => auth.user?.isInstanceAdmin, activeTab], async ([isAdmin, tab], _, o
         <TabsContent value="users" class="admin-panel"><AdminUsers v-if="activeTab === 'users'" /></TabsContent>
         <TabsContent value="teams" class="admin-panel"><AdminTeams v-if="activeTab === 'teams'" /></TabsContent>
         <TabsContent value="audit" class="admin-panel"><AdminAuditLogs v-if="activeTab === 'audit'" /></TabsContent>
+        <TabsContent value="tokens" class="admin-panel"><AdminTokens v-if="activeTab === 'tokens'" /></TabsContent>
       </TabsRoot>
     </main>
   </div>

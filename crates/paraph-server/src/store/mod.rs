@@ -1,7 +1,27 @@
+macro_rules! database {
+    ($store:expr, $sqlite_pool:ident, |$pool:ident, $id:ident, $now:ident $(,$ts:ident)?| $body:block) => {{
+        match $store {
+            DbStore::Postgres(db) => {
+                let $pool = &db.pool;
+                let $id = |id: Uuid| id;
+                let $now = time::OffsetDateTime::now_utc; $(let $ts=|v:time::OffsetDateTime|v;)?
+                $body
+            }
+            DbStore::Sqlite(db) => {
+                let $pool = &db.$sqlite_pool;
+                let $id = |id: Uuid| id.to_string();
+                let $now = super::now_rfc3339_utc; $(let $ts=super::format_rfc3339_utc;)?
+                $body
+            }
+        }
+    }};
+}
+
 pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
 pub(crate) mod teams;
+pub mod tokens;
 pub(crate) fn team_db_error(source: sqlx::Error) -> ServerError {
     ServerError::DbQuery {
         context: "team operation",
@@ -187,6 +207,8 @@ pub struct CreateDocInput {
 
 #[derive(Debug, Clone)]
 pub struct DocListQuery {
+    pub token_doc_id: Option<Uuid>,
+    pub token_team_id: Option<Uuid>,
     pub team_id: Option<Uuid>,
     pub personal: bool,
     pub q: Option<String>,
@@ -202,6 +224,8 @@ impl Default for DocListQuery {
     fn default() -> Self {
         Self {
             q: None,
+            token_doc_id: None,
+            token_team_id: None,
             team_id: None,
             personal: false,
             status: DocStatusFilter::All,
@@ -605,9 +629,18 @@ impl DbStore {
     // ---- Documents ----
 
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
+        self.create_doc_with_snapshot(input, build_initial_doc_snapshot(None, usize::MAX)?)
+            .await
+    }
+
+    pub(crate) async fn create_doc_with_snapshot(
+        &self,
+        input: CreateDocInput,
+        initial: InitialDocSnapshot,
+    ) -> Result<DocRecord, ServerError> {
         match self {
-            Self::Postgres(store) => store.create_doc(input).await,
-            Self::Sqlite(store) => store.create_doc(input).await,
+            Self::Postgres(store) => store.create_doc_with_snapshot(input, initial).await,
+            Self::Sqlite(store) => store.create_doc_with_snapshot(input, initial).await,
         }
     }
 
@@ -645,9 +678,20 @@ impl DbStore {
         title: Option<String>,
         tags: Option<Vec<String>>,
     ) -> Result<DocRecord, ServerError> {
+        self.update_doc_metadata(id, title, tags, None)
+            .await
+            .map(|(doc, _)| doc)
+    }
+    pub(crate) async fn update_doc_metadata(
+        &self,
+        id: Uuid,
+        title: Option<String>,
+        tags: Option<Vec<String>>,
+        trashed: Option<bool>,
+    ) -> Result<(DocRecord, Option<bool>), ServerError> {
         match self {
-            Self::Postgres(store) => store.update_doc_meta(id, title, tags).await,
-            Self::Sqlite(store) => store.update_doc_meta(id, title, tags).await,
+            Self::Postgres(store) => store.update_doc_meta(id, title, tags, trashed).await,
+            Self::Sqlite(store) => store.update_doc_meta(id, title, tags, trashed).await,
         }
     }
 
@@ -1076,12 +1120,29 @@ pub(crate) struct InitialDocSnapshot {
     pub content_md: String,
 }
 
-pub(crate) fn build_initial_doc_snapshot() -> Result<InitialDocSnapshot, ServerError> {
+pub(crate) fn build_initial_doc_snapshot(
+    markdown: Option<(&str, paraph_core::VerifiedActor)>,
+    max_bytes: usize,
+) -> Result<InitialDocSnapshot, ServerError> {
     let doc = LoroDoc::new();
     init_empty_doc(&doc)?;
+    if let Some((text, actor)) = markdown {
+        paraph_core::apply_raw_markdown_edit(
+            &doc,
+            text,
+            paraph_core::WriteMode::DirectEdit,
+            &actor,
+        )?;
+    }
     let snapshot_blob = doc
         .export(ExportMode::Snapshot)
         .map_err(paraph_core::CoreError::from)?;
+    if snapshot_blob.len() > max_bytes {
+        return Err(ServerError::InvalidInput {
+            code: "DOCUMENT_TOO_LARGE",
+            message: "document exceeds configured size limit".into(),
+        });
+    }
     let version_vector = doc.oplog_vv().encode();
     let frontiers = doc.oplog_frontiers().encode();
     let content_md = project_markdown(&doc, MarkdownExportMode::AcceptedBaseline)?.markdown;

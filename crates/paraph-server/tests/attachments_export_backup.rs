@@ -143,6 +143,8 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         .unwrap();
     });
 
+    let token=http_req(addr,"POST","/api/v1/tokens",Some(&mut owner_jar.clone()),Some(&json!({"name":"portable token","roleCeiling":"suggest","scopeType":"doc","scopeDocId":doc.id,"expiresInDays":30}))).await;
+    assert_status(&token, 201);
     let doc_path = format!("/api/v1/docs/{}", doc.id);
     let comments = format!("{doc_path}/comments");
     let created = http_req(
@@ -538,7 +540,9 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(fs::read(&backup).unwrap(), original);
     let members = read_tar(&backup);
     let manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
+    assert_eq!(manifest["format_version"], 3);
     for (name, count) in [
+        ("api_tokens", 1),
         ("users", 4),
         ("sessions", 3),
         ("docs", 3),
@@ -710,19 +714,30 @@ async fn zip_rejects_a_bundle_over_the_size_cap() {
 
 #[tokio::test]
 async fn restores_personal_documents_from_a_v1_archive() {
+    restore_legacy(1).await;
+}
+#[tokio::test]
+async fn restores_documents_from_a_v2_archive() {
+    restore_legacy(2).await;
+}
+async fn restore_legacy(version: u32) {
     let source_db = EphemeralSqlite::create();
-    let target_db = EphemeralSqlite::create();
+    let sqlite = EphemeralSqlite::create();
+    let postgres = EphemeralPostgres::start();
     let temp = TempDir::new("legacy-backup");
     let source = Settings::new(&temp.path, "source", source_db.url());
-    let target = Settings::new(&temp.path, "target", target_db.url());
+
     let store = DbStore::connect(source_db.url()).await.unwrap();
     let doc = store.create_doc(CreateDocInput::default()).await.unwrap();
     let archive = temp.path.join("backup.tar.zst");
     source.run("backup", "--out", &archive, &[]);
     let mut members = read_tar(&archive);
     let mut manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
-    manifest["format_version"] = json!(1);
-    for table in ["teams", "team_members", "doc_team_grants"] {
+    manifest["format_version"] = json!(version);
+    for table in ["teams", "team_members", "doc_team_grants", "api_tokens"]
+        .into_iter()
+        .filter(|t| version == 1 || *t == "api_tokens")
+    {
         let file = format!("tables/{table}.ndjson");
         assert!(members.remove(&file).unwrap().is_empty());
         manifest["sha256"].as_object_mut().unwrap().remove(&file);
@@ -731,33 +746,36 @@ async fn restores_personal_documents_from_a_v1_archive() {
             .unwrap()
             .remove(table);
     }
-    let file = "tables/docs.ndjson";
-    let mut row: Value = serde_json::from_slice(&members[file]).unwrap();
-    assert_eq!(
-        row.as_object_mut().unwrap().remove("team_id"),
-        Some(Value::Null)
-    );
-    let mut bytes = serde_json::to_vec(&row).unwrap();
-    bytes.push(b'\n');
-    manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(&bytes)));
-    members.insert(file.into(), bytes);
+    if version == 1 {
+        let file = "tables/docs.ndjson";
+        let mut row: Value = serde_json::from_slice(&members[file]).unwrap();
+        assert_eq!(
+            row.as_object_mut().unwrap().remove("team_id"),
+            Some(Value::Null)
+        );
+        let mut bytes = serde_json::to_vec(&row).unwrap();
+        bytes.push(b'\n');
+        manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(&bytes)));
+        members.insert(file.into(), bytes);
+    }
     members.insert(
         "manifest.json".into(),
         serde_json::to_vec(&manifest).unwrap(),
     );
     write_tar(&archive, &members);
-    target.run("restore", "--in", &archive, &["--confirm-empty-target"]);
-    let restored = DbStore::connect(target_db.url()).await.unwrap();
-    assert!(restored
-        .get_doc_by_id(doc.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .team_id
-        .is_none());
-    let mut conn = sqlx::SqliteConnection::connect(target_db.url())
-        .await
-        .unwrap();
+    for (backend, url) in [("sqlite", sqlite.url()), ("postgres", postgres.url())] {
+        let target = Settings::new(&temp.path, backend, url);
+        target.run("restore", "--in", &archive, &["--confirm-empty-target"]);
+        let restored = DbStore::connect(url).await.unwrap();
+        assert!(restored
+            .get_doc_by_id(doc.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .team_id
+            .is_none());
+    }
+    let mut conn = sqlx::SqliteConnection::connect(sqlite.url()).await.unwrap();
     let teams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM teams")
         .fetch_one(&mut conn)
         .await

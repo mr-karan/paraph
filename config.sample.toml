@@ -3,7 +3,8 @@
 # for example: PARAPH__SERVER__LISTEN="127.0.0.1:8080"
 
 [app]
-# External base URL used for OIDC callback URLs, share links, and cookie security policy.
+# External base URL used for OIDC callbacks, share links, cookie security, and the /mcp endpoint.
+# For the stdio bridge, set PARAPH_URL to this base URL and PARAPH_TOKEN to a scoped API token.
 # Use https:// in production (enables __Host- + Secure cookies).
 public_url = "http://127.0.0.1:8080"
 

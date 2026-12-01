@@ -2328,6 +2328,7 @@ async fn check_room_registration_and_grant_rollback(
         .unwrap();
     let identity = PeerIdentity {
         user_id: Some(member_id),
+        api_token_hash: None,
         session_token_hash: Some(session_hash.clone()),
         session_expires_at: Some(expires_at),
         actor_key: format!("user:{member_id}"),
@@ -2412,6 +2413,7 @@ async fn check_room_registration_and_grant_rollback(
 
     let guest_identity = PeerIdentity {
         user_id: None,
+        api_token_hash: None,
         session_token_hash: None,
         session_expires_at: None,
         actor_key: "guest:test".to_owned(),

@@ -1153,6 +1153,7 @@ async fn test_crdt_wal_and_rest_envelope_error_paths() {
             user_id: None,
             link_id: None,
             grant_token_hash: None,
+            api_token_hash: None,
             session_token_hash: None,
             session_expires_at: None,
             anon_id: None,

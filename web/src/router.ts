@@ -17,6 +17,11 @@ export const router = createRouter({
       component: () => import("./components/AdminConsoleView.vue"),
     },
     {
+      path: "/settings/tokens",
+      name: "api-tokens",
+      component: () => import("./components/ApiTokensView.vue"),
+    },
+    {
       path: "/login",
       name: "login",
       component: () => import("./components/LoginView.vue"),
@@ -58,7 +63,7 @@ router.beforeEach(async (to) => {
   }
 
   if (
-    (to.name === "home" || to.name === "admin") &&
+    (to.name === "home" || to.name === "admin" || to.name === "api-tokens") &&
     !authStore.devOpenAccess &&
     !authStore.authenticated
   ) {

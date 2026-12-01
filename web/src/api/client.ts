@@ -2933,6 +2933,59 @@ export interface AdminOverview extends Pick<AuthMeResponse, "oidcEnabled" | "oid
   oidcAdminGroups: string[];
   oidcSyncGroupsToTeams: boolean;
   dbBackend: HealthInfo["db"];
+  mcpEndpointUrl: string;
+}
+
+export type ApiTokenRoleCeiling = "view" | "comment" | "suggest" | "edit" | "owner";
+export type ApiTokenScopeType = "all" | "team" | "doc";
+
+export interface ApiTokenRecord {
+  id: string;
+  userId: string;
+  name: string;
+  tokenPrefix: string;
+  roleCeiling: ApiTokenRoleCeiling;
+  scopeType: ApiTokenScopeType;
+  scopeTeamId: string | null;
+  scopeTeamName: string | null;
+  scopeDocId: string | null;
+  scopeDocTitle: string | null;
+  allowAdmin: boolean;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export type AdminApiTokenRecord = ApiTokenRecord & {
+  userEmail: string;
+  userDisplayName: string;
+};
+
+export interface CreateApiTokenInput {
+  name: string;
+  roleCeiling: ApiTokenRoleCeiling;
+  scopeType?: ApiTokenScopeType;
+  scopeTeamId?: string | null;
+  scopeDocId?: string | null;
+  allowAdmin?: boolean;
+  expiresInDays?: number | null;
+}
+
+export interface CreatedApiTokenResponse {
+  token: ApiTokenRecord;
+  rawToken: string;
+  mcpEndpointUrl: string;
+}
+
+export interface ApiTokenListResponse {
+  items: ApiTokenRecord[];
+  mcpEndpointUrl: string;
+}
+
+export interface AdminApiTokenListResponse {
+  items: AdminApiTokenRecord[];
+  mcpEndpointUrl: string;
 }
 
 export interface AdminUserRecord extends UserRecord {
@@ -3044,7 +3097,54 @@ function parseAdminOverview(raw: unknown): AdminOverview {
     localAuthEnabled: expectBoolean(data, "localAuthEnabled", context),
     devOpenAccess: expectBoolean(data, "devOpenAccess", context),
     dbBackend: expectChoice(data, "dbBackend", context, ["sqlite", "postgres"]),
+    mcpEndpointUrl: expectString(data, "mcpEndpointUrl", context),
   };
+}
+
+function parseApiToken(raw: unknown): ApiTokenRecord {
+  const context = "API token";
+  const data = responseRecord(raw, context);
+  return {
+    id: expectString(data, "id", context),
+    userId: expectString(data, "userId", context),
+    name: expectString(data, "name", context),
+    tokenPrefix: expectString(data, "tokenPrefix", context),
+    roleCeiling: expectChoice(data, "roleCeiling", context, ["view", "comment", "suggest", "edit", "owner"]),
+    scopeType: expectChoice(data, "scopeType", context, ["all", "team", "doc"]),
+    scopeTeamId: expectNullableString(data, "scopeTeamId", context),
+    scopeTeamName: expectNullableString(data, "scopeTeamName", context),
+    scopeDocId: expectNullableString(data, "scopeDocId", context),
+    scopeDocTitle: expectNullableString(data, "scopeDocTitle", context),
+    allowAdmin: expectBoolean(data, "allowAdmin", context),
+    expiresAt: expectNullableString(data, "expiresAt", context),
+    lastUsedAt: expectNullableString(data, "lastUsedAt", context),
+    createdAt: expectString(data, "createdAt", context),
+    revokedAt: expectNullableString(data, "revokedAt", context),
+  };
+}
+
+function parseAdminApiToken(raw: unknown): AdminApiTokenRecord {
+  const context = "admin API token";
+  const data = responseRecord(raw, context);
+  return {
+    ...parseApiToken(data),
+    userEmail: expectString(data, "userEmail", context),
+    userDisplayName: expectString(data, "userDisplayName", context),
+  };
+}
+
+function parseApiTokenList<T extends ApiTokenRecord>(raw: unknown, parseItem: (raw: unknown) => T) {
+  const context = "API token list";
+  const data = responseRecord(raw, context);
+  return {
+    items: parseList(data["items"], context, parseItem),
+    mcpEndpointUrl: expectString(data, "mcpEndpointUrl", context),
+  };
+}
+
+function parseApiTokenRevocation(raw: unknown): { revoked: boolean } {
+  const context = "API token revocation";
+  return { revoked: expectBoolean(responseRecord(raw, context), "revoked", context) };
 }
 
 function parseAdminUser(raw: unknown): AdminUserRecord {
@@ -3072,6 +3172,40 @@ function withQuery(path: string, params: Record<string, string | number | undefi
 
 const teamsPath = "/api/v1/teams";
 const adminPath = "/api/v1/admin";
+const tokensPath = "/api/v1/tokens";
+const adminTokensPath = `${adminPath}/tokens`;
+
+export function listApiTokens(): Promise<ApiTokenListResponse> {
+  return requestEnvelope(tokensPath, { method: "GET" }, (raw) => parseApiTokenList(raw, parseApiToken));
+}
+
+export function createApiToken(input: CreateApiTokenInput): Promise<CreatedApiTokenResponse> {
+  return requestEnvelope(tokensPath, { method: "POST", body: JSON.stringify(input) }, (raw) => {
+    const context = "created API token";
+    const data = responseRecord(raw, context);
+    return {
+      token: parseApiToken(data["token"]),
+      rawToken: expectString(data, "rawToken", context),
+      mcpEndpointUrl: expectString(data, "mcpEndpointUrl", context),
+    };
+  });
+}
+
+export function revokeApiToken(tokenId: string): Promise<{ revoked: boolean }> {
+  return requestEnvelope(`${tokensPath}/${encodeURIComponent(tokenId)}`, { method: "DELETE" }, parseApiTokenRevocation);
+}
+
+export function listAdminApiTokens(params?: { userId?: string; includeRevoked?: boolean }): Promise<AdminApiTokenListResponse> {
+  const url = withQuery(adminTokensPath, {
+    userId: params?.userId,
+    includeRevoked: params?.includeRevoked?.toString(),
+  });
+  return requestEnvelope(url, { method: "GET" }, (raw) => parseApiTokenList(raw, parseAdminApiToken));
+}
+
+export function revokeAdminApiToken(tokenId: string): Promise<{ revoked: boolean }> {
+  return requestEnvelope(`${adminTokensPath}/${encodeURIComponent(tokenId)}`, { method: "DELETE" }, parseApiTokenRevocation);
+}
 
 export function listTeams(params?: { q?: string; scope?: "mine" | "all" }): Promise<TeamSummary[]> {
   return requestEnvelope(withQuery(teamsPath, { ...params }), { method: "GET" },

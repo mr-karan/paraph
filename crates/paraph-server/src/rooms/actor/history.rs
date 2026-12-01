@@ -11,6 +11,10 @@ use crate::store::versions::{
 };
 
 pub(super) enum HistoryCommand {
+    Agent(
+        super::agent::AgentRequest,
+        oneshot::Sender<Result<serde_json::Value, ServerError>>,
+    ),
     Current(oneshot::Sender<Result<VersionContent, ServerError>>),
     Create {
         label: String,
@@ -44,7 +48,8 @@ impl HistoryCommand {
     pub(super) fn needs_durable_content(&self) -> bool {
         matches!(
             self,
-            Self::Create { .. }
+            Self::Agent(..)
+                | Self::Create { .. }
                 | Self::SubmitReview {
                     decision: ReviewDecision::Approved,
                     ..
@@ -54,6 +59,9 @@ impl HistoryCommand {
 
     pub(super) fn fail(self, error: ServerError) {
         match self {
+            Self::Agent(_, reply) => {
+                let _ = reply.send(Err(error));
+            }
             Self::Current(reply) => {
                 let _ = reply.send(Err(error));
             }
@@ -73,7 +81,7 @@ impl HistoryCommand {
 }
 
 impl RoomHub {
-    async fn history<T>(
+    pub(super) async fn history<T>(
         &self,
         doc_id: Uuid,
         command: impl FnOnce(oneshot::Sender<Result<T, ServerError>>) -> HistoryCommand,
@@ -181,6 +189,9 @@ impl DocRoomActor {
             return;
         }
         match command {
+            HistoryCommand::Agent(request, reply) => {
+                let _ = reply.send(self.agent_action(request).await);
+            }
             HistoryCommand::Current(reply) => {
                 let _ = reply.send(VersionContent::capture(&self.doc, &self.authors));
             }

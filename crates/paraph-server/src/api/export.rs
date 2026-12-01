@@ -577,6 +577,7 @@ fn peer_identity(ctx: &RequestContext, access: &EffectiveDocAccess, role: Role) 
         user_id: access.user.as_ref().map(|user| user.id),
         link_id: access.link_id,
         grant_token_hash: access.grant_token_hash.clone(),
+        api_token_hash: ctx.api_token.as_ref().map(|token| token.hash.clone()),
         session_token_hash: ctx.session_token_hash.clone(),
         anon_id: access.anon_id.clone(),
         link_expires_at: access.link_expires_at,

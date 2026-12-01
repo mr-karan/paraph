@@ -661,6 +661,14 @@ impl PgStore {
     // ---- Documents ----
 
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
+        self.create_doc_with_snapshot(input, build_initial_doc_snapshot(None, usize::MAX)?)
+            .await
+    }
+    pub(crate) async fn create_doc_with_snapshot(
+        &self,
+        input: CreateDocInput,
+        initial: super::InitialDocSnapshot,
+    ) -> Result<DocRecord, ServerError> {
         let id = Uuid::now_v7();
         let title = match input.title {
             Some(raw) => validate_title(&raw)?,
@@ -672,7 +680,7 @@ impl PgStore {
             None => generate_slug(&title, id),
         };
         let owner_id = input.owner_id.unwrap_or(DEFAULT_OWNER_ID);
-        let initial = build_initial_doc_snapshot()?;
+
         let now = OffsetDateTime::now_utc();
 
         let mut tx = self
@@ -754,6 +762,12 @@ impl PgStore {
     }
 
     pub async fn get_doc_by_id(&self, id: Uuid) -> Result<Option<DocRecord>, ServerError> {
+        Self::read_doc_by_id(&self.pool, id).await
+    }
+    async fn read_doc_by_id<'a>(
+        executor: impl sqlx::Executor<'a, Database = Postgres>,
+        id: Uuid,
+    ) -> Result<Option<DocRecord>, ServerError> {
         let row = sqlx::query(
             "SELECT d.id, d.slug, d.title, d.tags, d.review_status, d.restore_epoch,
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
@@ -765,7 +779,7 @@ impl PgStore {
              WHERE d.id = $1",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(executor)
         .await
         .map_err(|source| ServerError::DbQuery {
             context: "get_doc_by_id",
@@ -833,7 +847,7 @@ impl PgStore {
     }
 
     pub async fn list_docs(&self, query: &DocListQuery) -> Result<DocListPage, ServerError> {
-        let available_tags = self.list_available_tags(query.user_id).await?;
+        let available_tags = self.list_available_tags(query.user_id, query).await?;
         let trimmed_q = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let trimmed_tag = query
             .tag
@@ -935,7 +949,11 @@ impl PgStore {
         })
     }
 
-    async fn list_available_tags(&self, user_id: Option<Uuid>) -> Result<Vec<String>, ServerError> {
+    async fn list_available_tags(
+        &self,
+        user_id: Option<Uuid>,
+        query: &DocListQuery,
+    ) -> Result<Vec<String>, ServerError> {
         let rows: Vec<String> = if let Some(uid) = user_id {
             sqlx::query_scalar(
                 "SELECT DISTINCT t
@@ -944,9 +962,13 @@ impl PgStore {
                    AND (d.owner_id = $1 OR EXISTS (SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = $1)
                         OR EXISTS (SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id = g.team_id
                                    WHERE g.doc_id = d.id AND tm.user_id = $1))
+                   AND ($2::uuid IS NULL OR d.id=$2::uuid)
+                   AND ($3::uuid IS NULL OR d.team_id=$3::uuid OR EXISTS (SELECT 1 FROM doc_team_grants g WHERE g.doc_id=d.id AND g.team_id=$3::uuid))
                  ORDER BY t ASC",
             )
             .bind(uid)
+            .bind(query.token_doc_id)
+            .bind(query.token_team_id)
             .fetch_all(&self.pool)
             .await
             .map_err(|source| ServerError::DbQuery {
@@ -970,46 +992,55 @@ impl PgStore {
         Ok(rows)
     }
 
-    pub async fn update_doc_meta(
+    pub(crate) async fn update_doc_meta(
         &self,
         id: Uuid,
         title: Option<String>,
         tags: Option<Vec<String>>,
-    ) -> Result<DocRecord, ServerError> {
+        trashed: Option<bool>,
+    ) -> Result<(DocRecord, Option<bool>), ServerError> {
         let next_title = title.as_deref().map(validate_title).transpose()?;
         let next_tags = tags.as_deref().map(normalize_tags).transpose()?;
         let now = OffsetDateTime::now_utc();
 
-        let res = sqlx::query(
+        let db_error = |source| ServerError::DbQuery {
+            context: "update_doc_meta",
+            source,
+        };
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let was_trashed: bool =
+            sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM docs WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(|| ServerError::DocNotFound(id.to_string()))?;
+        if was_trashed
+            && trashed != Some(false)
+            && (trashed.is_none() || title.is_some() || tags.is_some())
+        {
+            return Err(ServerError::DocTrashed(id.to_string()));
+        }
+        sqlx::query(
             "UPDATE docs
              SET title = COALESCE($1, title),
                  tags = COALESCE($2, tags),
+                 trashed_at = CASE WHEN $5::boolean IS NULL THEN trashed_at WHEN $5::boolean THEN COALESCE(trashed_at,$3) ELSE NULL END,
                  updated_at = $3
-             WHERE id = $4 AND trashed_at IS NULL",
+             WHERE id = $4",
         )
         .bind(&next_title)
         .bind(&next_tags)
         .bind(now)
         .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(|source| ServerError::DbQuery {
-            context: "update_doc_meta",
-            source,
-        })?;
-
-        if res.rows_affected() == 0 {
-            return match self.get_doc_by_id(id).await? {
-                Some(doc) if doc.trashed_at.is_some() => {
-                    Err(ServerError::DocTrashed(id.to_string()))
-                }
-                _ => Err(ServerError::DocNotFound(id.to_string())),
-            };
-        }
-
-        self.get_doc_by_id(id)
+        .bind(trashed)
+        .execute(&mut *tx)
+        .await.map_err(db_error)?;
+        let doc = Self::read_doc_by_id(&mut *tx, id)
             .await?
-            .ok_or_else(|| ServerError::DocNotFound(id.to_string()))
+            .ok_or_else(|| ServerError::DocNotFound(id.to_string()))?;
+        tx.commit().await.map_err(db_error)?;
+        Ok((doc, trashed.filter(|now| *now != was_trashed)))
     }
 
     pub async fn set_review_status(
@@ -2212,7 +2243,10 @@ fn append_pg_filters<'a>(
     if query.personal {
         qb.push(" AND d.team_id IS NULL ");
     }
-    if let Some(team_id) = query.team_id {
+    if let Some(id) = query.token_doc_id {
+        qb.push(" AND d.id=").push_bind(id);
+    }
+    for team_id in [query.team_id, query.token_team_id].into_iter().flatten() {
         qb.push(" AND (d.team_id = ")
             .push_bind(team_id)
             .push(" OR EXISTS (SELECT 1 FROM doc_team_grants g WHERE g.doc_id=d.id AND g.team_id=")

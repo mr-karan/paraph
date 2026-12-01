@@ -206,6 +206,38 @@ pub async fn verify_dummy_password_async(password: String) -> Result<bool, Serve
     })?
 }
 
+pub(crate) fn valid_api_token(raw: &str) -> bool {
+    raw.strip_prefix("paraph_tok_")
+        .is_some_and(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+pub(crate) fn generate_api_token() -> String {
+    format!("paraph_tok_{}", generate_random_base62(40))
+}
+pub(crate) fn scope_denied(resource: &str) -> ServerError {
+    ServerError::Forbidden {
+        code: "TOKEN_SCOPE_DENIED",
+        message: format!("{resource} is outside the API token scope"),
+    }
+}
+impl crate::store::tokens::AuthenticatedApiToken {
+    pub(crate) async fn check_scope(
+        &self,
+        doc: &crate::store::DocRecord,
+        store: &crate::DbStore,
+    ) -> Result<(), ServerError> {
+        if self.doc_id.is_some_and(|id| id != doc.id) {
+            return Err(scope_denied("document"));
+        }
+        if let Some(team) = self.team_id {
+            if doc.team_id != Some(team) && store.team_grants(doc.id, Some(team)).await?.is_empty()
+            {
+                return Err(scope_denied("document"));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

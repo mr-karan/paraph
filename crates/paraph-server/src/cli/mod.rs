@@ -1,5 +1,6 @@
 mod backup;
 mod export_all;
+pub mod mcp;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
