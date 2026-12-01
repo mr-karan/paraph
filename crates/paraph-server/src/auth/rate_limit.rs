@@ -29,7 +29,10 @@ impl RateLimiter {
     /// Flood-safe: never evicts active/throttled keys when `max_keys` is saturated; prunes expired
     /// entries first and fails closed (`false`) if capacity remains exhausted.
     pub fn check_and_record(&self, key: &str) -> bool {
-        let now = Instant::now();
+        self.check_and_record_at(key, Instant::now())
+    }
+
+    fn check_and_record_at(&self, key: &str, now: Instant) -> bool {
         let mut guard = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
 
         if let Some(bucket) = guard.get_mut(key) {
@@ -100,25 +103,26 @@ mod tests {
     #[test]
     fn flood_does_not_evict_throttled_keys_and_fails_closed() {
         let limiter = RateLimiter::new(2, Duration::from_millis(60), 64);
-        assert!(limiter.check_and_record("victim"));
-        assert!(limiter.check_and_record("victim"));
-        assert!(!limiter.check_and_record("victim"));
+        let now = Instant::now();
+        assert!(limiter.check_and_record_at("victim", now));
+        assert!(limiter.check_and_record_at("victim", now));
+        assert!(!limiter.check_and_record_at("victim", now));
 
         // Saturate the remaining 63 slots with distinct flood keys.
         for i in 0..63 {
-            assert!(limiter.check_and_record(&format!("flood-{i}")));
+            assert!(limiter.check_and_record_at(&format!("flood-{i}"), now));
         }
 
         // Additional unseen flood keys must fail closed rather than evicting active entries.
-        assert!(!limiter.check_and_record("flood-overflow-1"));
-        assert!(!limiter.check_and_record("flood-overflow-2"));
+        assert!(!limiter.check_and_record_at("flood-overflow-1", now));
+        assert!(!limiter.check_and_record_at("flood-overflow-2", now));
 
         // The original throttled key must remain blocked!
-        assert!(!limiter.check_and_record("victim"));
+        assert!(!limiter.check_and_record_at("victim", now));
 
         // Once the window expires, expired entries are pruned and capacity recovers.
-        std::thread::sleep(Duration::from_millis(75));
-        assert!(limiter.check_and_record("flood-overflow-1"));
-        assert!(limiter.check_and_record("victim"));
+        let now = now + Duration::from_millis(60);
+        assert!(limiter.check_and_record_at("flood-overflow-1", now));
+        assert!(limiter.check_and_record_at("victim", now));
     }
 }

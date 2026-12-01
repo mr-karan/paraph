@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 // A trailing question mark marks an optional tool argument.
-pub(super) const TOOLS: &[(&str, &str, &str)] = &[
+pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     (
         "docs_list",
         "Search accessible documents",

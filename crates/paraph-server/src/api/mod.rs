@@ -151,6 +151,44 @@ fn build_csp_header(public_url: &str) -> HeaderValue {
     HeaderValue::from_str(&policy).expect("CSP policy header must be valid ASCII")
 }
 
+pub async fn serve_until_shutdown(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    hub: RoomHub,
+    signal: impl std::future::Future<Output = ()>,
+) -> Result<(), ServerError> {
+    use std::future::IntoFuture;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = stopped.await;
+    })
+    .into_future();
+    tokio::pin!(server);
+    let result = tokio::select! {
+        result = &mut server => result,
+        () = signal => {
+            hub.ws_lifetime.send_replace(true);
+            let _ = stop.send(());
+            let drain = async {
+                let result = server.await;
+                hub.ws_lifetime.closed().await;
+                result
+            };
+            let (_, result) = tokio::join!(hub.shutdown_all(), tokio::time::timeout(Duration::from_secs(10), drain));
+            result.unwrap_or_else(|_| {
+                tracing::warn!("timed out draining server connections");
+                Ok(())
+            })
+        }
+    };
+    hub.shutdown_all().await;
+    result.map_err(ServerError::Serve)
+}
+
 pub fn build_app(config: Config, store: DbStore) -> (Router, RoomHub) {
     let room_hub = RoomHub::with_idle_timeout(
         store.clone(),
@@ -215,6 +253,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
     let rest = rest_routes(&state);
     let mcp = crate::mcp::routes(rest.clone().with_state(state.clone()));
     rest.merge(mcp)
+        .route("/metrics", get(metrics_handler))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -222,7 +261,7 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            security_headers_middleware,
+            response_middleware,
         ))
         .with_state(state)
 }
@@ -596,12 +635,18 @@ async fn request_context_middleware(
     res
 }
 
-async fn security_headers_middleware(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn response_middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    let is_mcp = req.uri().path() == "/mcp";
     let mut res = next.run(req).await;
+    let metrics = &state.room_hub.metrics;
+    metrics.record_http(method.as_str(), res.status().as_u16());
+    if is_mcp {
+        let failed =
+            !res.status().is_success() || res.extensions().get::<crate::mcp::McpError>().is_some();
+        metrics.mcp_requests[usize::from(failed)]
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let headers = res.headers_mut();
     headers
         .entry(header::CONTENT_SECURITY_POLICY)
@@ -615,6 +660,39 @@ async fn security_headers_middleware(
         HeaderValue::from_static("no-referrer"),
     );
     res
+}
+
+async fn metrics_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let cfg = &state.config.metrics;
+    if !cfg.enabled {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some(expected) = cfg.bearer_token.as_ref().filter(|s| !s.is_empty()) {
+        let supplied = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"));
+        if !supplied.is_some_and(|(_, token)| {
+            crate::auth::tokens::constant_time_eq(
+                &Sha256::digest(expected.as_bytes()),
+                &Sha256::digest(token.as_bytes()),
+            )
+        }) {
+            return bearer_challenge(StatusCode::UNAUTHORIZED.into_response());
+        }
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        state.room_hub.metrics.render(state.store.backend_name()),
+    )
+        .into_response()
 }
 
 async fn health_handler(State(state): State<AppState>) -> Response {
@@ -1147,9 +1225,14 @@ async fn doc_ws_handler(
     let room_hub = state.room_hub.clone();
     let canonical_doc_id = doc.id;
 
+    // Upgraded sockets outlive the HTTP connection. Track them until Close is written.
+    let lifetime = room_hub.ws_lifetime.subscribe();
     ws.max_message_size(max_msg)
         .max_frame_size(max_frame)
-        .on_upgrade(move |socket| run_peer_ws_loop(socket, room_hub, canonical_doc_id, identity))
+        .on_upgrade(move |socket| async move {
+            let _lifetime = lifetime;
+            run_peer_ws_loop(socket, room_hub, canonical_doc_id, identity).await;
+        })
 }
 
 async fn run_peer_ws_loop(
@@ -1158,8 +1241,22 @@ async fn run_peer_ws_loop(
     doc_id: Uuid,
     identity: PeerIdentity,
 ) {
+    let _active = crate::metrics::Active::new(&room_hub.metrics.peers);
+    room_hub
+        .metrics
+        .connections
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (room, mut reg) = match room_hub.join_room(doc_id, identity).await {
         Ok(joined) => joined,
+        Err(_) if *room_hub.ws_lifetime.borrow() => {
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 1001,
+                    reason: "server shutting down".into(),
+                })))
+                .await;
+            return;
+        }
         Err(ServerError::DocTrashed(_)) => {
             let _ = socket
                 .send(Message::Close(Some(CloseFrame {

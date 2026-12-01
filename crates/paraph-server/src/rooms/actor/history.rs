@@ -89,7 +89,7 @@ impl RoomHub {
         let (reply, result) = oneshot::channel();
         let mut cmd = RoomCommand::History(Box::new(command(reply)));
         for _ in 0..3 {
-            let room = self.get_or_create_room(doc_id);
+            let room = self.get_or_create_room(doc_id)?;
             match room.tx.send(cmd).await {
                 Ok(()) => return result.await.map_err(|_| room_unavailable(doc_id))?,
                 Err(err) => cmd = err.0,

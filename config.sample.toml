@@ -76,3 +76,10 @@ disable_local = false
 session_ttl_days = 14
 # Loopback-only local development escape hatch. Refused if server.listen is non-loopback.
 dev_open_access = false
+
+[metrics]
+# Expose Prometheus text at /metrics. Override with PARAPH__METRICS__ENABLED.
+enabled = false
+# An empty or omitted token allows unauthenticated scrapes when enabled.
+# Set PARAPH__METRICS__BEARER_TOKEN to require a bearer token.
+# bearer_token = ""

@@ -13,3 +13,4 @@ pub use config::Config;
 pub use error::ServerError;
 pub use store::DbStore;
 mod mcp;
+mod metrics;

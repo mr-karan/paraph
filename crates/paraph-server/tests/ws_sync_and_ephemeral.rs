@@ -47,7 +47,7 @@ async fn spawn_test_server() -> SocketAddr {
 
 enum WsFrame {
     Binary(Vec<u8>),
-    Close(u16),
+    Close(u16, String),
 }
 
 struct RawWsClient {
@@ -187,7 +187,9 @@ impl RawWsClient {
                     } else {
                         1005
                     };
-                    return WsFrame::Close(code);
+                    let reason =
+                        String::from_utf8(payload.get(2..).unwrap_or_default().to_vec()).unwrap();
+                    return WsFrame::Close(code, reason);
                 }
                 0x09 => {
                     // Reply to server Ping automatically.
@@ -203,7 +205,7 @@ impl RawWsClient {
     async fn recv_binary(&mut self) -> Vec<u8> {
         match self.recv_next().await {
             WsFrame::Binary(bytes) => bytes,
-            WsFrame::Close(code) => panic!("expected binary frame, got Close({code})"),
+            WsFrame::Close(code, _) => panic!("expected binary frame, got Close({code})"),
         }
     }
 }
@@ -358,7 +360,7 @@ async fn binary_ws_sync_readonly_gate_and_schema_rejection() {
         .await;
 
     match rogue_ws.recv_next().await {
-        WsFrame::Close(code) => assert_eq!(code, 4403),
+        WsFrame::Close(code, _) => assert_eq!(code, 4403),
         WsFrame::Binary(_) => panic!("expected 4403 close frame on schema violation"),
     }
 
@@ -465,7 +467,7 @@ async fn cumulative_max_doc_bytes_closes_with_1009_without_corrupting_doc() {
                 }
                 alice_frame = alice_ws.recv_next() => {
                     match alice_frame {
-                        WsFrame::Close(code) => {
+                        WsFrame::Close(code, _) => {
                             assert_eq!(code, 1009, "expected Close(1009) on chunk {chunk_idx}");
                             got_1009 = true;
                             break;
@@ -705,7 +707,7 @@ async fn recv_next_sync_update(client: &mut RawWsClient) -> Vec<u8> {
 async fn expect_close_4403(client: &mut RawWsClient, attack_label: &str) {
     loop {
         match client.recv_next().await {
-            WsFrame::Close(code) => {
+            WsFrame::Close(code, _) => {
                 assert_eq!(
                     code, 4403,
                     "attack '{attack_label}' must close with 4403, got {code}"
@@ -1412,7 +1414,7 @@ async fn suggest_role_exceeding_max_doc_bytes_closes_with_1009_without_corruptin
                 }
                 bob_frame = bob_ws.recv_next() => {
                     match bob_frame {
-                        WsFrame::Close(code) => {
+                        WsFrame::Close(code, _) => {
                             assert_eq!(code, 1009, "expected Close(1009) on Suggest chunk {chunk_idx}");
                             got_1009 = true;
                             break;
@@ -1451,4 +1453,148 @@ async fn suggest_role_exceeding_max_doc_bytes_closes_with_1009_without_corruptin
 
     alice_ws.send_close().await;
     carol_ws.send_close().await;
+}
+
+#[tokio::test]
+async fn shutdown_closes_editors_and_compacts_every_acknowledged_edit() {
+    use axum::{
+        body::{to_bytes, Body},
+        handler::Handler,
+        routing::{any_service, get},
+    };
+    use tokio::sync::{oneshot, Notify};
+    let mut cfg = Config::default();
+    cfg.auth.dev_open_access = true;
+    cfg.metrics.enabled = true;
+    cfg.crdt.wal_flush_ms = 60_000;
+    let store = DbStore::connect("sqlite::memory:").await.unwrap();
+    let (app, hub) = build_app(cfg, store.clone());
+    let scraper = any_service(app.clone());
+    // An in-flight HTTP handler holds the drain open until the clients see Close.
+    let started = std::sync::Arc::new(Notify::new());
+    let release = std::sync::Arc::new(Notify::new());
+    let app = app.route(
+        "/hold",
+        get({
+            let started = started.clone();
+            let release = release.clone();
+            move || async move {
+                started.notify_one();
+                release.notified().await;
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let server = tokio::spawn(paraph_server::api::serve_until_shutdown(
+        listener,
+        app,
+        hub,
+        async { stopped.await.unwrap() },
+    ));
+    let mut pending = TcpStream::connect(addr).await.unwrap();
+    pending
+        .write_all(b"GET /hold HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    started.notified().await;
+    let (mut writer, _, doc) =
+        handshake_peer_in_doc(addr, "shutdown-doc", "name=Alice&role=edit").await;
+    let (mut observer, _, replica) =
+        handshake_peer_in_doc(addr, "shutdown-doc", "name=Bob&role=view").await;
+    for edit in ["first", "second", "third"] {
+        let since = doc.oplog_vv();
+        first_text_cid(&doc).0.insert(0, edit).unwrap();
+        doc.commit();
+        writer
+            .send_binary(&encode_sync_update(
+                0,
+                &doc.export(ExportMode::updates(&since)).unwrap(),
+            ))
+            .await;
+        replica
+            .import(&recv_next_sync_update(&mut observer).await)
+            .unwrap();
+    }
+    let id = store
+        .get_doc_by_slug("shutdown-doc")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let since = replica.oplog_vv();
+    first_text_cid(&replica)
+        .0
+        .insert(0, "read-only edit")
+        .unwrap();
+    replica.commit();
+    observer
+        .send_binary(&encode_sync_update(
+            0,
+            &replica.export(ExportMode::updates(&since)).unwrap(),
+        ))
+        .await;
+    let denial = observer.recv_binary().await;
+    assert_eq!(denial[0], MSG_AUTH_STATUS);
+    assert_eq!(
+        serde_json::from_slice::<AuthStatusPayload>(&denial[2..])
+            .unwrap()
+            .error_code
+            .as_deref(),
+        Some("ERR_READ_ONLY")
+    );
+    let before = store.load_room_state(id).await.unwrap();
+    assert!(before.tail_updates.is_empty());
+    let scrape = || async {
+        let req = axum::http::Request::get("/metrics")
+            .body(Body::empty())
+            .unwrap();
+        let res = scraper.clone().call(req, ()).await;
+        String::from_utf8(to_bytes(res.into_body(), 100_000).await.unwrap().to_vec()).unwrap()
+    };
+    let active = scrape().await;
+    for sample in [
+        "paraph_active_rooms 1",
+        "paraph_active_ws_connections 2",
+        "paraph_ws_connections_total 2",
+        "paraph_ws_auth_violations_total 1",
+        "paraph_wal_flushes_total 0",
+    ] {
+        assert!(active.lines().any(|l| l == sample), "{sample}");
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        stop.send(()).unwrap();
+        for ws in [&mut writer, &mut observer] {
+            loop {
+                if let WsFrame::Close(code, reason) = ws.recv_next().await {
+                    assert_eq!(reason, "server shutting down");
+                    assert_eq!(code, 1001);
+                    break;
+                }
+            }
+        }
+        release.notify_one();
+        server.await.unwrap().unwrap();
+    })
+    .await
+    .expect("shutdown stalled");
+    let after = store.load_room_state(id).await.unwrap();
+    assert!(after.tail_updates.is_empty());
+    let persisted = LoroDoc::from_snapshot(&after.snapshot_blob).unwrap();
+    assert_eq!(persisted.oplog_vv(), doc.oplog_vv());
+    assert_eq!(
+        first_text_cid(&persisted).0.to_string(),
+        first_text_cid(&doc).0.to_string()
+    );
+    let final_metrics = scrape().await;
+    for sample in [
+        "paraph_active_rooms 0",
+        "paraph_active_ws_connections 0",
+        "paraph_wal_flushes_total 1",
+        "paraph_wal_flush_duration_seconds_count 1",
+        "paraph_compactions_total{kind=\"rolling\"} 1",
+    ] {
+        assert!(final_metrics.lines().any(|l| l == sample), "{sample}");
+    }
 }

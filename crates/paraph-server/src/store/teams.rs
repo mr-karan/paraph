@@ -481,7 +481,14 @@ impl DbStore {
             Self::Postgres(_) => "SELECT CAST(jsonb_array_elements_text($2) AS UUID)",
             Self::Sqlite(_) => "SELECT value FROM json_each($2)",
         };
-        let sql=format!("SELECT DISTINCT CAST(m.user_id AS TEXT) FROM team_members m JOIN docs d ON d.id=$1 WHERE m.team_id IN ({selected}) AND (d.owner_id=m.user_id OR EXISTS(SELECT 1 FROM effective_doc_members e WHERE e.doc_id=d.id AND e.user_id=m.user_id AND e.role IN ('owner','edit','suggest','comment'))) ORDER BY 1 LIMIT 100");
+        let sql = format!("SELECT DISTINCT CAST(m.user_id AS TEXT)
+            FROM team_members m JOIN docs d ON d.id=$1 WHERE m.team_id IN ({selected})
+            AND (d.owner_id=m.user_id OR EXISTS (
+                SELECT 1 FROM doc_members dm WHERE dm.doc_id=d.id AND dm.user_id=m.user_id AND dm.role <> 'view'
+            ) OR EXISTS (
+                SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id=g.team_id
+                WHERE g.doc_id=d.id AND tm.user_id=m.user_id AND g.role <> 'view'
+            )) ORDER BY 1 LIMIT 100");
         database!(self, read_pool, |pool, id, _now| {
             let ids: Vec<Text<Uuid>> = sqlx::query_scalar(&sql)
                 .bind(id(doc))

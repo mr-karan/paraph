@@ -17,6 +17,14 @@ pub struct Config {
     pub crdt: CrdtConfig,
     pub oidc: Option<OidcConfig>,
     pub auth: AuthConfig,
+    pub metrics: MetricsConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetricsConfig {
+    pub enabled: bool,
+    pub bearer_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,6 +396,10 @@ impl Config {
                 "server__trusted_proxies" => {
                     self.server.trusted_proxies = parse_csv_list(&val);
                 }
+                "metrics__enabled" => {
+                    self.metrics.enabled = parse_bool_env("PARAPH__METRICS__ENABLED", &val)?;
+                }
+                "metrics__bearer_token" => self.metrics.bearer_token = Some(val),
                 "db__url" => {
                     self.db.url = val;
                 }
@@ -910,6 +922,8 @@ dev_open_access = false
                 "PARAPH__OIDC__SCOPES".to_owned(),
                 "openid,email,profile".to_owned(),
             ),
+            ("PARAPH__METRICS__ENABLED".into(), "true".into()),
+            ("PARAPH__METRICS__BEARER_TOKEN".into(), "test".into()),
             ("PARAPH__AUTH__DISABLE_LOCAL".to_owned(), "true".to_owned()),
             ("PARAPH__AUTH__SESSION_TTL_DAYS".to_owned(), "21".to_owned()),
             ("UNRELATED_ENV".to_owned(), "ignored".to_owned()),
@@ -936,6 +950,8 @@ dev_open_access = false
         assert_eq!(oidc.display_name.as_deref(), Some("Company"));
         assert_eq!(oidc.groups_claim, "realm_access.roles");
         assert_eq!(oidc.admin_groups, ["staff", "admins"]);
+        assert!(cfg.metrics.enabled);
+        assert_eq!(cfg.metrics.bearer_token.as_deref(), Some("test"));
         assert!(oidc.sync_groups_to_teams);
         assert!(cfg.auth.disable_local);
         assert_eq!(cfg.auth.session_ttl_days, 21);

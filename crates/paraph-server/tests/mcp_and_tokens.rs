@@ -80,6 +80,7 @@ async fn exercise(url: &str) {
     let addr = listener.local_addr().unwrap();
     let mut cfg = Config::default();
     cfg.auth.dev_open_access = true;
+    cfg.metrics.enabled = true;
     cfg.app.public_url = format!("http://{addr}");
     let reviewer = store
         .upsert_oidc_user(
@@ -125,6 +126,23 @@ async fn exercise(url: &str) {
         .unwrap()
     });
     let dev = Client { addr, token: None };
+    for name in ["caller-a", "caller-b"] {
+        dev.tool(name, json!({})).await;
+    }
+    dev.success("docs_list", json!({})).await;
+    let metrics = http_req_with_headers(addr, "GET", "/metrics", None, None, &[])
+        .await
+        .text();
+    for sample in [
+        "paraph_mcp_tool_calls_total{tool=\"unknown\",outcome=\"error\"} 2",
+        "paraph_mcp_tool_calls_total{tool=\"docs_list\",outcome=\"ok\"} 1",
+        "paraph_mcp_requests_total{outcome=\"error\"} 2",
+        "paraph_mcp_requests_total{outcome=\"ok\"} 1",
+        "paraph_http_requests_total{method=\"POST\",status_class=\"2xx\"} 3",
+    ] {
+        assert!(metrics.lines().any(|line| line == sample), "{sample}");
+    }
+    assert!(!metrics.contains("caller-"));
     let bad = Client {
         addr,
         token: Some("invalid".into()),
@@ -682,4 +700,55 @@ async fn bridge_continues_after_http_errors_and_accepts_closed_output() {
     assert!(closed.wait().unwrap().success());
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn metrics_route_and_authentication() {
+    use axum::{
+        body::{to_bytes, Body},
+        handler::Handler,
+        http::Request,
+        routing::any_service,
+    };
+    let store = DbStore::connect("sqlite::memory:").await.unwrap();
+    for (enabled, token) in [
+        (false, None),
+        (true, None),
+        (true, Some("")),
+        (true, Some("scrape-key")),
+    ] {
+        let mut cfg = Config::default();
+        cfg.auth.dev_open_access = true;
+        cfg.metrics.enabled = enabled;
+        cfg.metrics.bearer_token = token.map(String::from);
+        let (app, _) = build_app(cfg, store.clone());
+        let service = any_service(app);
+        for header in [None, Some("Bearer wrong"), Some("Bearer scrape-key")] {
+            let mut req = Request::get("/metrics").header("Cookie", "paraph_session=test");
+            if let Some(v) = header {
+                req = req.header("Authorization", v);
+            }
+            let res = service
+                .clone()
+                .call(req.body(Body::empty()).unwrap(), ())
+                .await;
+            if !enabled {
+                assert_eq!(res.status(), 404);
+            } else if token == Some("scrape-key") && header != Some("Bearer scrape-key") {
+                assert_eq!(res.status(), 401);
+                assert_eq!(res.headers()["www-authenticate"], "Bearer");
+            } else {
+                assert_eq!(res.status(), 200);
+                assert_eq!(
+                    res.headers()["content-type"],
+                    "text/plain; version=0.0.4; charset=utf-8"
+                );
+                assert_eq!(res.headers()["cache-control"], "no-store");
+                let body = to_bytes(res.into_body(), 100_000).await.unwrap();
+                assert!(std::str::from_utf8(&body)
+                    .unwrap()
+                    .contains("db_backend=\"sqlite\"} 1"));
+            }
+        }
+    }
 }

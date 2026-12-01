@@ -142,6 +142,8 @@ impl DocRoomHandle {
 
 #[derive(Clone)]
 pub struct RoomHub {
+    pub(crate) ws_lifetime: tokio::sync::watch::Sender<bool>,
+    pub(crate) metrics: Arc<crate::metrics::Metrics>,
     store: DbStore,
     rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
     max_doc_bytes: usize,
@@ -162,6 +164,8 @@ impl RoomHub {
     ) -> Self {
         Self {
             store,
+            ws_lifetime: tokio::sync::watch::channel(false).0,
+            metrics: Arc::default(),
             rooms: Arc::new(RwLock::new(HashMap::new())),
             max_doc_bytes,
             idle_timeout,
@@ -173,20 +177,23 @@ impl RoomHub {
         self.rooms.read().unwrap_or_else(|e| e.into_inner()).len()
     }
 
-    pub fn get_or_create_room(&self, doc_id: Uuid) -> DocRoomHandle {
+    pub fn get_or_create_room(&self, doc_id: Uuid) -> Result<DocRoomHandle, ServerError> {
         {
             let guard = self.rooms.read().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = guard.get(&doc_id) {
                 if !existing.tx.is_closed() {
-                    return existing.clone();
+                    return Ok(existing.clone());
                 }
             }
         }
 
         let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
+        if *self.ws_lifetime.borrow() {
+            return Err(ServerError::Protocol("server shutting down".into()));
+        }
         if let Some(existing) = guard.get(&doc_id) {
             if !existing.tx.is_closed() {
-                return existing.clone();
+                return Ok(existing.clone());
             }
         }
 
@@ -197,9 +204,10 @@ impl RoomHub {
             self.idle_timeout,
             self.crdt.clone(),
             Arc::clone(&self.rooms),
+            self.metrics.clone(),
         );
         guard.insert(doc_id, handle.clone());
-        handle
+        Ok(handle)
     }
 
     /// Joins `doc_id`, retrying briefly if the room actor raced with idle eviction.
@@ -209,7 +217,7 @@ impl RoomHub {
         identity: PeerIdentity,
     ) -> Result<(DocRoomHandle, RegisteredPeer), ServerError> {
         for _ in 0..3 {
-            let room = self.get_or_create_room(doc_id);
+            let room = self.get_or_create_room(doc_id)?;
             match room.join(identity.clone()).await {
                 Some(Ok(reg)) => return Ok((room, reg)),
                 Some(Err(err)) => return Err(err),
@@ -291,30 +299,38 @@ impl RoomHub {
 
     /// Gracefully flushes WAL buffers, compacts dirty snapshots, and shuts down all active rooms.
     pub async fn shutdown_all(&self) {
-        let handles: Vec<DocRoomHandle> = {
-            let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
-            guard.drain().map(|(_, h)| h).collect()
-        };
-
-        let mut waiters = Vec::with_capacity(handles.len());
-        for handle in handles {
-            let (reply_tx, reply_rx) = oneshot::channel();
-            if handle
-                .tx
-                .send(RoomCommand::Shutdown { reply: reply_tx })
-                .await
-                .is_ok()
-            {
-                waiters.push(reply_rx);
+        let mut pending = tokio::task::JoinSet::new();
+        {
+            let rooms = self.rooms.read().unwrap_or_else(|e| e.into_inner());
+            for (&id, handle) in rooms.iter() {
+                let room = handle.clone();
+                pending.spawn(async move {
+                    let (reply, ack) = oneshot::channel();
+                    if room.tx.send(RoomCommand::Shutdown { reply }).await.is_ok() {
+                        let _ = ack.await;
+                    }
+                    (id, room.room_gen)
+                });
             }
         }
-
-        let _ = tokio::time::timeout(SHUTDOWN_WAIT_TIMEOUT, async move {
-            for rx in waiters {
-                let _ = rx.await;
+        let wait = async {
+            while let Some(result) = pending.join_next().await {
+                let (id, generation) = result.expect("room shutdown waiter panicked");
+                let mut rooms = self.rooms.write().unwrap_or_else(|e| e.into_inner());
+                if rooms
+                    .get(&id)
+                    .is_some_and(|room| room.room_gen == generation)
+                {
+                    rooms.remove(&id);
+                }
             }
-        })
-        .await;
+        };
+        if tokio::time::timeout(SHUTDOWN_WAIT_TIMEOUT, wait)
+            .await
+            .is_err()
+        {
+            warn!("timed out waiting for rooms to shut down");
+        }
     }
 }
 
@@ -327,6 +343,7 @@ struct PeerSession {
 }
 
 struct DocRoomActor {
+    metrics: Arc<crate::metrics::Metrics>,
     doc_id: Uuid,
     store: DbStore,
     doc: LoroDoc,
@@ -359,12 +376,14 @@ fn spawn_doc_room_actor(
     idle_timeout: Duration,
     crdt: CrdtConfig,
     rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
+    metrics: Arc<crate::metrics::Metrics>,
 ) -> DocRoomHandle {
     let (tx, mut rx) = mpsc::channel(ROOM_ACTOR_QUEUE_CAPACITY);
     let room_gen = NEXT_ROOM_GEN.fetch_add(1, Ordering::Relaxed);
     let self_tx = tx.downgrade();
 
     tokio::spawn(async move {
+        let _active = crate::metrics::Active::new(&metrics.rooms);
         // Cold room load runs asynchronously inside the actor task, never under RoomHub.rooms lock.
         let load_start = Instant::now();
         let loaded = match store.load_room_state(doc_id).await {
@@ -483,6 +502,7 @@ fn spawn_doc_room_actor(
         let shallow_on_idle = approx_snapshot_bytes >= crdt.shallow_threshold_bytes
             && (tail_updates > 0 || !doc.is_shallow());
         let mut actor = DocRoomActor {
+            metrics: metrics.clone(),
             doc_id,
             store,
             doc,
@@ -752,6 +772,7 @@ impl DocRoomActor {
                 for cid in conn_ids {
                     self.disconnect_peer_with_close(cid, 1001, "server shutting down");
                 }
+                self.flush_wal(wal_flush_deadline, compact_deadline).await;
                 if self.needs_persistence() {
                     self.compact_snapshot(wal_flush_deadline, compact_deadline)
                         .await;
@@ -1136,6 +1157,7 @@ impl DocRoomActor {
         reason: &str,
         close_code: Option<u16>,
     ) {
+        self.metrics.violations.fetch_add(1, Ordering::Relaxed);
         let entry = NewAuditLog {
             actor_user_id: identity.user_id,
             actor_link_id: identity.link_id,
@@ -1318,6 +1340,7 @@ impl DocRoomActor {
                         .saturating_add(loro_bytes.len().saturating_mul(3).saturating_add(4096))
                 }),
                 Err(SuggestViolation::DocTooLarge { size, max }) => {
+                    self.metrics.violations.fetch_add(1, Ordering::Relaxed);
                     warn!(
                         action = "sync.auth_violation",
                         doc_id = %self.doc_id,
@@ -1508,7 +1531,8 @@ impl DocRoomActor {
 
         let (content_md, open_suggestions_count) = self.project_search_metadata();
 
-        match self
+        let start = Instant::now();
+        let result = self
             .store
             .append_updates(
                 self.doc_id,
@@ -1517,8 +1541,9 @@ impl DocRoomActor {
                 content_md.as_deref(),
                 open_suggestions_count,
             )
-            .await
-        {
+            .await;
+        self.metrics.record_flush(start.elapsed(), result.is_err());
+        match result {
             Ok(new_last_seq) => {
                 self.wal_retry_attempt = 0;
                 self.last_seq = self.last_seq.max(new_last_seq);
@@ -1656,6 +1681,8 @@ impl DocRoomActor {
             .compact_with_version(input, version, shallow_doc.as_ref().map(|_| &self.doc))
             .await?;
 
+        self.metrics.compactions[usize::from(shallow_doc.is_some())]
+            .fetch_add(1, Ordering::Relaxed);
         if let Some(doc) = shallow_doc {
             self.doc = doc;
             self.validation_shadow = None;

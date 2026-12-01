@@ -268,7 +268,10 @@ impl PgStore {
             "WITH candidates AS (
                  SELECT CAST(u.id AS TEXT) AS user_id, u.display_name, u.avatar_url, u.color_index,
                         (u.id = d.owner_id OR EXISTS (
-                            SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                            SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                        ) OR EXISTS (
+                            SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id = g.team_id
+                            WHERE g.doc_id = d.id AND tm.user_id = u.id
                         )) AS is_collaborator,
                         (u.oidc_issuer IS NOT NULL AND u.oidc_subject IS NOT NULL) AS is_workspace_user
                  FROM users u CROSS JOIN docs d
@@ -385,7 +388,10 @@ async fn validated_mentions(
         "SELECT CAST(u.id AS TEXT) FROM users u WHERE u.id = ANY($1)
          AND (NOT $2 OR EXISTS (
              SELECT 1 FROM docs d WHERE d.id = $3 AND (d.owner_id = u.id OR EXISTS (
-                 SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                 SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+             ) OR EXISTS (
+                 SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id = g.team_id
+                 WHERE g.doc_id = d.id AND tm.user_id = u.id
              ))
          ))",
     )

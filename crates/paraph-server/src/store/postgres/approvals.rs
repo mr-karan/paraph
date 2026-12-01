@@ -64,8 +64,13 @@ impl PgStore {
                      JOIN users u ON u.id = r.reviewer_id
                      JOIN docs d ON d.id = $1
                      WHERE d.owner_id = u.id OR EXISTS (
-                         SELECT 1 FROM effective_doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
+                         SELECT 1 FROM doc_members m WHERE m.doc_id = d.id AND m.user_id = u.id
                          AND m.role IN ('comment', 'suggest', 'edit')
+                     ) OR EXISTS (
+                         SELECT 1 FROM doc_team_grants g JOIN team_members tm ON tm.team_id = g.team_id
+                         WHERE g.doc_id = d.id AND tm.user_id = u.id
+                         AND g.role IN ('comment', 'suggest', 'edit')
+                         AND NOT EXISTS (SELECT 1 FROM doc_members o WHERE o.doc_id = d.id AND o.user_id = u.id AND o.role = 'owner')
                      )
                      ON CONFLICT (doc_id, reviewer_id) DO UPDATE SET
                          requested_by = excluded.requested_by, requested_at = excluded.requested_at,

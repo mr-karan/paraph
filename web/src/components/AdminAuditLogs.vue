@@ -30,7 +30,7 @@ function invalidUuid(value: string) {
 function applyFilters() {
   if (filtersInvalid.value) return;
   offset.value = 0;
-  appliedFilters.value = { action: action.value, docId: docId.value, actorUserId: actorUserId.value };
+  appliedFilters.value = { action: action.value.trim(), docId: docId.value.trim(), actorUserId: actorUserId.value.trim() };
 }
 
 watch([appliedFilters, offset], async ([filters, start], _, onCleanup) => {

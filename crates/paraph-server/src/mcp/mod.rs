@@ -10,6 +10,11 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+pub(crate) use catalog::TOOLS;
+
+#[derive(Clone)]
+pub(crate) struct McpError;
+
 pub(crate) fn routes(rest: Router) -> Router<AppState> {
     Router::new()
         .route(
@@ -19,7 +24,11 @@ pub(crate) fn routes(rest: Router) -> Router<AppState> {
         .layer(Extension(rest))
 }
 fn error(id: &Value, code: i32, message: &str) -> Response {
-    Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})).into_response()
+    (
+        Extension(McpError),
+        Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})),
+    )
+        .into_response()
 }
 const RESOURCES: &[(&str, &str)] = &[
     ("", "doc_read"),
@@ -81,9 +90,12 @@ async fn dispatch(
             let name = params["name"].as_str().unwrap_or_default();
             let args = params.get("arguments").unwrap_or(&empty);
             if let Err(e) = catalog::validate(name, args) {
+                s.room_hub.metrics.record_tool(name, true);
                 return error(id, -32602, &e);
             }
-            match session.call(name, args).await {
+            let call = session.call(name, args).await;
+            s.room_hub.metrics.record_tool(name, call.is_err());
+            match call {
                 Ok(value) => Ok(
                     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":if value.is_object(){value}else{json!({"items":value})}}),
                 ),
@@ -133,7 +145,14 @@ async fn dispatch(
         _ => return error(id, -32601, "method not found"),
     };
     match result {
-        Ok(v) => Json(json!({"jsonrpc":"2.0","id":id,"result":v})).into_response(),
+        Ok(v) => {
+            let failed = v["isError"] == true;
+            let mut response = Json(json!({"jsonrpc":"2.0","id":id,"result":v})).into_response();
+            if failed {
+                response.extensions_mut().insert(McpError);
+            }
+            response
+        }
         Err(e) => error(id, -32602, &e),
     }
 }

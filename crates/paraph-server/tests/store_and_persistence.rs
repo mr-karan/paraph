@@ -1144,7 +1144,7 @@ async fn test_crdt_wal_and_rest_envelope_error_paths() {
 
     // Verify in-flight Join race against an existing room handle after notify_doc_trashed returns DocTrashed.
     let created_uuid = Uuid::parse_str(&created_id).unwrap();
-    let handle_before_trash = hub.get_or_create_room(created_uuid);
+    let handle_before_trash = hub.get_or_create_room(created_uuid).unwrap();
     let (del_status, _) =
         http_request(addr, "DELETE", &format!("/api/v1/docs/{created_id}"), None).await;
     assert_eq!(del_status, 200);

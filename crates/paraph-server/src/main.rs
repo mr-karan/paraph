@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -126,15 +125,7 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
     );
 
     let (app, room_hub) = build_app(config, store);
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .map_err(ServerError::Serve)?;
-
-    room_hub.shutdown_all().await;
+    paraph_server::api::serve_until_shutdown(listener, app, room_hub, shutdown_signal()).await?;
     info!("paraph server shut down cleanly");
     Ok(())
 }
