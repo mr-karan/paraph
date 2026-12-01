@@ -733,14 +733,43 @@ export function createParaphEditorExtensions(
     Italic,
     Strike,
     Code.extend({ inclusive: false }),
-    CodeBlock,
+    CodeBlock.extend({
+      addNodeView() {
+        return ({ node }) => {
+          const dom = document.createElement("div");
+          dom.className = "doc-codeblock";
+          const bar = document.createElement("div");
+          bar.className = "doc-codebar";
+          bar.contentEditable = "false";
+          const label = (language: unknown) =>
+            typeof language === "string" && language ? language : "Code";
+          bar.textContent = label(node.attrs.language);
+          const pre = document.createElement("pre");
+          const contentDOM = document.createElement("code");
+          pre.append(contentDOM);
+          dom.append(bar, pre);
+          return {
+            dom,
+            contentDOM,
+            update(next) {
+              if (next.type !== node.type) return false;
+              bar.textContent = label(next.attrs.language);
+              return true;
+            },
+            ignoreMutation(mutation) {
+              return bar.contains(mutation.target);
+            },
+          };
+        };
+      },
+    }),
     Blockquote,
     BulletList,
     OrderedList,
     ListItem,
-    TaskList,
+    TaskList.configure({ HTMLAttributes: { class: "doc-tasklist" } }),
     TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: false }),
+    Table.configure({ resizable: false, HTMLAttributes: { class: "doc-table" } }),
     TableRow,
     TableHeader,
     TableCell,

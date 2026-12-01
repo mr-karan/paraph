@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Check, Pencil, Trash2 } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import {
   createComment, deleteCommentMessage, editCommentMessage, replyToComment, setCommentStatus,
@@ -7,6 +8,7 @@ import {
 import { useAuthStore } from "../stores/auth";
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
 import { useDocSessionStore } from "../stores/session";
+import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
 import CommentBody from "./CommentBody.vue";
 import CommentComposer from "./CommentComposer.vue";
 
@@ -32,7 +34,6 @@ const visible = computed(() => {
 });
 const hiddenCount = computed(() => (props.thread?.messages.length ?? 0) - visible.value.length);
 const canModerate = computed(() => session.canManageSharing || auth.user?.isInstanceAdmin);
-const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 function owns(message: CommentMessage) {
   if (message.authorUserId) {
@@ -43,7 +44,7 @@ function owns(message: CommentMessage) {
 }
 
 function authorClass(message: CommentMessage) {
-  return message.colorIndex === null ? "" : `a${((message.colorIndex % 8) + 8) % 8 + 1}`;
+  return message.colorIndex === null ? "" : slotClass(message.colorIndex);
 }
 
 async function post(body: string) {
@@ -89,8 +90,8 @@ function changeStatus() {
 
 <template>
   <article
-    class="comment-card"
-    :class="{ 'comment-card-focused': focused, 'comment-card-draft': !thread }"
+    class="m-card comment-card"
+    :class="{ 'comment-card-focused': focused, 'comment-card-draft': !thread, 'resolved-card': thread?.status === 'resolved' }"
     :data-card-id="thread?.id ?? DRAFT_COMMENT_ID"
     data-testid="comment-card"
     @click="emit('activate')"
@@ -99,10 +100,6 @@ function changeStatus() {
   >
     <slot name="header" :change-status="changeStatus" :busy="busy" />
     <template v-if="thread">
-      <div v-if="orphaned" class="comment-orphan-copy">
-        <blockquote v-if="thread.quotedText">“{{ thread.quotedText }}”</blockquote>
-        <span>{{ thread.quotedText ? "Original text deleted" : "Document comment" }}</span>
-      </div>
       <template v-for="(message, index) in visible" :key="message.id">
         <button
           v-if="index === 2 && hiddenCount > 0"
@@ -110,14 +107,30 @@ function changeStatus() {
           type="button"
           @click="revealReplies = true"
         >Show {{ hiddenCount }} more {{ hiddenCount === 1 ? "reply" : "replies" }}</button>
-        <div class="comment-message">
-          <div class="comment-byline">
-            <span :class="['avatar comment-avatar', authorClass(message)]" aria-hidden="true">
-              {{ message.displayName.trim().slice(0, 1).toUpperCase() }}
-            </span>
-            <strong>{{ message.displayName }}</strong>
-            <time :datetime="message.createdAt">{{ dateFormat.format(new Date(message.createdAt)) }}</time>
+        <div class="comment-message" :class="{ 'comment-reply': index > 0 }">
+          <div class="m-card-head">
+            <div class="m-author">
+              <span :class="['avatar avatar-sm', authorClass(message)]" aria-hidden="true">
+                {{ initialsFor(message.displayName) }}
+              </span>
+              <strong class="m-author-name" :title="message.displayName">{{ message.displayName }}</strong>
+              <time class="m-time" :datetime="message.createdAt">· {{ formatRelativeTime(message.createdAt) }}</time>
+            </div>
+            <button
+              v-if="index === 0 && thread.status === 'open' && canComment && !$slots.header"
+              type="button"
+              class="btn btn-micro"
+              :disabled="busy"
+              data-testid="resolve-comment"
+              @click.stop="changeStatus"
+            ><Check :size="12" /> Resolve</button>
           </div>
+          <template v-if="index === 0">
+            <blockquote v-if="thread.quotedText" class="comment-quote" :title="thread.quotedText">“{{ thread.quotedText }}”</blockquote>
+            <div v-if="orphaned || thread.anchorOrphaned" class="comment-orphan-note">
+              {{ thread.quotedText ? "Original text deleted" : "Document comment" }}
+            </div>
+          </template>
           <CommentComposer
             v-if="editingId === message.id"
             label="Edit comment"
@@ -130,14 +143,18 @@ function changeStatus() {
           <template v-else>
             <CommentBody :body="message.bodyMd" />
             <div v-if="focused && canComment && (owns(message) || (index > 0 && canModerate))" class="comment-message-actions">
-              <button v-if="owns(message)" type="button" class="btn" @click="editingId = message.id">Edit</button>
+              <button v-if="owns(message)" type="button" class="btn btn-ghost btn-micro" aria-label="Edit comment" title="Edit comment" @click="editingId = message.id">
+                <Pencil :size="13" /><span>Edit</span>
+              </button>
               <button
                 v-if="index > 0"
                 type="button"
-                class="btn"
+                class="btn btn-ghost btn-micro"
                 :disabled="busy"
+                aria-label="Delete reply"
+                title="Delete reply"
                 @click="changeThread((docId, id) => deleteCommentMessage(docId, id, message.id))"
-              >Delete</button>
+              ><Trash2 :size="13" /><span>Delete</span></button>
             </div>
           </template>
         </div>
@@ -149,14 +166,22 @@ function changeStatus() {
         :submit="reply"
       />
       <p v-if="error" class="comment-error" role="alert">{{ error }}</p>
-      <div v-if="canComment && !$slots.header" class="comment-actions">
+      <button
+        v-if="!focused && canComment && thread.status === 'open'"
+        type="button"
+        class="micro-reply-trigger"
+        @click.stop="emit('activate')"
+      ><span>Reply or @mention...</span><span>Focus thread →</span></button>
+      <div v-if="thread.status === 'resolved'" class="resolved-meta">
+        <span>Resolved<time v-if="thread.resolvedAt" :datetime="thread.resolvedAt"> · {{ formatRelativeTime(thread.resolvedAt) }}</time></span>
         <button
+          v-if="canComment"
           type="button"
-          class="btn"
+          class="btn btn-micro"
           :disabled="busy"
-          :data-testid="thread.status === 'open' ? 'resolve-comment' : 'reopen-comment'"
-          @click="changeStatus"
-        >{{ thread.status === "open" ? "Resolve" : "Reopen" }}</button>
+          data-testid="reopen-comment"
+          @click.stop="changeStatus"
+        >Reopen</button>
       </div>
     </template>
     <CommentComposer

@@ -22,6 +22,13 @@ let observer: ResizeObserver | undefined;
 function layout() {
   frame = null;
   if (!rail.value || !layer.value || !props.canvas || props.mobile) return;
+  if (comments.drawerOpen && matchMedia("(width >= 1100px)").matches) {
+    for (const card of layer.value.querySelectorAll<HTMLElement>("[data-card-id]")) {
+      card.style.removeProperty("top");
+    }
+    rail.value.style.removeProperty("min-height");
+    return;
+  }
   const railTop = rail.value.getBoundingClientRect().top;
   const minTop = unanchored.value
     ? Math.max(12, unanchored.value.getBoundingClientRect().bottom - railTop + 10)
@@ -49,6 +56,11 @@ function layout() {
   if (rail.value.style.minHeight !== `${height}px`) rail.value.style.minHeight = `${height}px`;
 }
 
+function layoutNow() {
+  if (frame !== null) cancelAnimationFrame(frame);
+  layout();
+}
+
 function schedule() {
   if (frame === null) frame = requestAnimationFrame(layout);
 }
@@ -61,11 +73,11 @@ function observe() {
   schedule();
 }
 
-watch(() => [comments.ranges, comments.activeId], schedule, { flush: "post" });
+watch(() => [comments.ranges, comments.activeId, comments.drawerOpen], layoutNow, { flush: "post" });
 watch(() => [props.canvas, props.mobile, comments.open, comments.draftAnchor, anchored.value, orphans.value], observe, { flush: "post" });
 
 onMounted(() => {
-  observer = new ResizeObserver(schedule);
+  observer = new ResizeObserver(layoutNow);
   observe();
   window.addEventListener("resize", schedule);
   document.fonts.addEventListener("loadingdone", schedule);
@@ -80,7 +92,6 @@ onBeforeUnmount(() => {
 
 <template>
   <aside ref="rail" class="margin-rail comment-rail" aria-label="Margin comments">
-    <div v-show="!comments.open.length && !comments.draftAnchor"><slot /></div>
     <template v-if="!mobile">
       <section v-if="orphans.length" ref="unanchored" class="comment-unanchored" data-testid="unanchored-comments">
         <h2>Unanchored</h2>

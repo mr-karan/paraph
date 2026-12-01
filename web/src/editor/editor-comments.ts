@@ -181,10 +181,10 @@ export function useEditorComments(editor: Readonly<ShallowRef<Editor | undefined
     const element = targetFor(event);
     if (!element) return;
     if (comments.draftAnchor && !comments.draftBody.trim() &&
-        !element.closest("[data-card-id='draft'], .comment-sheet, .comment-selection-pill, .mobile-add-comment")) {
+        !element.closest("[data-card-id='draft'], .mob-sheet, .comment-selection-pill, .mobile-add-comment")) {
       comments.discardDraft();
     }
-    if (!element.closest(".comment-card, .comment-drawer, .comment-sheet, .comment-highlight, .comment-selection-pill, .mobile-add-comment")) {
+    if (!element.closest(".comment-card, .resolved-drawer, .mob-sheet, .comment-highlight, .comment-selection-pill, .mobile-add-comment")) {
       comments.activeId = null;
     }
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MessageSquare } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -39,6 +40,8 @@ import {
 import { useEditorComments } from "../editor/editor-comments";
 import CommentInspector from "./CommentInspector.vue";
 import CommentRail from "./CommentRail.vue";
+import { formatRelativeTime } from "../utils/presentation";
+import DocumentTitle from "./DocumentTitle.vue";
 import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import ShareDialog from "./ShareDialog.vue";
@@ -683,6 +686,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="paraph-shell">
     <EditorHeader
+      :mobile="mobile"
       @toggle-offline="handleToggleOffline"
       @open-share="handleOpenShare"
     />
@@ -729,6 +733,8 @@ onBeforeUnmount(() => {
       </RouterLink>
     </div>
 
+    <span hidden data-testid="wasm-status">{{ session.wasmReady ? `v${session.wasmVersion}` : "loading" }}</span>
+
     <EditorToolbar
       :editor="editorRef"
       :can-add-comment="canComment"
@@ -738,54 +744,37 @@ onBeforeUnmount(() => {
       @suggest-format="handleSuggestFormat"
     />
 
-    <main class="workspace-split">
-      <div class="document-sheet">
-        <section class="reading-col">
-          <div
-            :class="[
-              'reading-measure',
-              'prose',
-              session.mode === 'viewing' ? 'viewing-clean' : '',
-            ]"
-            ref="editorCanvas"
-            data-testid="editor-canvas"
-            @click="editorComments.onCanvasClick"
-          >
-            <EditorContent :editor="editorRef" />
-          </div>
-        </section>
-
-        <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" @activate="editorComments.activate">
-          <div class="rail-meta-card" data-testid="rail-summary">
-            <div class="rail-meta-row">
-              <span>Blocks</span>
-              <strong>{{ session.docSummary.blockCount }}</strong>
+    <main class="editor-workspace" :class="{ 'with-drawer': comments.drawerOpen }">
+      <div class="workspace-split">
+        <div class="document-sheet">
+          <section class="reading-col">
+            <div class="reading-measure">
+              <DocumentTitle in-page />
+              <div v-if="session.docUuid" class="doc-meta-row">
+                <span v-for="tag in session.docTags" :key="tag" class="doc-meta-tag">#{{ tag }}</span>
+                <span v-if="session.docOwnerName"><strong>Owner:</strong> {{ session.docOwnerName }}</span>
+                <time v-if="session.docUpdatedAt" :datetime="session.docUpdatedAt" class="tabular">
+                  Updated {{ formatRelativeTime(session.docUpdatedAt).toLowerCase() }}
+                </time>
+              </div>
             </div>
-            <div class="rail-meta-row">
-              <span>Words</span>
-              <strong>{{ session.docSummary.wordCount }}</strong>
+            <div
+              :class="[
+                'reading-measure',
+                'prose',
+                session.mode === 'viewing' ? 'viewing-clean' : '',
+              ]"
+              ref="editorCanvas"
+              data-testid="editor-canvas"
+              @click="editorComments.onCanvasClick"
+            >
+              <EditorContent :editor="editorRef" />
             </div>
-            <div class="rail-meta-row">
-              <span>Tasks</span>
-              <strong>
-                {{ session.docSummary.checkedTaskCount }}/{{ session.docSummary.taskCount }}
-              </strong>
-            </div>
-            <div class="rail-meta-row">
-              <span>Suggestions</span>
-              <strong data-testid="open-suggestion-count">
-                {{ session.docSummary.openSuggestionCount }}
-              </strong>
-            </div>
-            <div class="rail-meta-row">
-              <span>Core WASM</span>
-              <strong data-testid="wasm-status">
-                {{ session.wasmReady ? `v${session.wasmVersion}` : "loading" }}
-              </strong>
-            </div>
-          </div>
-        </CommentRail>
+          </section>
+          <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" @activate="editorComments.activate" />
+        </div>
       </div>
+      <CommentInspector :mobile="mobile" :can-comment="canComment" @focus="editorComments.focusThread" />
     </main>
 
     <button
@@ -796,10 +785,8 @@ onBeforeUnmount(() => {
       :style="{ left: `${selection.left}px`, top: `${selection.top}px` }"
       @pointerdown.prevent
       @click="editorComments.startDraft()"
-    >Comment</button>
+    ><MessageSquare :size="13" /> Comment</button>
     <p v-if="comments.error" class="comment-service-error" role="alert">{{ comments.error }}</p>
-    <CommentInspector :mobile="mobile" :can-comment="canComment" @focus="editorComments.focusThread" />
-
     <ShareDialog
       v-model:open="shareDialogOpen"
       :doc-id="session.docUuid"

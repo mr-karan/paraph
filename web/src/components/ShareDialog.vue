@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
 import {
   Check,
@@ -117,24 +118,6 @@ function formatError(err: unknown): string {
     return err.message;
   }
   return "Request failed";
-}
-
-function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "?";
-  }
-  if (parts.length === 1) {
-    return (parts[0] ?? "?").slice(0, 2).toUpperCase();
-  }
-  const first = parts[0]?.[0] ?? "";
-  const last = parts[parts.length - 1]?.[0] ?? "";
-  return `${first}${last}`.toUpperCase();
-}
-
-function slotClass(colorIndex: number): string {
-  const normalized = ((Math.trunc(colorIndex) % 8) + 8) % 8;
-  return `a${normalized + 1}`;
 }
 
 function formatRoleLabel(role: DocRole): string {
@@ -668,7 +651,7 @@ onBeforeUnmount(() => {
         <div class="dialog-head">
           <div class="dialog-head-copy">
             <DialogTitle class="dialog-title">
-              Share "{{ docTitle }}"
+              Share “{{ docTitle }}”
             </DialogTitle>
             <DialogDescription class="sr-only">
               Manage document members, share links, and audit log
@@ -691,7 +674,7 @@ onBeforeUnmount(() => {
           class="share-tabs-root"
           @update:model-value="handleTabChange"
         >
-          <TabsList class="share-tabs-list" aria-label="Sharing sections">
+          <TabsList v-if="canManage" class="share-tabs-list" aria-label="Sharing sections">
             <TabsTrigger
               value="people"
               class="share-tab-trigger"

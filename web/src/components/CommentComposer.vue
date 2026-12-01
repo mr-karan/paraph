@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { initialsFor, slotClass } from "../utils/presentation";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { addDocMember, searchMentionTargets, type MentionTarget } from "../api/client";
 import { commentMentions, type MentionToken } from "../editor/comment-markdown";
@@ -149,28 +150,47 @@ onBeforeUnmount(closeTargets);
 
 <template>
   <form class="comment-composer" @submit.prevent="send()">
-    <textarea
-      ref="input"
-      v-model="body"
-      :aria-label="label"
-      :placeholder="label"
-      :disabled="busy"
-      rows="3"
-      data-testid="comment-input"
-      @input="onInput"
-      @keydown="onKey"
-      @blur="closeTargets"
-    />
-    <ul v-if="targets.length" class="comment-mention-menu" aria-label="Mention suggestions" data-testid="mention-options">
-      <li v-for="(target, index) in targets" :key="target.userId">
-        <button
-          type="button"
-          :class="{ 'mention-selected': choice === index }"
-          @pointerdown.prevent
-          @click="select(target)"
-        >{{ target.displayName }}</button>
-      </li>
-    </ul>
+    <div class="composer-box">
+      <textarea
+        ref="input"
+        v-model="body"
+        :aria-label="label"
+        :placeholder="action === 'Reply' ? 'Reply or @mention...' : label"
+        :disabled="busy"
+        rows="2"
+        data-testid="comment-input"
+        @input="onInput"
+        @keydown="onKey"
+        @blur="closeTargets"
+      />
+      <div class="composer-foot">
+        <span>Markdown<span v-if="canMention"> · @mention</span></span>
+        <div class="comment-actions">
+          <button v-if="initial !== undefined || autofocus" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('cancel')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" :disabled="busy || !body.trim() || pending.length > 0">{{ action }}</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="targets.length" class="mention-popover" data-testid="mention-options">
+      <div class="mention-pop-head"><span>Members</span><span aria-hidden="true">↑↓ · ↵</span></div>
+      <ul class="comment-mention-menu" aria-label="Mention suggestions">
+        <li v-for="(target, index) in targets" :key="target.userId">
+          <button
+            type="button"
+            class="mention-item"
+            :class="{ 'mention-selected': choice === index }"
+            @pointerdown.prevent
+            @click="select(target)"
+          >
+            <span class="mention-item-left">
+              <span class="avatar avatar-sm" :class="slotClass(target.colorIndex)" aria-hidden="true">{{ initialsFor(target.displayName) }}</span>
+              <span class="member-name">{{ target.displayName }}</span>
+            </span>
+            <span class="badge" :class="{ 'badge-warn': !target.isCollaborator }">{{ target.isCollaborator ? "Member" : "No access" }}</span>
+          </button>
+        </li>
+      </ul>
+    </div>
     <div v-if="pending.length" class="comment-acl-prompt" data-testid="mention-acl-prompt">
       <div v-for="mention in pending" :key="mention.id">
         <span>@{{ mention.name }} cannot view this doc</span>
@@ -185,9 +205,5 @@ onBeforeUnmount(closeTargets);
       <button type="button" class="btn" :disabled="busy" @click="send(true)">Send anyway</button>
     </div>
     <p v-if="error" class="comment-error" role="alert">{{ error }}</p>
-    <div class="comment-actions">
-      <button v-if="initial !== undefined || autofocus" type="button" class="btn" :disabled="busy" @click="emit('cancel')">Cancel</button>
-      <button type="submit" class="btn btn-primary" :disabled="busy || !body.trim() || pending.length > 0">{{ action }}</button>
-    </div>
   </form>
 </template>

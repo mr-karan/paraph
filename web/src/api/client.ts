@@ -197,12 +197,14 @@ export interface CommentThread {
   quotedText: string;
   anchorOrphaned: boolean;
   createdAt: string;
+  resolvedAt: string | null;
   messages: CommentMessage[];
 }
 
 export interface MentionTarget {
   userId: string;
   displayName: string;
+  colorIndex: number;
   isCollaborator: boolean;
 }
 
@@ -776,6 +778,7 @@ function parseComment(raw: unknown): CommentThread {
     quotedText: expectString(raw, "quotedText", "comment"),
     anchorOrphaned: expectBoolean(raw, "anchorOrphaned", "comment"),
     createdAt: expectString(raw, "createdAt", "comment"),
+    resolvedAt: expectNullableString(raw, "resolvedAt", "comment"),
     messages: raw["messages"].map(parseCommentMessage),
   };
 }
@@ -805,6 +808,7 @@ function parseMentionTargets(raw: unknown): MentionTarget[] {
     return {
       userId: expectString(entry, "userId", "mention target"),
       displayName: expectString(entry, "displayName", "mention target"),
+      colorIndex: expectNumber(entry, "colorIndex", "mention target"),
       isCollaborator: expectBoolean(entry, "isCollaborator", "mention target"),
     };
   });

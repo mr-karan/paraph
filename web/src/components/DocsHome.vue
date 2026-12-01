@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
 import {
   Check,
   FileText,
@@ -549,51 +550,6 @@ function statusBadgeMeta(doc: DocRecord): {
   }
 }
 
-function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "?";
-  }
-  if (parts.length === 1) {
-    return (parts[0] ?? "?").slice(0, 2).toUpperCase();
-  }
-  const first = parts[0]?.[0] ?? "";
-  const last = parts[parts.length - 1]?.[0] ?? "";
-  return `${first}${last}`.toUpperCase();
-}
-
-function slotClass(colorIndex: number): string {
-  const normalized = ((Math.trunc(colorIndex) % 8) + 8) % 8;
-  return `a${normalized + 1}`;
-}
-
-function formatEditedTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) {
-    return "";
-  }
-  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
-  if (diffSec < 60) {
-    return "Just now";
-  }
-  if (diffSec < 3600) {
-    return `${Math.floor(diffSec / 60)}m ago`;
-  }
-  if (diffSec < 86400) {
-    return `${Math.floor(diffSec / 3600)}h ago`;
-  }
-  if (diffSec < 172800) {
-    return "Yesterday";
-  }
-  if (diffSec < 604800) {
-    return `${Math.floor(diffSec / 86400)}d ago`;
-  }
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-  }).format(new Date(parsed));
-}
-
 function handleGlobalKeydown(event: KeyboardEvent): void {
   if (
     event.key !== "/" ||
@@ -634,34 +590,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="paraph-shell">
-    <header class="app-header">
+    <header class="app-header home-header">
       <div class="header-left">
         <span class="brand-lockup" aria-label="Paraph">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path
-              d="M9.5 3.5H14.5M11.5 3.5V13.5M14.5 3.5V13.5"
-              stroke="currentColor"
-              stroke-width="1.65"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M9.5 3.5C7.1 3.5 5.4 5.0 5.4 7.1C5.4 9.2 7.1 10.6 9.5 10.6H11.5"
-              stroke="currentColor"
-              stroke-width="1.65"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M3.5 16.4C6.8 14.9 11.4 14.8 16.5 16.1"
-              stroke="var(--accent)"
-              stroke-width="1.75"
-              stroke-linecap="round"
-            />
-          </svg>
+          <svg width="20" height="20" aria-hidden="true"><use href="#icon-paraph" /></svg>
           <span>Paraph</span>
         </span>
         <span class="crumb-sep">/</span>
+        <span class="home-crumb">Documents</span>
         <span
           v-if="dbBackendLabel"
           class="badge"
@@ -675,7 +611,7 @@ onBeforeUnmount(() => {
       <div class="header-right">
         <button
           type="button"
-          class="btn btn-primary"
+          class="btn btn-primary home-new-doc"
           data-testid="btn-new-doc"
           :disabled="creating"
           @click="handleCreateDoc"
@@ -686,14 +622,14 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="btn"
+          class="btn btn-ghost btn-icon"
           data-testid="toggle-theme"
           :aria-label="session.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+          :title="session.theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
           @click="session.toggleTheme()"
         >
           <Moon v-if="session.theme === 'light'" :size="14" />
           <Sun v-else :size="14" />
-          <span>{{ session.theme === "light" ? "Light" : "Dark" }}</span>
         </button>
 
         <template v-if="showSignedInAccount && auth.user">
@@ -707,17 +643,18 @@ onBeforeUnmount(() => {
             >
               {{ initialsFor(auth.user.displayName) }}
             </span>
-            <span class="user-pill-name">{{ auth.user.displayName }}</span>
+            <span class="sr-only">{{ auth.user.displayName }}</span>
           </span>
           <button
             type="button"
-            class="btn"
+            class="btn btn-ghost btn-icon"
+            aria-label="Sign out"
+            title="Sign out"
             :disabled="signingOut"
             data-testid="btn-sign-out"
             @click="handleSignOut"
           >
             <LogOut :size="14" />
-            <span>Sign out</span>
           </button>
         </template>
       </div>
@@ -816,9 +753,10 @@ onBeforeUnmount(() => {
           <div class="doc-row doc-row-head" aria-hidden="true">
             <span>Document</span>
             <span>Tags</span>
+            <span>Owner</span>
             <span>Status</span>
-            <span class="doc-col-right">Edited</span>
-            <span class="doc-col-right">Actions</span>
+            <span class="doc-col-right">Updated</span>
+            <span class="sr-only">Actions</span>
           </div>
 
           <div
@@ -833,14 +771,6 @@ onBeforeUnmount(() => {
             @keydown.enter.self="handleRowClick(doc)"
           >
             <div class="doc-col-main">
-              <span
-                :class="['avatar', 'doc-owner-avatar', slotClass(doc.ownerColorIndex)]"
-                :title="doc.ownerName"
-                :aria-label="`Owner: ${doc.ownerName}`"
-                data-testid="doc-owner-avatar"
-              >
-                {{ initialsFor(doc.ownerName) }}
-              </span>
               <div class="doc-main-copy">
                 <div v-if="renamingDocId === doc.id" @click.stop>
                   <input
@@ -871,6 +801,17 @@ onBeforeUnmount(() => {
               </span>
             </div>
 
+            <div class="doc-col-people presence-cluster">
+              <span
+                :class="['avatar', 'doc-owner-avatar', slotClass(doc.ownerColorIndex)]"
+                :title="doc.ownerName"
+                :aria-label="`Owner: ${doc.ownerName}`"
+                data-testid="doc-owner-avatar"
+              >
+                {{ initialsFor(doc.ownerName) }}
+              </span>
+            </div>
+
             <div class="doc-col-status">
               <span :class="statusBadgeMeta(doc).cssClass">
                 <span v-if="statusBadgeMeta(doc).showDot" class="badge-dot" />
@@ -893,7 +834,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="doc-col-edited tabular">
-              {{ formatEditedTime(doc.updatedAt) }}
+              {{ formatRelativeTime(doc.updatedAt) }}
             </div>
 
             <div class="doc-col-actions" @click.stop>
@@ -1028,9 +969,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          v-if="docs.length === 0 && !loading"
-          class="docs-empty-state"
-          data-testid="docs-empty-state"
+          v-if="!loading && (docs.length === 0 || !hasActiveFilters)"
+          class="empty-cta-card"
+          :data-testid="docs.length === 0 ? 'docs-empty-state' : undefined"
         >
           <div class="docs-empty-icon" aria-hidden="true">
             <FileText :size="18" />
@@ -1041,7 +982,7 @@ onBeforeUnmount(() => {
                 ? statusFilter === "trash" && searchInput.trim().length === 0
                   ? "Trash is empty"
                   : "No matching documents"
-                : "No documents yet"
+                : "New Markdown document"
             }}
           </div>
           <button

@@ -82,6 +82,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
   const docId = ref<string>("spike");
   const docUuid = ref<string>("");
   const docTitle = ref<string>("");
+  const docOwnerName = ref("");
+  const docUpdatedAt = ref("");
   const docTags = ref<string[]>([]);
   const reviewStatus = ref<string>("draft");
   const docTrashed = ref<boolean>(false);
@@ -138,6 +140,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docUuid.value = "";
     docTitle.value = "";
     docTags.value = [];
+    docOwnerName.value = "";
+    docUpdatedAt.value = "";
     reviewStatus.value = "draft";
     docTrashed.value = false;
     accessRevoked.value = false;
@@ -150,6 +154,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docId.value = record.slug;
     docTitle.value = record.title;
     docTags.value = [...record.tags];
+    docOwnerName.value = record.ownerName;
+    docUpdatedAt.value = record.updatedAt;
     reviewStatus.value = record.reviewStatus;
     docTrashed.value = record.trashedAt !== null;
   }
@@ -159,6 +165,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docUuid.value = "";
     docTitle.value = "";
     docTags.value = [];
+    docOwnerName.value = "";
+    docUpdatedAt.value = "";
     reviewStatus.value = "draft";
     docTrashed.value = false;
     accessRevoked.value = false;
@@ -189,6 +197,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docUuid,
     docTitle,
     docTags,
+    docOwnerName,
+    docUpdatedAt,
     reviewStatus,
     docTrashed,
     accessRevoked,
