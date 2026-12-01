@@ -1,3 +1,6 @@
+mod history;
+mod restore;
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,7 +27,13 @@ use crate::rooms::protocol::{
     encode_full_reset, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
     DocEvent, InboundWireFrame,
 };
-use crate::store::{role_to_db_str, CompactionInput, DbStore, NewAuditLog, PendingWalUpdate};
+use crate::store::versions::{
+    BlockAuthors, CompactionVersion, NewVersion, VersionAuthor, VersionContent, VersionKind,
+};
+use crate::store::{
+    role_to_db_str, CompactionInput, DbStore, NewAuditLog, PendingWalUpdate, ReviewStatus,
+};
+use history::{crdt_storage, HistoryCommand};
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_ROOM_GEN: AtomicU64 = AtomicU64::new(1);
@@ -86,6 +95,7 @@ enum RoomCommand {
     BroadcastDocEvent {
         frame: Vec<u8>,
     },
+    History(Box<HistoryCommand>),
     RefreshAcl,
     RevokeSession {
         token_hash: Vec<u8>,
@@ -305,10 +315,13 @@ struct DocRoomActor {
     store: DbStore,
     doc: LoroDoc,
     validation_shadow: Option<LoroDoc>,
+    authors: BlockAuthors,
+    shallow_on_idle: bool,
     approx_snapshot_bytes: usize,
     ephemeral: EphemeralStore,
     snapshot_epoch: u64,
     restore_epoch: u64,
+    review_status: ReviewStatus,
     last_seq: i64,
     max_doc_bytes: usize,
     crdt: CrdtConfig,
@@ -357,8 +370,15 @@ fn spawn_doc_room_actor(
                 }
                 if is_trashed {
                     while let Some(cmd) = rx.recv().await {
-                        if let RoomCommand::Join { reply, .. } = cmd {
-                            let _ = reply.send(Err(ServerError::DocTrashed(doc_id.to_string())));
+                        match cmd {
+                            RoomCommand::Join { reply, .. } => {
+                                let _ =
+                                    reply.send(Err(ServerError::DocTrashed(doc_id.to_string())));
+                            }
+                            RoomCommand::History(command) => {
+                                command.fail(ServerError::DocTrashed(doc_id.to_string()))
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -395,23 +415,27 @@ fn spawn_doc_room_actor(
         }
 
         let mut last_seq = loaded.last_seq;
+        let mut authors = BlockAuthors::from_summary(loaded.authors);
         for tail in &loaded.tail_updates {
-            if let Err(err) = doc.import(&tail.update_blob) {
-                error!(
-                    doc_id = %doc_id,
-                    seq = tail.seq,
-                    error = %err,
-                    "failed to replay persisted WAL update"
-                );
-                let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
-                if guard
-                    .get(&doc_id)
-                    .is_some_and(|handle| handle.room_gen == room_gen)
-                {
-                    guard.remove(&doc_id);
+            match doc.import(&tail.update_blob) {
+                Ok(status) => authors.record(&doc, &status, &tail.author),
+                Err(err) => {
+                    error!(
+                        doc_id = %doc_id,
+                        seq = tail.seq,
+                        error = %err,
+                        "failed to replay persisted WAL update"
+                    );
+                    let mut guard = rooms.write().unwrap_or_else(|e| e.into_inner());
+                    if guard
+                        .get(&doc_id)
+                        .is_some_and(|handle| handle.room_gen == room_gen)
+                    {
+                        guard.remove(&doc_id);
+                    }
+                    rx.close();
+                    return;
                 }
-                rx.close();
-                return;
             }
             last_seq = last_seq.max(tail.seq);
         }
@@ -439,15 +463,21 @@ fn spawn_doc_room_actor(
                 .unwrap_or(0)
         };
 
+        authors.retain_current(&doc);
+        let shallow_on_idle = approx_snapshot_bytes >= crdt.shallow_threshold_bytes
+            && (tail_updates > 0 || !doc.is_shallow());
         let mut actor = DocRoomActor {
             doc_id,
             store,
             doc,
             validation_shadow: None,
+            authors,
+            shallow_on_idle,
             approx_snapshot_bytes,
             ephemeral: EphemeralStore::new(EPHEMERAL_TIMEOUT_MS),
             snapshot_epoch: loaded.snapshot_epoch,
             restore_epoch: loaded.restore_epoch,
+            review_status: loaded.review_status,
             last_seq,
             max_doc_bytes,
             crdt,
@@ -605,7 +635,10 @@ fn spawn_doc_room_actor(
 
 impl DocRoomActor {
     fn needs_persistence(&self) -> bool {
-        !self.pending_wal.is_empty() || self.dirty_since_compaction || self.ops_since_compaction > 0
+        !self.pending_wal.is_empty()
+            || self.dirty_since_compaction
+            || self.ops_since_compaction > 0
+            || (self.peers.is_empty() && self.shallow_on_idle)
     }
 
     async fn dispatch_command(
@@ -647,6 +680,19 @@ impl DocRoomActor {
             RoomCommand::BroadcastDocEvent { frame } => {
                 self.sweep_expired_peers().await;
                 self.broadcast_all(&frame);
+            }
+            RoomCommand::History(command) => {
+                if command.needs_durable_content() && !self.pending_wal.is_empty() {
+                    *wal_flush_deadline = None;
+                    self.flush_wal(wal_flush_deadline, compact_deadline).await;
+                }
+                if command.needs_durable_content() && !self.pending_wal.is_empty() {
+                    command.fail(ServerError::Storage(
+                        "could not persist the current document".into(),
+                    ));
+                } else {
+                    self.handle_history(*command).await;
+                }
             }
             RoomCommand::RefreshAcl => {
                 self.handle_refresh_acl().await;
@@ -752,6 +798,7 @@ impl DocRoomActor {
             restore_epoch: self.restore_epoch,
             error_code: None,
             reason: None,
+            baseline_markdown: None,
         };
 
         if let Ok(auth_frame) = encode_auth_status(&auth_payload) {
@@ -1060,6 +1107,10 @@ impl DocRoomActor {
         let Some(peer) = self.peers.get(&conn_id) else {
             return;
         };
+        let baseline_markdown = match error_code {
+            Some("ERR_EPOCH_STALE" | "ERR_RESTORE_EPOCH") => self.project_search_metadata().0,
+            _ => None,
+        };
         let payload = AuthStatusPayload {
             ephemeral_key: peer.ephemeral_key.clone(),
             actor_key: peer.identity.actor_key.clone(),
@@ -1073,6 +1124,7 @@ impl DocRoomActor {
             restore_epoch: self.restore_epoch,
             error_code: error_code.map(ToOwned::to_owned),
             reason: reason.map(ToOwned::to_owned),
+            baseline_markdown,
         };
         if let Ok(frame) = encode_auth_status(&payload) {
             self.send_to_peer(conn_id, frame);
@@ -1091,30 +1143,29 @@ impl DocRoomActor {
         has_unpushed_local_ops: bool,
         vv_bytes: &[u8],
     ) {
-        if client_restore_epoch < self.restore_epoch {
+        let stale_epoch = if client_snapshot_epoch < self.snapshot_epoch {
+            Some(("ERR_EPOCH_STALE", "document history was compacted while offline; preserve local edits before reloading"))
+        } else if client_restore_epoch < self.restore_epoch {
+            Some((
+                "ERR_RESTORE_EPOCH",
+                "document was restored to a different version while offline",
+            ))
+        } else {
+            None
+        };
+        if let Some((code, reason)) = stale_epoch {
             if has_unpushed_local_ops {
-                self.send_auth_error(
-                    conn_id,
-                    "ERR_RESTORE_EPOCH",
-                    "document was restored to a different version while offline",
-                );
-            } else if let Ok(snap) = self.doc.export(ExportMode::Snapshot) {
-                let reset = encode_full_reset(self.snapshot_epoch, self.restore_epoch, &snap);
-                self.send_to_peer(conn_id, reset);
-            }
-            return;
-        }
-
-        if client_snapshot_epoch < self.snapshot_epoch {
-            if has_unpushed_local_ops {
-                self.send_auth_error(
-                    conn_id,
-                    "ERR_EPOCH_COMPACTED",
-                    "document history was compacted while offline",
-                );
-            } else if let Ok(snap) = self.doc.export(ExportMode::Snapshot) {
-                let reset = encode_full_reset(self.snapshot_epoch, self.restore_epoch, &snap);
-                self.send_to_peer(conn_id, reset);
+                self.send_auth_error(conn_id, code, reason);
+            } else {
+                match self.doc.export(ExportMode::Snapshot) {
+                    Ok(snapshot) => self.send_to_peer(
+                        conn_id,
+                        encode_full_reset(self.snapshot_epoch, self.restore_epoch, &snapshot),
+                    ),
+                    Err(err) => {
+                        error!(doc_id = %self.doc_id, error = %err, "could not export full reset")
+                    }
+                }
             }
             return;
         }
@@ -1179,7 +1230,7 @@ impl DocRoomActor {
         if client_snapshot_epoch != self.snapshot_epoch {
             self.send_auth_error(
                 conn_id,
-                "ERR_EPOCH_COMPACTED",
+                "ERR_EPOCH_STALE",
                 "client snapshot_epoch does not match current server epoch",
             );
             return;
@@ -1322,16 +1373,28 @@ impl DocRoomActor {
             }
         };
 
-        if let Err(err) = self.doc.import(loro_bytes) {
-            warn!(
-                doc_id = %self.doc_id,
-                conn_id,
-                error = %err,
-                "unexpected Loro import error after shadow validation"
-            );
-            self.validation_shadow = None;
-            return;
-        }
+        let imported = match self.doc.import(loro_bytes) {
+            Ok(imported) => imported,
+            Err(err) => {
+                warn!(
+                    doc_id = %self.doc_id,
+                    conn_id,
+                    error = %err,
+                    "unexpected Loro import error after shadow validation"
+                );
+                self.validation_shadow = None;
+                return;
+            }
+        };
+        self.authors.record(
+            &self.doc,
+            &imported,
+            &VersionAuthor {
+                actor_key: actor_key_for_wal.clone(),
+                name: peer_identity.display_name.clone(),
+                color_index: peer_identity.color_index,
+            },
+        );
         self.approx_snapshot_bytes = next_approx;
         debug_assert!(!self.doc.is_detached());
 
@@ -1404,6 +1467,12 @@ impl DocRoomActor {
                 self.last_seq = self.last_seq.max(new_last_seq);
                 self.ops_since_compaction = self.ops_since_compaction.saturating_add(batch_len);
                 self.dirty_since_compaction = true;
+                if matches!(
+                    self.review_status,
+                    ReviewStatus::Approved | ReviewStatus::InReview
+                ) {
+                    self.reconcile_approval(open_suggestions_count).await;
+                }
                 if self.ops_since_compaction >= self.crdt.compact_op_threshold {
                     *compact_deadline = None;
                     self.compact_snapshot(wal_flush_deadline, compact_deadline)
@@ -1438,55 +1507,10 @@ impl DocRoomActor {
             return;
         }
 
-        let snapshot_blob = match self.doc.export(ExportMode::Snapshot) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                let retry_delay = compact_retry_backoff(self.compact_retry_attempt);
-                self.compact_retry_attempt = self.compact_retry_attempt.saturating_add(1);
-                *compact_deadline = Some(Box::pin(tokio::time::sleep(retry_delay)));
-                error!(
-                    doc_id = %self.doc_id,
-                    retry_secs = retry_delay.as_secs(),
-                    error = %err,
-                    "failed to export snapshot for compaction; scheduling retry"
-                );
-                return;
-            }
-        };
-        let version_vector = self.doc.oplog_vv().encode();
-        let frontiers = self.doc.oplog_frontiers().encode();
-        let (content_md, open_suggestions_count) = self.project_search_metadata();
-        let snapshot_bytes = snapshot_blob.len();
-
-        let input = CompactionInput {
-            doc_id: self.doc_id,
-            snapshot_epoch: self.snapshot_epoch,
-            last_seq: self.last_seq,
-            version_vector,
-            frontiers,
-            shallow_since_frontiers: None,
-            snapshot_blob,
-            content_md,
-            open_suggestions_count,
-        };
-
-        match self.store.compact_room_snapshot(input).await {
+        match self.persist_compaction().await {
             Ok(()) => {
-                self.pending_wal.clear();
-                self.pending_wal_bytes = 0;
                 *wal_flush_deadline = None;
                 *compact_deadline = None;
-                self.wal_retry_attempt = 0;
-                self.compact_retry_attempt = 0;
-                self.ops_since_compaction = 0;
-                self.dirty_since_compaction = false;
-                self.approx_snapshot_bytes = snapshot_bytes;
-                info!(
-                    doc_id = %self.doc_id,
-                    last_seq = self.last_seq,
-                    snapshot_bytes,
-                    "compacted document snapshot"
-                );
             }
             Err(err) => {
                 let retry_delay = compact_retry_backoff(self.compact_retry_attempt);
@@ -1500,6 +1524,96 @@ impl DocRoomActor {
                 );
             }
         }
+    }
+
+    async fn persist_compaction(&mut self) -> Result<(), ServerError> {
+        let frontiers = self.doc.oplog_frontiers();
+        let mut snapshot_blob = self
+            .doc
+            .export(ExportMode::Snapshot)
+            .map_err(crdt_storage)?;
+        let over_threshold = snapshot_blob.len() >= self.crdt.shallow_threshold_bytes;
+        let mut shallow_doc = None;
+        // Wait until connected peers have left so truncation cannot strand in-flight edits.
+        if self.peers.is_empty() && !self.trashed && over_threshold && !frontiers.is_empty() {
+            let shallow = self
+                .doc
+                .export(ExportMode::shallow_snapshot(&frontiers))
+                .map_err(crdt_storage)?;
+            if !self.doc.is_shallow() || shallow.len() < snapshot_blob.len() {
+                let doc = LoroDoc::from_snapshot(&shallow).map_err(crdt_storage)?;
+                configure_loro_styles(&doc);
+                if !doc.is_shallow() || doc.is_detached() || self.doc.oplog_vv() != doc.oplog_vv() {
+                    return Err(ServerError::Storage(
+                        "shallow snapshot changed the replica version".into(),
+                    ));
+                }
+                shallow_doc = Some(doc);
+                snapshot_blob = shallow;
+            }
+        }
+
+        let snapshot_epoch = self.snapshot_epoch + u64::from(shallow_doc.is_some());
+        let (content_md, open_suggestions_count, version) = match VersionContent::capture(
+            &self.doc,
+            &self.authors,
+        )
+        .and_then(|content| {
+            let version = NewVersion::capture(
+                &self.doc,
+                self.snapshot_epoch,
+                VersionKind::Auto,
+                None,
+                None,
+                &content,
+            )?;
+            Ok((content.markdown, content.open_suggestions, version))
+        }) {
+            Ok((markdown, suggestions, version)) => (
+                Some(markdown),
+                Some(suggestions),
+                Some(CompactionVersion::Auto(version)),
+            ),
+            Err(err) => {
+                warn!(doc_id = %self.doc_id, error = %err, "compacting snapshot without search or version projection");
+                (None, None, None)
+            }
+        };
+        let snapshot_bytes = snapshot_blob.len();
+        let persisted_doc = shallow_doc.as_ref().unwrap_or(&self.doc);
+        let input = CompactionInput {
+            doc_id: self.doc_id,
+            snapshot_epoch,
+            last_seq: self.last_seq,
+            version_vector: self.doc.oplog_vv().encode(),
+            frontiers: frontiers.encode(),
+            shallow_since_frontiers: persisted_doc
+                .is_shallow()
+                .then(|| persisted_doc.shallow_since_frontiers().encode()),
+            snapshot_blob,
+            content_md,
+            open_suggestions_count,
+        };
+        let version = self
+            .store
+            .compact_with_version(input, version, shallow_doc.as_ref().map(|_| &self.doc))
+            .await?;
+
+        if let Some(doc) = shallow_doc {
+            self.doc = doc;
+            self.validation_shadow = None;
+        }
+        self.authors.retain_current(&self.doc);
+        self.snapshot_epoch = snapshot_epoch;
+        self.shallow_on_idle = !self.peers.is_empty() && over_threshold;
+        self.reset_persistence(snapshot_bytes);
+        if let Some(version) = version {
+            self.sweep_expired_peers().await;
+            self.emit_version(&version);
+        }
+        self.reconcile_approval(open_suggestions_count).await;
+        info!(doc_id = %self.doc_id, last_seq = self.last_seq, snapshot_bytes, snapshot_epoch, "compacted document snapshot");
+        Ok(())
     }
 
     fn project_search_metadata(&self) -> (Option<String>, Option<i32>) {

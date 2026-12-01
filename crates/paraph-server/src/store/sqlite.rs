@@ -1,5 +1,7 @@
+mod approvals;
 mod attachments;
 mod comments;
+mod versions;
 
 use std::str::FromStr;
 use std::time::Duration;
@@ -16,6 +18,9 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::error::ServerError;
+use crate::store::versions::{
+    history_error, BlockAuthor, CompactionVersion, VersionAuthor, VersionSummary,
+};
 use crate::store::{
     build_initial_doc_snapshot, build_sqlite_fts_query, clamp_audit_limit, clamp_list_limit,
     clamp_search_query, clamp_user_search_limit, format_rfc3339_utc, generate_slug, make_excerpt,
@@ -1898,10 +1903,13 @@ impl SqliteStore {
         let id_str = doc_id.to_string();
         let meta = sqlx::query(
             "SELECT d.restore_epoch,
+                    d.review_status,
                     d.trashed_at,
                     s.snapshot_epoch,
                     s.last_seq,
                     s.snapshot_blob,
+                    (SELECT authors_summary FROM doc_versions WHERE doc_id = d.id
+                     ORDER BY version_num DESC LIMIT 1) AS version_authors,
                     EXISTS (
                         SELECT 1
                         FROM doc_updates u
@@ -1967,9 +1975,11 @@ impl SqliteStore {
         let mut tail_updates = Vec::new();
         if has_tail {
             let update_rows = sqlx::query(
-                "SELECT seq, update_blob
-                 FROM doc_updates
-                 WHERE doc_id = ?1 AND seq > ?2
+                "SELECT du.seq, du.update_blob, du.actor_key,
+                        COALESCE(u.display_name, du.actor_key) AS author_name,
+                        COALESCE(u.color_index, 0) AS author_color
+                 FROM doc_updates du LEFT JOIN users u ON du.actor_user_id = u.id
+                 WHERE du.doc_id = ?1 AND seq > ?2
                  ORDER BY seq ASC",
             )
             .bind(&id_str)
@@ -1993,7 +2003,22 @@ impl SqliteStore {
                             context: "load_room_state tail blob",
                             source,
                         })?;
-                tail_updates.push(TailUpdate { seq, update_blob });
+                tail_updates.push(TailUpdate {
+                    seq,
+                    update_blob,
+                    author: VersionAuthor {
+                        actor_key: row
+                            .try_get("actor_key")
+                            .map_err(history_error("load WAL actor"))?,
+                        name: row
+                            .try_get("author_name")
+                            .map_err(history_error("load WAL author name"))?,
+                        color_index: row
+                            .try_get::<i16, _>("author_color")
+                            .map_err(history_error("load WAL author color"))?
+                            as u8,
+                    },
+                });
             }
         }
 
@@ -2004,6 +2029,15 @@ impl SqliteStore {
             last_seq,
             snapshot_blob,
             tail_updates,
+            review_status: ReviewStatus::parse(
+                meta.try_get("review_status")
+                    .map_err(history_error("load room review status"))?,
+            )?,
+            authors: meta
+                .try_get::<Option<sqlx::types::Json<Vec<BlockAuthor>>>, _>("version_authors")
+                .map_err(history_error("load version authors"))?
+                .map(|summary| summary.0)
+                .unwrap_or_default(),
         })
     }
 
@@ -2093,6 +2127,17 @@ impl SqliteStore {
     }
 
     pub async fn compact_room_snapshot(&self, input: CompactionInput) -> Result<(), ServerError> {
+        self.compact_with_version(input, None, None)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn compact_with_version(
+        &self,
+        input: CompactionInput,
+        version: Option<CompactionVersion>,
+        cursor_doc: Option<&loro::LoroDoc>,
+    ) -> Result<Option<VersionSummary>, ServerError> {
         let id_str = input.doc_id.to_string();
         let now = now_rfc3339_utc();
         let byte_size = input.snapshot_blob.len() as i64;
@@ -2106,6 +2151,12 @@ impl SqliteStore {
                 source,
             })?;
 
+        if cursor_doc.is_some() || matches!(&version, Some(CompactionVersion::Restore { .. })) {
+            Self::lock_history_doc(&mut tx, input.doc_id).await?;
+        }
+        if let Some(doc) = cursor_doc {
+            Self::refresh_open_cursors(&mut tx, input.doc_id, doc).await?;
+        }
         sqlx::query(
             "INSERT INTO doc_snapshots
                 (doc_id, snapshot_epoch, last_seq, version_vector, frontiers, shallow_since_frontiers, snapshot_blob, byte_size, updated_at)
@@ -2164,12 +2215,33 @@ impl SqliteStore {
             source,
         })?;
 
+        let created = match version {
+            Some(CompactionVersion::Auto(version)) => {
+                // The docs UPDATE holds the same writer lock as version creation.
+                Self::insert_version(&mut tx, input.doc_id, version, true).await?
+            }
+            Some(CompactionVersion::Restore { version, audit }) => {
+                sqlx::query("UPDATE docs SET restore_epoch = restore_epoch + 1 WHERE id = ?1")
+                    .bind(&id_str)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(history_error("advance restore epoch"))?;
+                let created = Self::insert_version(&mut tx, input.doc_id, version, false)
+                    .await?
+                    .ok_or_else(|| {
+                        ServerError::Storage("restore version insert returned no row".into())
+                    })?;
+                Self::insert_audit_log_with(&mut *tx, audit).await?;
+                Some(created)
+            }
+            None => None,
+        };
         tx.commit().await.map_err(|source| ServerError::DbQuery {
             context: "compact_room_snapshot commit",
             source,
         })?;
 
-        Ok(())
+        Ok(created)
     }
 
     pub async fn count_doc_updates(&self, doc_id: Uuid) -> Result<i64, ServerError> {

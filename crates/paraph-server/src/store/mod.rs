@@ -1,7 +1,9 @@
+pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
 pub mod postgres;
 pub mod sqlite;
+pub(crate) mod versions;
 
 use std::collections::HashSet;
 
@@ -47,6 +49,19 @@ pub enum ReviewStatus {
 }
 
 impl ReviewStatus {
+    fn parse(raw: &str) -> Result<Self, ServerError> {
+        match raw {
+            "draft" => Ok(Self::Draft),
+            "in_review" => Ok(Self::InReview),
+            "approved" => Ok(Self::Approved),
+            "approved_outdated" => Ok(Self::ApprovedOutdated),
+            "changes_requested" => Ok(Self::ChangesRequested),
+            _ => Err(ServerError::Storage(format!(
+                "invalid review status '{raw}'"
+            ))),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
@@ -358,6 +373,7 @@ pub struct AuditLogPage {
 #[derive(Debug, Clone)]
 pub struct TailUpdate {
     pub seq: i64,
+    pub(crate) author: versions::VersionAuthor,
     pub update_blob: Vec<u8>,
 }
 
@@ -369,6 +385,8 @@ pub struct LoadedRoomState {
     pub last_seq: i64,
     pub snapshot_blob: Vec<u8>,
     pub tail_updates: Vec<TailUpdate>,
+    pub(crate) authors: Vec<versions::BlockAuthor>,
+    pub(crate) review_status: ReviewStatus,
 }
 
 #[derive(Debug, Clone)]

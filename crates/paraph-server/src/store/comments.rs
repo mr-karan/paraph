@@ -378,6 +378,29 @@ impl DbStore {
     }
 }
 
+#[derive(sqlx::FromRow)]
+pub(super) struct AnchorCursorRow {
+    pub(super) id: String,
+    pub(super) start_cursor: Option<Vec<u8>>,
+    pub(super) end_cursor: Option<Vec<u8>>,
+}
+
+impl AnchorCursorRow {
+    pub(super) fn refresh(&self, doc: &loro::LoroDoc) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        let refresh = |bytes: &[u8]| {
+            let cursor = Cursor::decode(bytes).ok()?;
+            doc.get_cursor_pos(&cursor)
+                .ok()?
+                .update
+                .map(|cursor| cursor.encode())
+        };
+        (
+            self.start_cursor.as_deref().and_then(refresh),
+            self.end_cursor.as_deref().and_then(refresh),
+        )
+    }
+}
+
 pub(super) type CommentRows<'a> =
     Pin<Box<dyn Stream<Item = Result<CommentRow, sqlx::Error>> + Send + 'a>>;
 

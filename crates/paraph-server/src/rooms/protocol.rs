@@ -53,6 +53,8 @@ pub struct AuthStatusPayload {
     pub error_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_markdown: Option<String>,
 }
 
 pub fn decode_inbound_frame(bytes: &[u8]) -> Result<InboundWireFrame<'_>, ServerError> {
@@ -183,6 +185,18 @@ pub fn encode_auth_status(payload: &AuthStatusPayload) -> Result<Vec<u8>, serde_
 #[derive(Serialize)]
 #[serde(tag = "type", content = "data")]
 pub enum DocEvent<'a> {
+    #[serde(rename = "version.created")]
+    VersionCreated {
+        id: Uuid,
+        #[serde(rename = "versionId")]
+        version_id: &'a str,
+    },
+    #[serde(rename = "approval.updated")]
+    ApprovalUpdated {
+        id: Uuid,
+        #[serde(rename = "reviewStatus")]
+        review_status: &'a str,
+    },
     #[serde(rename = "doc.updated")]
     Updated(&'a DocRecord),
     #[serde(rename = "doc.trashed")]
@@ -284,6 +298,7 @@ mod tests {
             restore_epoch: 0,
             error_code: None,
             reason: None,
+            baseline_markdown: None,
         };
         let auth_bytes = encode_auth_status(&auth_payload).expect("encode AuthStatus");
         assert_eq!(auth_bytes[0], MSG_AUTH_STATUS);

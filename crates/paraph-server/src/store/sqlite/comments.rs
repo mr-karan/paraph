@@ -5,9 +5,9 @@ use uuid::Uuid;
 use super::SqliteStore;
 use crate::error::ServerError;
 use crate::store::comments::{
-    db_error, group_threads, missing_comment, missing_message, retain_mentions, CommentActor,
-    CommentAnchorUpdate, CommentBody, CommentChange, CommentMutation, CommentRows, CommentStatus,
-    MentionTarget, MessageOwnership,
+    db_error, group_threads, missing_comment, missing_message, retain_mentions, AnchorCursorRow,
+    CommentActor, CommentAnchorUpdate, CommentBody, CommentChange, CommentMutation, CommentRows,
+    CommentStatus, MentionTarget, MessageOwnership,
 };
 use crate::store::MAX_USER_SEARCH_LIMIT;
 
@@ -29,6 +29,39 @@ const SELECT_COMMENTS: &str = "
     ORDER BY c.created_at, c.id, m.created_at, m.id";
 
 impl SqliteStore {
+    pub(super) async fn refresh_open_cursors(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        doc_id: Uuid,
+        doc: &loro::LoroDoc,
+    ) -> Result<(), ServerError> {
+        let anchors = sqlx::query_as::<_, AnchorCursorRow>(
+            "SELECT CAST(id AS TEXT) AS id, start_cursor, end_cursor FROM comments
+             WHERE doc_id = ?1 AND status = 'open' AND NOT anchor_orphaned
+               AND (start_cursor IS NOT NULL OR end_cursor IS NOT NULL)",
+        )
+        .bind(doc_id.to_string())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        for row in anchors {
+            let (start, end) = row.refresh(doc);
+            if start.is_some() || end.is_some() {
+                sqlx::query(
+                    "UPDATE comments SET start_cursor = COALESCE(?1, start_cursor),
+                                         end_cursor = COALESCE(?2, end_cursor)
+                     WHERE id = ?3",
+                )
+                .bind(start)
+                .bind(end)
+                .bind(row.id)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::store) fn comment_rows(&self, doc_id: Uuid) -> CommentRows<'_> {
         sqlx::query_as(SELECT_COMMENTS)
             .bind(doc_id.to_string())

@@ -1,8 +1,10 @@
 mod acl;
+mod approvals;
 mod attachments;
 mod auth;
 mod comments;
 mod export;
+mod versions;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -254,6 +256,8 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             get(acl::doc_audit_logs_handler),
         )
         .merge(comments::routes())
+        .merge(versions::routes())
+        .merge(approvals::routes())
         .route(
             "/api/v1/docs/{id}/attachments",
             post(attachments::upload).layer(DefaultBodyLimit::max(

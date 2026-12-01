@@ -458,10 +458,15 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(takeout.len(), 15);
     let versions: Value =
         serde_json::from_slice(&takeout[&format!("{prefix}/versions.json")]).unwrap();
-    assert_eq!(versions[0]["id"], version.to_string());
-    assert_eq!(versions[0]["label"], "First review");
-    assert_eq!(versions[0]["authors_summary"], json!([]));
-    assert!(versions[0].get("pm_json_zstd").is_none());
+    let versions = versions.as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["kind"], "auto");
+    assert_eq!(versions[1]["id"], version.to_string());
+    assert_eq!(versions[1]["label"], "First review");
+    assert_eq!(versions[1]["authors_summary"], json!([]));
+    assert!(versions
+        .iter()
+        .all(|version| version.get("pm_json_zstd").is_none()));
     let approvals: Value =
         serde_json::from_slice(&takeout[&format!("{prefix}/approvals.json")]).unwrap();
     assert_eq!(approvals[0]["id"], approval.to_string());
@@ -508,7 +513,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         ("comments", 1),
         ("comment_messages", 2),
         ("attachments", 1),
-        ("doc_versions", 1),
+        ("doc_versions", 2),
         ("doc_approvals", 1),
     ] {
         assert_eq!(
@@ -579,7 +584,7 @@ async fn seed_review_metadata(
         (id, doc_id, reviewer_id, requested_by, status, version_id, frontiers_hash)";
     if url.starts_with("sqlite:") {
         let mut conn = sqlx::SqliteConnection::connect(url).await.unwrap();
-        sqlx::query(&format!("{version_insert} VALUES (?1, ?2, 1, 'First review', 'manual', 0, X'', X'', X'aa', X'', X'', ?3)"))
+        sqlx::query(&format!("{version_insert} VALUES (?1, ?2, (SELECT COALESCE(MAX(version_num), 0) + 1 FROM doc_versions WHERE doc_id = ?2), 'First review', 'manual', 0, X'', X'', X'aa', X'', X'', ?3)"))
             .bind(version.to_string()).bind(doc.to_string()).bind(owner.to_string())
             .execute(&mut conn).await.unwrap();
         sqlx::query(&format!(
@@ -595,7 +600,7 @@ async fn seed_review_metadata(
         .unwrap();
     } else {
         let mut conn = sqlx::PgConnection::connect(url).await.unwrap();
-        sqlx::query(&format!("{version_insert} VALUES ($1, $2, 1, 'First review', 'manual', 0, '', '', decode('aa', 'hex'), '', '', $3)"))
+        sqlx::query(&format!("{version_insert} VALUES ($1, $2, (SELECT COALESCE(MAX(version_num), 0) + 1 FROM doc_versions WHERE doc_id = $2), 'First review', 'manual', 0, '', '', decode('aa', 'hex'), '', '', $3)"))
             .bind(version).bind(doc).bind(owner)
             .execute(&mut conn).await.unwrap();
         sqlx::query(&format!(
