@@ -3,6 +3,7 @@ use std::ops::Range;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde_json::{json, Value};
 
+use crate::markdown::{is_slug_byte, wiki_link_prefix, MAX_WIKI_SLUG_LEN};
 use crate::{is_safe_image_src, is_safe_link_href, CoreError, MAX_SCHEMA_DEPTH};
 
 use super::{node, normalize_node};
@@ -93,6 +94,22 @@ fn url_attrs(key: &str, url: &str, title: &str) -> Value {
     attrs
 }
 
+// GFM can pair underscores as emphasis even across a wiki-link boundary.
+fn wiki_link_underscore(markdown: &str, pos: usize) -> bool {
+    if markdown.as_bytes()[pos] != b'_' {
+        return false;
+    }
+    let preceding = markdown[..pos]
+        .bytes()
+        .rev()
+        .take(MAX_WIKI_SLUG_LEN)
+        .take_while(|&b| is_slug_byte(b))
+        .count();
+    (pos - preceding)
+        .checked_sub(2)
+        .is_some_and(|start| markdown.get(start..).and_then(wiki_link_prefix).is_some())
+}
+
 /// Parses CommonMark with GFM extensions into canonical ProseMirror block objects.
 pub fn parse_markdown_to_blocks(markdown: &str) -> Result<Vec<Value>, CoreError> {
     Ok(parse_markdown_with_sources(markdown)?
@@ -117,6 +134,17 @@ pub(super) fn parse_markdown_with_sources(
         }
         let frame = frames.last_mut().unwrap();
         match event {
+            Event::Start(Tag::Emphasis | Tag::Strong)
+            | Event::End(TagEnd::Emphasis | TagEnd::Strong)
+                if wiki_link_underscore(markdown, range.start)
+                    || wiki_link_underscore(markdown, range.end - 1) =>
+            {
+                let delimiter = match event {
+                    Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => "__",
+                    _ => "_",
+                };
+                push_text(frame, delimiter, &marks, false);
+            }
             Event::Start(tag) => {
                 let (kind, attrs) = match tag {
                     Tag::Paragraph => ("paragraph", Value::Null),

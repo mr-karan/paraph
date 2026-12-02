@@ -327,6 +327,9 @@ async fn exercise(url: &str) {
     let report = sync(&store, &push).await;
     assert_eq!(report.written, ["Eng/RFCs/alpha-doc.md", "beta-doc.md"]);
     assert!(report.pushed);
+    assert!(repo
+        .file("beta-doc.md")
+        .contains("Beta text links [[alpha-doc]]."));
     assert_eq!(
         repo.file("Eng/RFCs/alpha-doc.md"),
         format!("---\nparaph_id: {alpha}\nslug: alpha-doc\ntitle: \"Alpha\"\ntags: [\"rfc\"]\nfolder: \"Eng/RFCs\"\n---\n\n{ALPHA}")

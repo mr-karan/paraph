@@ -17,6 +17,7 @@ import {
 } from "@codemirror/state";
 import {
   EditorView,
+  Decoration, MatchDecorator, ViewPlugin,
   GutterMarker,
   drawSelection,
   gutter,
@@ -40,6 +41,15 @@ const props = defineProps<{
   undoManager?: UndoManager;
 }>();
 const emit = defineEmits<{ error: [error: unknown] }>();
+
+const wikiMatcher = new MatchDecorator({
+  regexp: /\[\[[a-zA-Z0-9_-]{1,128}\]\]/g,
+  decoration: Decoration.mark({ class: "wiki-link" }),
+});
+const wikiHighlight = ViewPlugin.define(view => ({
+  decorations: wikiMatcher.createDeco(view),
+  update(update) { this.decorations = wikiMatcher.updateDeco(update, this.decorations); },
+}), { decorations: plugin => plugin.decorations });
 
 const host = ref<HTMLElement>();
 const critic = ref(false);
@@ -315,6 +325,7 @@ function mount() {
       state: EditorState.create({
         doc: projected,
         extensions: [
+          wikiHighlight,
           lineNumbers(),
           badgeMarkers.init(() => createBadgeMarkers(result.lineBadges)),
           gutter({

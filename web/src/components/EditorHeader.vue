@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { initialsFor, slotClass } from "../utils/presentation";
-import { Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { FolderInput, Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { ApiClientError, type MarkdownDiffStats } from "../api/client";
 import { useCommentsStore } from "../stores/comments";
@@ -13,6 +13,8 @@ import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useVersionsStore } from "../stores/versions";
 import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
+import FolderDialog from "./FolderDialog.vue";
+import { useTeamsStore } from "../stores/teams";
 import NotificationsBell from "./NotificationsBell.vue";
 
 defineProps<{ mobile: boolean; outlineOpen: boolean; canToggleOutline: boolean }>();
@@ -36,6 +38,15 @@ const canReadHistory = computed(() =>
   !["ERR_EPOCH_STALE", "ERR_RESTORE_EPOCH", "ERR_WRITE_REVOKED"].includes(session.syncError?.code ?? ""),
 );
 
+const teams = useTeamsStore();
+watch(() => session.docTeamId, id => {
+  if (id && auth.authenticated) void teams.refresh().catch(err => { signOutError.value = err instanceof Error ? err.message : String(err); });
+}, { immediate: true });
+const moving = ref(false);
+const canMove = computed(() => canReadHistory.value && session.canEditRole &&
+  (auth.devOpenAccess || (auth.authenticated && (session.docFolderId || (session.docTeamId
+    ? teams.mine.some(t => t.id === session.docTeamId) || auth.user?.isInstanceAdmin
+    : session.docOwnerId === auth.user?.id)))));
 const utilitiesOpen = ref(false);
 const signingOut = ref<boolean>(false);
 const signOutError = ref<string | null>(null);
@@ -229,6 +240,8 @@ const statusLabel = computed(() => {
           :class="mobile ? 'header-utility-menu' : 'header-utilities'"
           v-bind="mobile ? { align: 'end', sideOffset: 6 } : {}"
         >
+          <button v-if="canMove" class="btn btn-ghost btn-icon header-action" title="Move to folder" aria-label="Move to folder"
+            @click="utilitiesOpen = false; moving = true"><FolderInput :size="15" /><span v-if="mobile">Move to folder</span></button>
           <button
             v-if="canToggleOutline"
             type="button"
@@ -314,6 +327,8 @@ const statusLabel = computed(() => {
         <span class="header-action-label">Share</span>
       </button>
     </div>
+    <FolderDialog v-if="moving && canMove" :key="session.docUuid" :action="{ kind: 'Move to folder', docId: session.docUuid,
+      folderId: session.docFolderId, ownerId: session.docOwnerId, teamId: session.docTeamId }" @saved="moving = false" @close="moving = false" />
   </header>
 </template>
 

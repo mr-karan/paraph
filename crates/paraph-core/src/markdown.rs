@@ -1212,9 +1212,40 @@ pub(crate) fn project_baseline_block(map: &LoroMap) -> Result<Option<String>, Co
     .map(|rendered| rendered.text))
 }
 
+pub(crate) const MAX_WIKI_SLUG_LEN: usize = 128;
+
+pub(crate) fn is_slug_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
+}
+
+pub(crate) fn wiki_link_prefix(text: &str) -> Option<&str> {
+    let body = text.strip_prefix("[[")?;
+    let len = body
+        .bytes()
+        .take(MAX_WIKI_SLUG_LEN)
+        .take_while(|&b| is_slug_byte(b))
+        .count();
+    if len == 0 {
+        return None;
+    }
+    let suffix = body[len..].strip_prefix("]]")?;
+    // A following destination can turn the entire token into a GFM link.
+    if suffix.starts_with('(') {
+        return None;
+    }
+    Some(&text[..len + 4])
+}
+
 fn escape_plain_text(input: &str, in_table_cell: bool) -> String {
     let mut out = String::with_capacity(input.len());
-    for c in input.chars() {
+    let mut chars = input.chars();
+    while !chars.as_str().is_empty() {
+        if let Some(link) = wiki_link_prefix(chars.as_str()) {
+            out.push_str(link);
+            chars = chars.as_str()[link.len()..].chars();
+            continue;
+        }
+        let c = chars.next().unwrap();
         if matches!(
             c,
             '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '<' | '>' | '&'
@@ -1850,6 +1881,55 @@ mod tests {
         assert!(critic.contains("Standardize on Postgres {~~14~>16~~} today."));
         assert!(critic.contains("{++Unaccepted inserted paragraph++}"));
         assert!(critic.contains("{--Proposed deleted baseline block--}"));
+    }
+
+    #[test]
+    fn round_trips_wiki_links_as_plain_markdown() {
+        for (source, expected) in [
+            ("[[slug]]", "[[slug]]"),
+            ("[[slug]]: details", "[[slug]]: details"),
+            ("See [[ABC_12-x]][[next]].", "See [[ABC_12-x]][[next]]."),
+            ("[[_foo_]] [[__b__]]", "[[_foo_]] [[__b__]]"),
+            (r"\[\[x\]\]", "[[x]]"),
+            ("`[[_code_]]`", "`[[_code_]]`"),
+            ("```md\n[[_code_]]\n```", "```md\n[[_code_]]\n```"),
+        ] {
+            let blocks = crate::parse_markdown_to_blocks(source).unwrap();
+            let doc = doc_from_pm(json!({"type":"doc", "content": blocks}));
+            assert_eq!(
+                project_markdown(&doc, MarkdownExportMode::AcceptedBaseline)
+                    .unwrap()
+                    .markdown,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn escapes_ambiguous_or_malformed_wiki_links() {
+        let text = "[label](url) [label][ref] [[bad slug]] [[]] [[x]](url) [y]: /ref";
+        assert_eq!(
+            escape_plain_text(text, false),
+            r"\[label\](url) \[label\]\[ref\] \[\[bad slug\]\] \[\[\]\] \[\[x\]\](url) \[y\]: /ref"
+        );
+        let long = format!("[[{}]]", "x".repeat(129));
+        assert!(escape_plain_text(&long, false).starts_with(r"\[\["));
+    }
+
+    #[test]
+    fn exports_suggested_wiki_link_in_critic_markup() {
+        let doc = doc_from_pm(
+            json!({"type":"doc", "content":[{"type":"paragraph","content":[{
+                "type":"text","text":"[[wiki_target]]","marks":[{"type":"suggestionInsert",
+                "attrs":{"id":"sug_1","authorId":"u:bob","authorName":"Bob"}}]
+            }]}]}),
+        );
+        assert_eq!(
+            project_markdown(&doc, MarkdownExportMode::CriticMarkup)
+                .unwrap()
+                .markdown,
+            "{++[[wiki_target]]++}"
+        );
     }
 
     #[test]

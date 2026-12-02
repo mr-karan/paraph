@@ -65,6 +65,9 @@ import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import OfflineRescueBanner from "./OfflineRescueBanner.vue";
 import ReviewBar from "./ReviewBar.vue";
+import DocumentBacklinks from "./DocumentBacklinks.vue";
+import { WikiLinks, type WikiMenu } from "../editor/wiki-links";
+import { runSuggestTextEdit } from "../editor/extensions";
 import SlashCommandMenu from "./SlashCommandMenu.vue";
 
 export interface ParaphTestHook {
@@ -130,6 +133,7 @@ const canReplyToSuggestion = computed(() => canComment.value &&
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
+const wikiMenu = shallowRef<WikiMenu | null>(null);
 const slashMenu = shallowRef<SlashMenu | null>(null);
 const markdown = ref(false);
 const focusMarkdown = ref(false);
@@ -630,6 +634,18 @@ async function mountDocumentSession(resetSeed?: {
         suggestController,
         (authorId) => suggestions.authorSlot(authorId),
       ),
+      WikiLinks.configure({
+        enabled: () => session.mode !== "viewing" && !isSessionLocked(),
+        canList: () => auth.authenticated || auth.devOpenAccess,
+        navigate: slug => { void router.push("/d/" + slug); },
+        insert(view, from, to, text) {
+          if (isSessionLocked() || !view.editable) return;
+          if (session.mode === "suggesting") runSuggestTextEdit(view, suggestController, from, to, text, "forward");
+          else if (session.mode === "editing") view.dispatch(view.state.tr.insertText(text, from, to));
+        },
+        show: menu => { wikiMenu.value = menu; },
+        error: error => showOperationError("Could not load documents", error),
+      }),
       SlashCommands.configure({
         isEnabled: () => session.mode === "editing",
         onChange: (menu) => { slashMenu.value = menu; },
@@ -1265,6 +1281,7 @@ onBeforeUnmount(() => {
             >
               <EditorContent :editor="editorRef" />
             </div>
+            <DocumentBacklinks v-if="session.docUuid && !session.accessDenied && !session.accessRevoked && !session.docTrashed" :doc-id="session.docUuid" />
           </section>
           <CommentRail :canvas="editorCanvas" :can-comment="canComment" :mobile="mobile" :can-reply="canReplyToSuggestion" @activate="editorComments.activate" />
         </div>
@@ -1281,6 +1298,11 @@ onBeforeUnmount(() => {
       @pointerdown.prevent
       @click="editorComments.startDraft()"
     ><MessageSquare :size="13" /> Comment</button>
+    <div v-if="wikiMenu" id="wiki-options" class="slash-menu wiki-menu" role="listbox" aria-label="Link to document"
+      :style="{ left: wikiMenu.left + 'px', top: wikiMenu.top + 'px' }" @mousedown.prevent>
+      <button v-for="(item, i) in wikiMenu.items" :key="item.slug" :id="'wiki-option-' + item.slug" role="option" tabindex="-1"
+        :aria-selected="wikiMenu.index === i" @click="wikiMenu.choose(item)"><strong>{{ item.title }}</strong><small>{{ item.slug }}</small></button>
+    </div>
     <SlashCommandMenu
       v-if="slashMenu && editorRef"
       :menu="slashMenu"

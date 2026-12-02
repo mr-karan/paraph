@@ -687,6 +687,8 @@ async fn backlinks(alice: &Client, bob: &Client, bob_id: Uuid) {
     let agent = alice
         .token(json!({"name":"agent","roleCeiling":"edit"}))
         .await;
+    let document = agent.tool("doc_read", json!({"docId":target_id})).await;
+    assert_eq!(document["markdown"], "Self [[target-doc]]");
     let via_mcp = agent
         .tool("get_backlinks", json!({"docId":target_id}))
         .await;

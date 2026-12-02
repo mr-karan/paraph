@@ -109,3 +109,5 @@ A lock on the repository also stops two syncs of the same work tree from overlap
 ## Wiki-links
 
 `[[slug]]` and `/d/<slug>` links between documents survive the round trip unchanged. After a pull, Paraph refreshes the backlinks of every document the run touched, including links between documents created in the same run.
+
+Importing Markdown removes bracket escapes, so prose written as `\[\[slug\]\]` exports as `[[slug]]`. Use an inline code span to keep the example out of backlinks. For older documents, the index recognizes a previously escaped wiki-link once Paraph saves the accepted Markdown with literal brackets. Existing index entries persist until the next refresh.

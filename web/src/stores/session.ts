@@ -83,6 +83,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
   const docId = ref<string>("spike");
   const docUuid = ref<string>("");
   const docTitle = ref<string>("");
+  const docFolderId = ref<string | null>(null);
+  const docOwnerId = ref<string>();
   const docTeamId = ref<string | null>(null);
   const docTeamName = ref<string | null>(null);
   const docOwnerName = ref("");
@@ -143,6 +145,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docId.value = slug;
     docUuid.value = "";
     docTitle.value = "";
+    docFolderId.value = null;
+    docOwnerId.value = undefined;
     docTeamId.value = null;
     docTeamName.value = null;
     docTags.value = [];
@@ -159,6 +163,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docUuid.value = record.id;
     docId.value = record.slug;
     docTitle.value = record.title;
+    docFolderId.value = record.folderId;
+    docOwnerId.value = record.ownerId;
     docTeamId.value = record.teamId;
     docTeamName.value = record.teamName;
     docTags.value = [...record.tags];
@@ -172,6 +178,8 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docId.value = "";
     docUuid.value = "";
     docTitle.value = "";
+    docFolderId.value = null;
+    docOwnerId.value = undefined;
     docTeamId.value = null;
     docTeamName.value = null;
     docTags.value = [];
@@ -206,7 +214,7 @@ export const useDocSessionStore = defineStore("docSession", () => {
     docId,
     docUuid,
     docTitle,
-    docTeamId,
+    docTeamId, docFolderId, docOwnerId,
     docTeamName,
     docTags,
     docOwnerName,

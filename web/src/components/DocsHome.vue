@@ -2,7 +2,7 @@
 import { isNativeMobile } from "../mobile/native";
 import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
 import {
-  Check,
+  Check, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus,
   FileText,
   LogOut,
   Moon,
@@ -33,7 +33,7 @@ import {
   fetchHealth,
   type HealthInfo,
   importMarkdownRevision,
-  listDocs,
+  listDocs, listFolders, type Folder,
   restoreDoc,
   trashDoc,
   updateDocMeta,
@@ -42,6 +42,7 @@ import { useAuthStore } from "../stores/auth";
 import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 import { useTeamsStore } from "../stores/teams";
+import FolderDialog, { type FolderAction } from "./FolderDialog.vue";
 import NotificationsBell from "./NotificationsBell.vue";
 
 const router = useRouter();
@@ -102,11 +103,81 @@ function canEditDoc(doc: DocRecord): boolean {
   return doc.effectiveRole === "edit" || doc.effectiveRole === "owner";
 }
 
+function canFile(doc: DocRecord) {
+  if (!canEditDoc(doc)) return false;
+  if (auth.devOpenAccess) return true;
+  if (!auth.authenticated) return false;
+  if (doc.folderId) return true;
+  return doc.teamId ? auth.user?.isInstanceAdmin || teams.mine.some(t => t.id === doc.teamId)
+    : doc.ownerId === auth.user?.id;
+}
+
 function canManageDoc(doc: DocRecord): boolean {
   if (auth.devOpenAccess) {
     return true;
   }
   return doc.effectiveRole === "owner";
+}
+
+const folders = ref<Folder[]>([]);
+const folderActions = [{ kind: "Rename folder", icon: Pencil }, { kind: "Move folder", icon: FolderInput }, { kind: "Delete folder", icon: Trash2 }] as const;
+const collapsed = ref(new Set<string>());
+const folderError = ref("");
+const folderAction = ref<FolderAction | null>(null);
+type Row = { kind: "space"; name: string; key: string } |
+  { kind: "folder"; folder: Folder; depth: number; key: string } |
+  { kind: "doc"; doc: DocRecord; depth: number; key: string };
+
+const rows = computed(() => {
+  const result: Row[] = [];
+  const visible = folders.value.filter(f => space.value.kind === "all" || f.teamId === (activeTeamId.value ?? null));
+  const visibleIds = new Set(visible.map(f => f.id));
+  const children = new Map<string, Folder[]>();
+  const filed = new Map<string, DocRecord[]>();
+  for (const folder of visible) {
+    if (!folder.parentId) continue;
+    const siblings = children.get(folder.parentId) ?? [];
+    siblings.push(folder);
+    children.set(folder.parentId, siblings);
+  }
+  for (const doc of docs.value) {
+    if (!doc.folderId) continue;
+    const siblings = filed.get(doc.folderId) ?? [];
+    siblings.push(doc);
+    filed.set(doc.folderId, siblings);
+  }
+  function documents(list: DocRecord[], depth: number) {
+    for (const doc of list) result.push({ kind: "doc", doc, depth, key: doc.id });
+  }
+  function branch(folder: Folder, depth: number) {
+    result.push({ kind: "folder", key: folder.id, folder, depth });
+    if (collapsed.value.has(folder.id)) return;
+    for (const sub of children.get(folder.id) ?? []) branch(sub, depth + 1);
+    documents(filed.get(folder.id) ?? [], depth + 1);
+  }
+  if (!visible.length || statusFilter.value !== "all" || selectedTag.value || searchInput.value.trim()) documents(docs.value, 0);
+  else {
+    const scopes = new Set([...visible.map(f => f.teamId), ...docs.value.map(doc => doc.teamId)]);
+    for (const teamId of scopes) {
+      if (space.value.kind === "all") result.push({ kind: "space", key: "space-" + teamId,
+        name: teamId ? teams.mine.find(t => t.id === teamId)?.name ?? docs.value.find(d => d.teamId === teamId)?.teamName ?? "Team" : "Personal" });
+      for (const folder of visible.filter(f => f.teamId === teamId && !f.parentId)) branch(folder, 0);
+      documents(docs.value.filter(d => d.teamId === teamId && (!d.folderId || !visibleIds.has(d.folderId))), 0);
+    }
+  }
+  return result;
+});
+function toggleFolder(id: string) {
+  if (!collapsed.value.delete(id)) collapsed.value.add(id);
+}
+async function refreshFolders() {
+  folderError.value = "";
+  try { folders.value = await listFolders(); }
+  catch (err) { folderError.value = formatError(err); }
+}
+async function folderSaved() {
+  folderAction.value = null;
+  await Promise.all([refreshFolders(), loadDocs()]);
 }
 
 const STATUS_TABS: ReadonlyArray<{
@@ -649,6 +720,7 @@ onMounted(() => {
   document.title = "Documents · Paraph";
   session.setTheme(session.theme);
   window.addEventListener("keydown", handleGlobalKeydown);
+  if (auth.authenticated || auth.devOpenAccess) void refreshFolders();
   void Promise.all([loadHealth(), loadDocs()]);
   if (auth.authenticated) {
     void teams.refresh().catch((err: unknown) => {
@@ -883,7 +955,11 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="docs.length > 0" class="doc-list" data-testid="docs-list">
+        <p v-if="folderError" role="alert" class="comment-error">{{ folderError }}</p>
+        <button v-if="(auth.authenticated || auth.devOpenAccess) && statusFilter !== 'trash'" class="btn new-folder"
+          @click="folderAction = { kind: 'New folder', parentId: null, teamId: activeTeamId ?? null }"><FolderPlus :size="15" />New folder</button>
+        <FolderDialog v-if="folderAction" :action="folderAction" @close="folderAction = null" @saved="folderSaved" />
+        <div v-if="rows.length" class="doc-list" data-testid="docs-list">
           <div class="doc-row doc-row-head" aria-hidden="true">
             <span>Document</span>
             <span>Tags</span>
@@ -893,20 +969,29 @@ onBeforeUnmount(() => {
             <span class="sr-only">Actions</span>
           </div>
 
-          <div
-            v-for="doc in docs"
-            :key="doc.id"
-            :class="['doc-row', doc.trashedAt !== null ? 'doc-row-trashed' : '']"
+          <template v-for="row in rows" :key="row.key">
+          <div v-if="row.kind === 'space'" class="folder-space">{{ row.name }}</div>
+          <div v-else-if="row.kind === 'folder'" class="folder-row" :style="{ '--depth': row.depth }">
+            <button class="folder-toggle" :aria-expanded="!collapsed.has(row.folder.id)" @click="toggleFolder(row.folder.id)">
+              <ChevronRight :size="14" /><FolderIcon :size="15" />{{ row.folder.name }}
+            </button>
+            <button class="row-action-btn" aria-label="New subfolder" title="New subfolder" @click="folderAction = { kind: 'New folder', parentId: row.folder.id, teamId: row.folder.teamId }"><FolderPlus :size="14" /></button>
+            <button v-for="item in folderActions" :key="item.kind" class="row-action-btn" :aria-label="item.kind" :title="item.kind"
+              @click="folderAction = { kind: item.kind, folder: row.folder }"><component :is="item.icon" :size="14" /></button>
+          </div>
+          <div v-else
+            :style="{ '--depth': row.depth }"
+            :class="['doc-row', row.doc.trashedAt !== null ? 'doc-row-trashed' : '']"
             data-testid="doc-row"
-            :data-doc-slug="doc.slug"
-            :data-doc-id="doc.id"
-            :tabindex="doc.trashedAt === null ? 0 : undefined"
-            @click="handleRowClick(doc)"
-            @keydown.enter.self="handleRowClick(doc)"
+            :data-doc-slug="row.doc.slug"
+            :data-doc-id="row.doc.id"
+            :tabindex="row.doc.trashedAt === null ? 0 : undefined"
+            @click="handleRowClick(row.doc)"
+            @keydown.enter.self="handleRowClick(row.doc)"
           >
-            <div class="doc-col-main">
+            <div :class="['doc-col-main', { 'folder-doc': row.depth > 0 }]">
               <div class="doc-main-copy">
-                <div v-if="renamingDocId === doc.id" @click.stop>
+                <div v-if="renamingDocId === row.doc.id" @click.stop>
                   <input
                     :ref="setRenameInputEl"
                     v-model="renameDraft"
@@ -915,20 +1000,20 @@ onBeforeUnmount(() => {
                     data-testid="doc-rename-input"
                     maxlength="200"
                     aria-label="Rename document"
-                    @keydown.enter.prevent="commitRename(doc)"
+                    @keydown.enter.prevent="commitRename(row.doc)"
                     @keydown.escape.prevent="cancelRename"
-                    @blur="commitRename(doc)"
+                    @blur="commitRename(row.doc)"
                   />
                 </div>
-                <div v-else class="doc-row-title">{{ doc.title }}</div>
-                <span v-if="doc.teamName" class="badge doc-team-badge">{{ doc.teamName }}</span>
-                <div v-if="doc.excerpt" class="doc-row-sub">{{ doc.excerpt }}</div>
+                <div v-else class="doc-row-title">{{ row.doc.title }}</div>
+                <span v-if="row.doc.teamName" class="badge doc-team-badge">{{ row.doc.teamName }}</span>
+                <div v-if="row.doc.excerpt" class="doc-row-sub">{{ row.doc.excerpt }}</div>
               </div>
             </div>
 
             <div class="doc-col-tags">
               <span
-                v-for="tag in doc.tags"
+                v-for="tag in row.doc.tags"
                 :key="tag"
                 class="doc-meta-tag"
               >
@@ -938,58 +1023,61 @@ onBeforeUnmount(() => {
 
             <div class="doc-col-people presence-cluster">
               <span
-                :class="['avatar', 'doc-owner-avatar', slotClass(doc.ownerColorIndex)]"
-                :title="doc.ownerName"
-                :aria-label="`Owner: ${doc.ownerName}`"
+                :class="['avatar', 'doc-owner-avatar', slotClass(row.doc.ownerColorIndex)]"
+                :title="row.doc.ownerName"
+                :aria-label="`Owner: ${row.doc.ownerName}`"
                 data-testid="doc-owner-avatar"
               >
-                {{ initialsFor(doc.ownerName) }}
+                {{ initialsFor(row.doc.ownerName) }}
               </span>
             </div>
 
             <div class="doc-col-status">
-              <span :class="statusBadgeMeta(doc).cssClass">
-                <span v-if="statusBadgeMeta(doc).showDot" class="badge-dot" />
+              <span :class="statusBadgeMeta(row.doc).cssClass">
+                <span v-if="statusBadgeMeta(row.doc).showDot" class="badge-dot" />
                 <Check
-                  v-else-if="statusBadgeMeta(doc).showCheck"
+                  v-else-if="statusBadgeMeta(row.doc).showCheck"
                   :size="11"
                 />
-                {{ statusBadgeMeta(doc).label }}
+                {{ statusBadgeMeta(row.doc).label }}
               </span>
               <span
-                v-if="doc.openSuggestionsCount > 0 && doc.trashedAt === null"
+                v-if="row.doc.openSuggestionsCount > 0 && row.doc.trashedAt === null"
                 class="doc-sug-count tabular"
               >
                 {{
-                  doc.openSuggestionsCount === 1
+                  row.doc.openSuggestionsCount === 1
                     ? "1 suggestion"
-                    : `${doc.openSuggestionsCount} suggestions`
+                    : `${row.doc.openSuggestionsCount} suggestions`
                 }}
               </span>
             </div>
 
             <div class="doc-col-edited tabular">
-              {{ formatRelativeTime(doc.updatedAt) }}
+              {{ formatRelativeTime(row.doc.updatedAt) }}
             </div>
 
             <div class="doc-col-actions" @click.stop>
-              <template v-if="doc.trashedAt === null">
+              <template v-if="row.doc.trashedAt === null">
+                <button v-if="canFile(row.doc)"
+                  class="row-action-btn" title="Move to folder" aria-label="Move to folder"
+                  @click="folderAction = { kind: 'Move to folder', docId: row.doc.id, folderId: row.doc.folderId, teamId: row.doc.teamId, ownerId: row.doc.ownerId }"><FolderInput :size="14" /></button>
                 <button
-                  v-if="canEditDoc(doc)"
+                  v-if="canEditDoc(row.doc)"
                   type="button"
                   class="row-action-btn"
                   title="Rename"
                   aria-label="Rename document"
                   data-testid="btn-doc-rename"
-                  @click.stop="startRename(doc)"
+                  @click.stop="startRename(row.doc)"
                 >
                   <Pencil :size="14" />
                 </button>
 
                 <PopoverRoot
-                  v-if="canEditDoc(doc)"
-                  :open="openTagPopoverDocId === doc.id"
-                  @update:open="(open) => handleTagPopoverOpen(doc, open)"
+                  v-if="canEditDoc(row.doc)"
+                  :open="openTagPopoverDocId === row.doc.id"
+                  @update:open="(open) => handleTagPopoverOpen(row.doc, open)"
                 >
                   <PopoverTrigger as-child>
                     <button
@@ -1012,9 +1100,9 @@ onBeforeUnmount(() => {
                       @click.stop
                     >
                       <div class="tag-popover-head">Tags</div>
-                      <div v-if="doc.tags.length > 0" class="tag-popover-list">
+                      <div v-if="row.doc.tags.length > 0" class="tag-popover-list">
                         <span
-                          v-for="tag in doc.tags"
+                          v-for="tag in row.doc.tags"
                           :key="tag"
                           class="tag-popover-pill"
                         >
@@ -1024,7 +1112,7 @@ onBeforeUnmount(() => {
                             class="tag-pill-remove"
                             :aria-label="`Remove tag ${tag}`"
                             :disabled="tagSaving"
-                            @click.stop="removeTagFromDoc(doc, tag)"
+                            @click.stop="removeTagFromDoc(row.doc, tag)"
                           >
                             <X :size="11" />
                           </button>
@@ -1032,7 +1120,7 @@ onBeforeUnmount(() => {
                       </div>
                       <form
                         class="tag-popover-form"
-                        @submit.prevent="addTagToDoc(doc)"
+                        @submit.prevent="addTagToDoc(row.doc)"
                       >
                         <input
                           v-model="newTagDraft"
@@ -1057,24 +1145,24 @@ onBeforeUnmount(() => {
                 </PopoverRoot>
 
                 <button
-                  v-if="canManageDoc(doc)"
+                  v-if="canManageDoc(row.doc)"
                   type="button"
                   class="row-action-btn row-action-danger"
                   title="Move to trash"
                   aria-label="Move to trash"
                   data-testid="btn-doc-trash"
-                  @click.stop="handleTrashDoc(doc)"
+                  @click.stop="handleTrashDoc(row.doc)"
                 >
                   <Trash2 :size="14" />
                 </button>
               </template>
 
-              <template v-else-if="canManageDoc(doc)">
+              <template v-else-if="canManageDoc(row.doc)">
                 <button
                   type="button"
                   class="btn"
                   data-testid="btn-doc-restore"
-                  @click.stop="handleRestoreDoc(doc)"
+                  @click.stop="handleRestoreDoc(row.doc)"
                 >
                   <RotateCcw :size="13" />
                   <span>Restore</span>
@@ -1082,6 +1170,7 @@ onBeforeUnmount(() => {
               </template>
             </div>
           </div>
+          </template>
         </div>
 
         <div
@@ -1145,3 +1234,12 @@ onBeforeUnmount(() => {
     </main>
   </div>
 </template>
+
+<style scoped>
+.new-folder { margin-bottom: 12px; }
+.folder-space { padding: 8px 16px; font-weight: 600; background: var(--bg-subtle); }
+.folder-row { display: flex; align-items: center; padding: 6px 12px; padding-left: calc(12px + min(var(--depth) * 14px, 14vw)); border-top: 1px solid var(--border-subtle); }
+.folder-toggle { display: flex; align-items: center; gap: 8px; margin-right: auto; padding: 6px; overflow-wrap: anywhere; text-align: left; }
+.folder-toggle[aria-expanded="true"] svg:first-child { transform: rotate(90deg); }
+.folder-doc { padding-inline-start: calc(28px + min(var(--depth) * 14px, 14vw)); }
+</style>

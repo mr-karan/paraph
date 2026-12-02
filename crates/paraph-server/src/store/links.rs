@@ -104,7 +104,7 @@ fn strip_quote_markers(mut line: &str) -> (&str, usize) {
 
 fn scan_paragraph(paragraph: &mut String, slugs: &mut BTreeSet<String>) {
     if !paragraph.is_empty() {
-        scan_text(&unescape(&strip_code_spans(paragraph)), slugs);
+        scan_text(&strip_code_spans(paragraph), slugs);
         paragraph.clear();
     }
 }
@@ -145,19 +145,6 @@ fn strip_code_spans(text: &str) -> String {
         }
     }
     out.push_str(&text[start..]);
-    out
-}
-
-/// Projected Markdown escapes brackets and underscores in text, so `[[a_b]]` arrives as `\[\[a\_b\]\]`.
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
-            continue;
-        }
-        out.push(ch);
-    }
     out
 }
 
@@ -427,10 +414,7 @@ mod tests {
              ```md\n[[ignored-fence]] [z](/d/ignored-fence-link)\n```\n\
              ~~~\n[[ignored-tilde]]\n~~~\n\
              After \\[\\[escaped\\_slug\\]\\] and [ext](https://example.com/d/nope) [[bad slug]]";
-        assert_eq!(
-            slugs(markdown),
-            ["alpha", "beta", "delta", "escaped_slug", "gamma"]
-        );
+        assert_eq!(slugs(markdown), ["alpha", "beta", "delta", "gamma"]);
     }
 
     #[test]

@@ -167,6 +167,7 @@ export interface DocRecord {
   openCommentsCount: number;
   excerpt: string;
   teamId: string | null;
+  folderId: string | null;
   teamSlug: string | null;
   teamName: string | null;
   ownerId?: string;
@@ -427,6 +428,7 @@ export function parseDocRecord(raw: unknown): DocRecord {
     openCommentsCount: expectNumber(raw, "openCommentsCount", "document"),
     excerpt: expectString(raw, "excerpt", "document"),
     teamId: raw["teamId"] === undefined ? null : expectNullableString(raw, "teamId", "document"),
+    folderId: raw.folderId === undefined ? null : expectNullableString(raw, "folderId", "document"),
     teamSlug: raw["teamSlug"] === undefined ? null : expectNullableString(raw, "teamSlug", "document"),
     teamName: raw["teamName"] === undefined ? null : expectNullableString(raw, "teamName", "document"),
     ownerName: expectString(raw, "ownerName", "document"),
@@ -1090,18 +1092,11 @@ export async function getDoc(idOrSlug: string): Promise<DocRecord> {
 
 export async function updateDocMeta(
   id: string,
-  patch: { title?: string; tags?: string[] },
+  patch: { title?: string; tags?: string[]; folderId?: string | null },
 ): Promise<DocRecord> {
-  const payload: Record<string, unknown> = {};
-  if (patch.title !== undefined) {
-    payload["title"] = patch.title;
-  }
-  if (patch.tags !== undefined) {
-    payload["tags"] = patch.tags;
-  }
   return requestEnvelope(
     `/api/v1/docs/${encodeURIComponent(id)}`,
-    { method: "PATCH", body: JSON.stringify(payload) },
+    { method: "PATCH", body: JSON.stringify(patch) },
     parseDocRecord,
   );
 }
@@ -3625,4 +3620,53 @@ export function testAdminWebhook(id: string) {
       webhook: parseWebhookItem(data["webhook"]),
     };
   });
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  teamId: string | null;
+  ownerId: string | null;
+}
+
+function parseFolder(raw: unknown): Folder {
+  const data = responseRecord(raw, "folder");
+  return {
+    id: expectString(data, "id", "folder"),
+    name: expectString(data, "name", "folder"),
+    parentId: expectNullableString(data, "parentId", "folder"),
+    teamId: expectNullableString(data, "teamId", "folder"),
+    ownerId: expectNullableString(data, "ownerId", "folder"),
+  };
+}
+
+export function listFolders(teamId?: string) {
+  return requestEnvelope(withQuery("/api/v1/folders", { teamId }), {}, raw =>
+    parseList(responseRecord(raw, "folders").items, "folders", parseFolder));
+}
+
+export function createFolder(input: Pick<Folder, "name" | "teamId" | "parentId">) {
+  return requestEnvelope("/api/v1/folders", { method: "POST", body: JSON.stringify(input) }, parseFolder);
+}
+
+export function updateFolder(id: string, patch: Partial<Pick<Folder, "name" | "parentId">>) {
+  return requestEnvelope(`/api/v1/folders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }, parseFolder);
+}
+
+export function deleteFolder(id: string) {
+  return requestEnvelope(`/api/v1/folders/${encodeURIComponent(id)}`, { method: "DELETE" }, raw =>
+    expectBoolean(responseRecord(raw, "folder deletion"), "deleted", "folder deletion"));
+}
+
+export function listBacklinks(docId: string) {
+  return requestEnvelope(docResource(docId, "backlinks"), {}, raw =>
+    parseList(responseRecord(raw, "backlinks").items, "backlinks", entry => {
+      const item = responseRecord(entry, "backlink");
+      return {
+        slug: expectString(item, "slug", "backlink"),
+        title: expectString(item, "title", "backlink"),
+        teamName: expectNullableString(item, "teamName", "backlink"),
+      };
+    }));
 }

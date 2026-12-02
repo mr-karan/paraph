@@ -58,7 +58,7 @@ import { authorSlotFromId } from "../utils/presentation";
 
 const suggestingModePluginKey = new PluginKey("paraphSuggestingMode");
 
-function runSuggestTextEdit(
+export function runSuggestTextEdit(
   view: EditorView,
   controller: SuggestModeController,
   from: number,
