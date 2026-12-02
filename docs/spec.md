@@ -1,6 +1,8 @@
 # Product & Technical Specification: **Paraph**
 **Self-Hostable Real-Time Collaborative Markdown Editor**
 
+> This is the design specification written before and during the v0.1 build. It records the reasoning behind the architecture. For current behavior, configuration, and commands, read the [README](../README.md) and the guides in [`docs/`](.). Where the two disagree, the guides describe what ships.
+
 ---
 
 ## Executive Summary & Core Stack Decisions
@@ -11,10 +13,10 @@
 
 | Decision Area | Decision | Short Rationale |
 | :--- | :--- | :--- |
-| **Deployment Topology** | Single static Rust musl binary (`paraph`) embedding the SPA via `rust-embed` | Trivial `systemd` or single-container homelab deploy; zero Node, Redis, or runtime libc dependencies; `<256 MB` idle RAM. |
+| **Deployment Topology** | Single Rust binary (`paraph`) embedding the SPA via `rust-embed`; release builds target glibc Linux (`x86_64`, `aarch64`) and macOS (`aarch64`) | Trivial `systemd` or single-container homelab deploy; zero Node or Redis runtime dependencies; `<256 MB` idle RAM. |
 | **Toolchain & Environment** | Declarative `flake.nix` dev shell (Nix-managed) | Reproducible Rust + `wasm32-unknown-unknown` + Bun + SQLx/database tooling with zero global installs. |
 | **Shared Domain Core** | `crates/paraph-core` compiled to native Rust (`rlib`) **and** browser WASM (`wasm-bindgen`) | Guarantees zero divergence between browser and server for `Suggest`-role rules, nested Accept/Reject, GFM projection, raw-Markdown diffing, and stale-approval checks. |
-| **Backend Server** | `crates/paraph-server` (`axum`, `tokio`, `axum::extract::ws`) | Async room actors, sub-millisecond WebSocket broadcast, bounded queues, and static musl compilation. |
+| **Backend Server** | `crates/paraph-server` (`axum`, `tokio`, `axum::extract::ws`) | Async room actors, sub-millisecond WebSocket broadcast, and bounded queues. |
 | **Database** | `sqlx` supporting **PostgreSQL 15+** (production) and **SQLite** (WAL + FTS5, homelab/local) | Operator choice between external Postgres and zero-dependency single-file SQLite behind one tested repository layer. |
 | **CRDT Engine** | **Loro `1.18.0`** (`loro = "=1.18.0"` on server, `loro-crdt@1.18.0` WASM in browser); fallback to `yrs` + `yjs` | Native Rust + WASM Fugue/Peritext CRDT with DAG `Frontiers`, stable `Cursor` anchors, `ExportMode::shallow_snapshot`, `StyleConfigMap`, and `EphemeralStore`. |
 | **Editor & UI Surface** | **Tiptap v3 Headless Core** + **ProseMirror** + owned **`loro-prosemirror`** fork + **CodeMirror 6** inside **Vue 3** (`<script setup>`, TypeScript `strict`, Bun, Pinia, Tailwind, `shadcn-vue`/`reka-ui`) | Direct ProseMirror transaction control without proprietary extensions, paired with a calm editorial UI aligned with workspace coding standards. |
@@ -39,9 +41,9 @@
 - **Move Markdown freely:** Paste, edit in raw Markdown source mode when desired without wiping untouched comments or suggestions, and export clean `.md` files that drop straight into Git.
 
 ### Explicit Non-Goals for v1
-1. **Not a wiki or knowledge-base tree:** Flat personal and shared document list with tags and full-text search only. No nested folder hierarchies, permission inheritance trees, backlinks graph, or Notion-style databases.
+1. **Not a wiki or knowledge-base tree:** Documents live in personal and team scopes with tags, full-text search, nested folders for organization, and `[[slug]]` wiki-links with a backlinks list. Folders do not carry permissions: access always comes from document and team grants. No permission inheritance trees, graph views, or Notion-style databases.
 2. **Not a layout or page-design tool:** Continuous editorial web-canvas flow (`680px` to `720px` reading measure), not paginated letter/A4 print layout, custom per-span fonts, arbitrary text colors, or multi-column blocks. Anything that cannot serialize cleanly to GFM is out of schema.
-3. **No Git two-way sync:** v1 supports `.md` import/export, CLI export, and HTTP API access, not automatic Git branch or pull-request webhooks.
+3. **No hosted Git integration:** `.md` import/export, CLI export, the HTTP API, and the operator-run `paraph git-sync` command (two-way sync between one scope and a Markdown work tree, see [`docs/git-sync.md`](git-sync.md)) cover Git workflows. There are no automatic branch or pull-request webhooks.
 4. **No multi-node horizontal scaling:** A single stateful `paraph` server process owns active WebSocket rooms in memory. No Redis pub/sub or distributed room routing in v1.
 5. **No DOCX or PDF layout import/export:** A clean browser print stylesheet handles PDF printing; native `.docx` tracked-changes conversion is out of scope.
 6. **No E2EE (End-to-End Encryption):** `paraph-server` inspects CRDT updates for rolling compaction, full-text search indexing, Markdown projection, and cryptographic `Suggest`-role validation.
@@ -757,6 +759,8 @@ Following `~/.agents/CODING_STANDARDS.md`:
   - `paraph backup --out /backups/paraph-2026-11-20.tar.zst [--config path]`
   - `paraph restore --in /backups/paraph-2026-11-20.tar.zst --confirm-empty-target [--config path]`
   - `paraph export-all --out /backups/paraph-takeout.tar.zst [--config path]`
+  - `paraph git-sync --repo /srv/docs-repo [--team name] [--direction both|pull|push] [--push] [--dry-run] [--config path]`
+  - `paraph mcp [--url URL] [--token TOKEN]` (stdio bridge to `/mcp`)
 
 ---
 
@@ -1018,9 +1022,9 @@ Aligned strictly with `~/.agents/CODING_STANDARDS.md`:
 
 ### 5.6 Dependency Governance & Additional Dependencies Requiring Approval
 
-`docs/ORCHESTRATOR.md` pre-authorizes: `axum`, `tokio`, WebSockets (`axum::extract::ws`), `sqlx` (Postgres + SQLite), `rust-embed`, `openidconnect`, `loro` (`1.18.0`), `loro-crdt` (`1.18.0` WASM), Tiptap v3 / ProseMirror, `loro-prosemirror` (forked), and fallback `yrs` / `yjs` / `y-prosemirror`.
+The build brief pre-authorized: `axum`, `tokio`, WebSockets (`axum::extract::ws`), `sqlx` (Postgres + SQLite), `rust-embed`, `openidconnect`, `loro` (`1.18.0`), `loro-crdt` (`1.18.0` WASM), Tiptap v3 / ProseMirror, `loro-prosemirror` (forked), and fallback `yrs` / `yjs` / `y-prosemirror`.
 
-Per `docs/ORCHESTRATOR.md` (*"Ask before adding a dependency that is not named above"*) and `~/.agents/CODING_STANDARDS.md`, the concrete supporting crates and frontend packages below are proposed for explicit user approval before Step 1 begins:
+Supporting crates and frontend packages beyond that list were approved individually before use:
 
 | Layer | Crate / Package | Purpose | Why Standard Library / Pre-Named Deps Do Not Cover It |
 | :--- | :--- | :--- | :--- |

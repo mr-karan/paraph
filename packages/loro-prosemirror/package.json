@@ -2,7 +2,7 @@
   "name": "loro-prosemirror",
   "version": "0.4.4-paraph",
   "private": true,
-  "description": "In-repo ProseMirror binding for Loro 1.18.0",
+  "description": "Fork of loro-dev/loro-prosemirror 0.4.4 (MIT), adapted for Loro 1.18.0 and the Paraph editor",
   "type": "module",
   "main": "./src/index.ts",
   "module": "./src/index.ts",

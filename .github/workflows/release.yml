@@ -79,7 +79,7 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
@@ -98,6 +98,9 @@ jobs:
           password: ${{ github.token }}
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
+        with:
+          # The generated label uses GitHub's license id (AGPL-3.0); keep the exact SPDX id.
+          labels: org.opencontainers.image.licenses=AGPL-3.0-only
       - name: Set image name
         id: registry
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"

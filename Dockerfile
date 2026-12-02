@@ -26,6 +26,8 @@ COPY Cargo.toml Cargo.lock Justfile package.json bun.lock ./
 COPY crates ./crates
 COPY packages ./packages
 COPY web ./web
+# mobile is a bun workspace, and web imports mobile/plugins.ts. .dockerignore drops mobile/ios.
+COPY mobile ./mobile
 RUN just web-install web-build
 
 FROM rust:${RUST_VERSION}-slim-bookworm AS release-builder
@@ -39,8 +41,13 @@ COPY --from=web-builder /src/web/dist ./web/dist
 RUN cargo build --release --locked --bin paraph
 
 FROM debian:bookworm-slim AS runtime
+LABEL org.opencontainers.image.title="Paraph" \
+      org.opencontainers.image.description="Self-hosted collaborative Markdown editor with real-time redlines, review sign-off, and MCP agent access" \
+      org.opencontainers.image.url="https://paraph.page" \
+      org.opencontainers.image.source="https://github.com/mr-karan/paraph" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 paraph \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin paraph \

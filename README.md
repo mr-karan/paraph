@@ -1,142 +1,153 @@
+<div align="center">
+
+<img src="site/assets/paraph-mark.svg" alt="" width="56" height="56">
+
 # Paraph
 
-Paraph is a self-hosted collaborative Markdown editor. The server runs as one binary with the web app embedded and stores documents in SQLite or PostgreSQL.
+**Collaborative Markdown with review-grade redlines.**
 
-- Edit together in real time with Loro CRDT. Switch to Raw Markdown mode to edit the source in CodeMirror 6.
-- Propose changes in Suggesting mode. The server validates redlines before applying them.
-- Discuss changes in comment threads and mention teams with `@team`.
-- Browse Version History and record a review decision with Review Sign-Off.
-- Sign in with OpenID Connect (OIDC). Share documents with teams and manage the instance at `/admin`.
-- Give agents scoped tokens for the built-in MCP endpoint at `/mcp` or the `paraph mcp` stdio bridge.
+A self-hosted editor where people and AI agents co-write, suggest changes, and sign off on documents that stay clean GitHub Flavored Markdown.
+
+[Website](https://paraph.page) · [Live demo](https://demo.paraph.page) · [Docs](docs/self-hosting.md) · [Releases](https://github.com/mr-karan/paraph/releases)
+
+[![CI](https://github.com/mr-karan/paraph/actions/workflows/ci.yml/badge.svg)](https://github.com/mr-karan/paraph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mr-karan/paraph?sort=semver)](https://github.com/mr-karan/paraph/releases)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+
+</div>
+
+## Why Paraph
+
+**Real redlines on real Markdown.** Suggesting mode records insertions, deletions, and formatting changes as tracked suggestions, including suggestions inside other suggestions and across blocks. Editors accept or reject each one. The server validates every suggestion before it is stored, so a reviewer cannot slip in a direct edit.
+
+**Rich and raw, without loss.** Write in a calm WYSIWYG editor or flip to the Markdown source in CodeMirror. Both edit the same CRDT, and switching keeps comment anchors and open suggestions on untouched blocks. Export is plain GFM that drops into Git.
+
+**Humans and agents review together.** A built-in MCP server at `/mcp` lets Claude, Cursor, or any MCP client read documents and propose changes. Give an agent a `Suggest` token and its edits arrive as attributed redlines for a human to accept, never as silent rewrites.
+
+**Sign-off that knows when it is stale.** Request review from people or teams. An approval records exactly what was approved. As soon as the document changes, Paraph marks the approval outdated and shows the edit count and a diff since sign-off.
+
+**One binary.** The Rust server embeds the web app and runs on SQLite or PostgreSQL. The same Rust domain core runs natively on the server and as WASM in the browser, so both sides enforce identical rules.
+
+## Screenshots
+
+| Light | Dark |
+| :---: | :---: |
+| ![Paraph editor in light theme](docs/screenshots/paraph-light.png) | ![Paraph editor in dark theme](docs/screenshots/paraph-dark.png) |
+
+## How it compares
+
+| | Paraph | HedgeDoc | Outline | Google Docs | GitHub PRs |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Self-hosted | Single binary | Node.js app | Node.js, PostgreSQL, Redis | No | Enterprise Server only |
+| Real-time co-editing | Loro CRDT | OT | Yjs CRDT | OT | No |
+| Lossless rich and raw Markdown | Yes | Source and preview | Import and export | No | Source only |
+| Suggesting mode with redlines | Yes | No | No | Yes | Line suggestions |
+| AI agents propose redlines over MCP | Yes | No | No | No | No |
+| Approvals that go stale on edit | Yes | No | No | Approvals on Workspace plans | Optional branch rule |
+| SQLite and PostgreSQL | Both | Both | PostgreSQL | Hosted | Hosted |
+
+Comparison as of December 2026. Corrections are welcome.
+
+## Features
+
+**Writing**
+
+- Real-time co-editing with live cursors and presence, offline tolerance for an open tab, and collaborative undo.
+- Rich mode (Tiptap/ProseMirror) and Markdown mode (CodeMirror 6) over one document.
+- `/` slash commands for headings, lists, tasks, tables, code, Mermaid diagrams, and KaTeX math blocks.
+- Syntax highlighting, lazy-loaded Mermaid, an outline rail, document templates, and a print stylesheet.
+- Image attachments stored beside the database.
+
+**Reviewing**
+
+- Editing, Suggesting, and Viewing modes gated by role: `Owner`, `Edit`, `Suggest`, `Comment`, `View`.
+- Margin comment threads anchored to text, with `@user` and `@team` mentions and a resolved drawer.
+- Review requests, approvals, and change requests with staleness detection.
+- Version history with named versions, author-colored diffs, and restore.
+- Notifications inbox with live updates, email over SMTP, and signed webhooks.
+
+**Organizing**
+
+- Personal and team spaces with nested folders, tags, and full-text search.
+- `[[wiki-links]]` between documents with a backlinks list.
+- Share links with role, expiry, use limit, password, and sign-in requirement.
+
+**Integrating**
+
+- MCP over Streamable HTTP at `/mcp`, plus a `paraph mcp` stdio bridge, with role-capped and scoped API tokens.
+- Two-way `paraph git-sync` between a team's documents and a Markdown directory in Git.
+- Export as Markdown, CriticMarkup, or a `.zip` review bundle with the CRDT snapshot and attachments.
+- OIDC sign-in (Authentik, Keycloak, and others) with group allowlists, admin groups, and team sync, plus a local administrator account.
+- Prometheus metrics, health endpoints, audit log, and portable `backup` and `restore` across SQLite and PostgreSQL.
+- An iOS app shell built with Capacitor, and a responsive layout for phones.
 
 ## Quick start
 
 ### Docker Compose
 
-Run these commands from the repository root. Create `deploy/.env` with restrictive permissions. Set `PARAPH__APP__PUBLIC_URL` to the HTTPS address users will open. To pin a release, set `PARAPH_IMAGE=ghcr.io/mr-karan/paraph:<tag>`.
-
-```dotenv
+```sh
+git clone https://github.com/mr-karan/paraph && cd paraph
+cat > deploy/.env <<'EOF'
 PARAPH__APP__PUBLIC_URL=https://docs.example.com
 PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
 PARAPH__AUTH__LOCAL_ADMIN_PASSWORD='replace-with-a-generated-password'
-```
+EOF
+chmod 600 deploy/.env
 
-The two `PARAPH__AUTH__LOCAL_ADMIN_*` values bootstrap a local administrator. You can configure OIDC instead. Paraph requires an authentication method at startup.
-
-To run a local build, run `docker build -t paraph:local .` and set `PARAPH_IMAGE=paraph:local` in `deploy/.env`.
-
-For SQLite, start one container. The `paraph-data` volume holds the database and attachments.
-
-```sh
+# SQLite
 docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d
-```
 
-For PostgreSQL, add `POSTGRES_PASSWORD` to `deploy/.env`. Use a URL-safe value such as one generated by `openssl rand -hex 32`. The template uses it in both the database service and the connection URL. Separate volumes hold PostgreSQL data and Paraph attachments.
-
-```sh
+# or PostgreSQL (add POSTGRES_PASSWORD to deploy/.env first)
 docker compose --env-file deploy/.env -f deploy/docker-compose.postgres.yml up -d
 ```
 
-Both templates bind to `127.0.0.1:8080` on the host. For HTTPS, replace `docs.example.com` in the example Caddyfile with your DNS name and load it into Caddy. Caddy forwards HTTP and WebSocket requests to Paraph. [Caddyfile](deploy/Caddyfile)
+Paraph listens on `127.0.0.1:8080`. Put a TLS reverse proxy in front of it; [`deploy/Caddyfile`](deploy/Caddyfile) is a working example.
 
-With Caddy, set `PARAPH__SERVER__TRUSTED_PROXIES` in `deploy/.env` to the address Paraph sees for the proxy connection. For Caddy on the Docker host, this is typically the Compose bridge gateway. For Caddy on the Compose network, use its container IP or a dedicated proxy network CIDR. Use `/32` for a single IPv4 address or `/128` for a single IPv6 address. Trust only addresses or CIDRs controlled by your proxies. This lets Paraph use forwarded client IPs in login rate limits and audit logs. Without it, clients behind Caddy share the proxy's IP and login rate limit bucket.
+### Release binary with systemd
 
-### Single binary with systemd
+Download the tarball for Linux (`x86_64`, `aarch64`) or macOS (`aarch64`) from [Releases](https://github.com/mr-karan/paraph/releases), verify it against `SHA256SUMS`, and install [`deploy/paraph.service`](deploy/paraph.service) with a copy of [`config.sample.toml`](config.sample.toml). The [self-hosting guide](docs/self-hosting.md#single-binary-with-systemd) has every step.
 
-Download the tarball for your platform and verify it against `SHA256SUMS`. [GitHub Releases](https://github.com/mr-karan/paraph/releases)
-
-On Linux, install the extracted `paraph` binary at `/usr/local/bin/paraph` and create the `paraph` system user and group.
-
-Create `/etc/paraph` and copy `config.sample.toml` to `/etc/paraph/config.toml`. Set the file owner to `root:paraph` and mode to `0640`. Set `app.public_url` to the public HTTPS URL and configure local admin credentials or OIDC. For SQLite, set `db.url` to `sqlite:///var/lib/paraph/paraph.db?mode=rwc`. Set `storage.data_dir` to `/var/lib/paraph/attachments` for either database.
-
-When Caddy proxies to Paraph over loopback, set `trusted_proxies = ["127.0.0.1/32"]` in the existing `[server]` section. Paraph then uses forwarded client IPs for login rate limits and audit logs.
-
-Install `deploy/paraph.service` at `/etc/systemd/system/paraph.service` and start it.
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now paraph.service
-```
-
-### Nix dev shell
-
-Build the embedded web app and the release binary from source.
+### From source
 
 ```sh
 nix develop
 just web-install
 just release
-```
-
-The binary is at `target/release/paraph`. Run it locally with a SQLite database and loopback-only development access.
-
-```sh
 PARAPH__AUTH__DEV_OPEN_ACCESS=true target/release/paraph serve
 ```
 
-Open `http://127.0.0.1:8080`. Development access grants owner permissions without sign-in. For a deployment, configure authentication and run `paraph serve --config /path/to/config.toml`.
+Open <http://127.0.0.1:8080>. Development access skips sign-in and only works on a loopback address.
 
-## Configuration and OIDC
+## Documentation
 
-Use `paraph serve --config /path/to/config.toml` to load the TOML settings. Environment variables with the `PARAPH__` prefix override those settings. For example, `PARAPH__APP__PUBLIC_URL` overrides `app.public_url`. List values in environment variables use comma-separated entries. [Sample configuration](config.sample.toml)
+| Guide | Covers |
+| :--- | :--- |
+| [Self-hosting](docs/self-hosting.md) | Compose, systemd, Caddy and Nginx, trusted proxies, configuration, metrics, backup and restore |
+| [Authentication](docs/authentication.md) | OIDC with Authentik, Keycloak, and others, the local administrator, sessions, share links, dev mode |
+| [MCP and AI agents](docs/mcp-agents.md) | `/mcp`, `paraph mcp`, scoped tokens, tools, Suggest-only agents |
+| [Git sync](docs/git-sync.md) | `paraph git-sync` layout, manifest, conflicts, scheduling |
+| [Architecture](docs/architecture.md) | Rust server, shared WASM core, Loro CRDT, storage |
+| [Product spec](docs/spec.md), [Design system](docs/design.md) | The original design documents |
 
-Register an OIDC client for authorization code flow with PKCE S256. Set its redirect URI to `https://docs.example.com/api/v1/auth/oidc/callback`, using your public URL. Ensure the ID token includes an email address with `email_verified=true`. Set `oidc.issuer_url`, `oidc.client_id`, and the client secret when required. In Compose, use `PARAPH__OIDC__ISSUER_URL`, `PARAPH__OIDC__CLIENT_ID`, and `PARAPH__OIDC__CLIENT_SECRET`.
+## CLI
 
-- **Authentik.** Use the provider's issuer, such as `https://auth.example.com/application/o/paraph/`. Add a scope mapping that emits the group claim and request that scope if needed.
-- **Keycloak.** Use the realm issuer, such as `https://sso.example.com/realms/docs`. Configure a Group Membership mapper and use the group names or full paths that it emits.
-- **Other providers.** Use the issuer published by the provider's OpenID discovery document. Request `openid`, `email`, and `profile` plus any scope required for group claims.
-
-Emit group names in the ID token or UserInfo response. Set `oidc.groups_claim` to the claim name, such as `groups` or `realm_access.roles`. Use `oidc.allowed_groups` to restrict sign-in. When `oidc.admin_groups` is set, Paraph grants administrator status to matching users at sign-in. It removes that status from other users except the last administrator. With `oidc.sync_groups_to_teams = true`, Paraph updates memberships at sign-in for teams bound to provider groups in `/admin`.
-
-## MCP and agent setup
-
-Open **API & MCP** at `/settings/tokens` to create a token. Choose its role ceiling and scope. You can restrict the token to one document or team.
-
-For Streamable HTTP, point the client to `https://docs.example.com/mcp` and send the token in the `Authorization: Bearer <token>` header. For a stdio client, install the Paraph binary on the client machine and use a configuration like this.
-
-```json
-{
-  "mcpServers": {
-    "paraph": {
-      "command": "paraph",
-      "args": ["mcp"],
-      "env": {
-        "PARAPH_URL": "https://docs.example.com",
-        "PARAPH_TOKEN": "<scoped-token>"
-      }
-    }
-  }
-}
+```
+paraph serve       [--config PATH]
+paraph mcp         [--url URL] [--token TOKEN]
+paraph backup      --out PATH [--config PATH]
+paraph restore     --in PATH --confirm-empty-target [--config PATH]
+paraph export-all  --out PATH [--config PATH]
+paraph git-sync    --repo PATH [--team SLUG] [--direction both|pull|push] [--push] [--dry-run]
 ```
 
-## Prometheus metrics
+Every setting in [`config.sample.toml`](config.sample.toml) can be overridden with a `PARAPH__SECTION__KEY` environment variable.
 
-Paraph compiles in `/metrics` without a Cargo feature flag. Set `metrics.enabled = true` in the TOML configuration or `PARAPH__METRICS__ENABLED=true` in the environment to enable it. To require authentication, also set `PARAPH__METRICS__BEARER_TOKEN` and configure Prometheus to send it as a bearer token.
+## Contributing
 
-Scrape `/metrics` on the main HTTP listener. Use `http://127.0.0.1:8080/metrics` from the host or `http://paraph:8080/metrics` from the internal Compose network. The supplied Caddyfile blocks public access to `/metrics`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev shell, `just check`, and the codebase layout. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
-## Backup, restore, and export
+## License
 
-Use the same configuration and database environment as the service. Run these commands as a user with access to the database, attachments, and archive path. Choose unused output paths.
+Paraph is free software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). If you run a modified version as a network service, the AGPL requires you to offer its source to that service's users.
 
-```sh
-paraph backup --config /etc/paraph/config.toml --out paraph-backup.tar.zst
-paraph export-all --config /etc/paraph/config.toml --out paraph-documents.tar.zst
-```
-
-A backup contains the database records and attachments. `export-all` produces Markdown and review bundles for active documents. To restore a backup, configure an empty database and attachment directory. Keep the target service stopped during restore.
-
-```sh
-paraph restore --config /path/to/empty-target.toml \
-  --in paraph-backup.tar.zst --confirm-empty-target
-```
-
-## Development
-
-```sh
-nix develop
-just web-install
-just check
-```
-
-`just check` runs formatting, Clippy, workspace tests, and end-to-end checks. The dev shell includes PostgreSQL tools for the integration tests.
+`packages/loro-prosemirror` is a fork of [loro-dev/loro-prosemirror](https://github.com/loro-dev/loro-prosemirror) and keeps its [MIT license](packages/loro-prosemirror/LICENSE). Bundled fonts are under the SIL Open Font License; see [`web/public/fonts/OFL-NOTICE.txt`](web/public/fonts/OFL-NOTICE.txt).

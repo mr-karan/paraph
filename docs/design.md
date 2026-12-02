@@ -52,7 +52,7 @@ Google Fonts is the only external asset in the mock-up and may be self-hosted as
 | **Document Prose** | `Newsreader` | `400`, `500`, `600`, `400i` | `16.5px` / `1.70` (`28px`) | `font-optical-sizing: auto` |
 | **Document H1** | `Newsreader` | `600` | `28px` / `1.22` (`-0.02em`) | `font-optical-sizing: auto` |
 | **Document H2** | `Newsreader` | `600` | `19.5px` / `1.32` (`-0.015em`) | Paired with mono section index |
-| **UI Chrome & Cards** | `Plus Jakarta Sans` | `400`, `500`, `600`, `700` | `12px`–`13.5px` / `1.45` | `font-variant-numeric: tabular-nums` on counts, dates, tables |
+| **UI Chrome & Cards** | `Plus Jakarta Sans` | `400`, `500`, `600`, `700` | `12px` to `13.5px` / `1.45` | `font-variant-numeric: tabular-nums` on counts, dates, tables |
 | **Code & Raw Markdown** | `JetBrains Mono` | `400`, `500`, `400i` | `12.5px` / `1.56` | `font-variant-ligatures: none` (unambiguous GFM/Rust syntax) |
 
 ### Reading Measure Rules
@@ -173,7 +173,7 @@ Margin cards must never stack blindly at the top of the rail or overlap each oth
 ## 7. Inline Marks, Nested Suggestions & Remote Cursors
 
 ### 7.1 Suggestion Spans
-- **Insertion (`.sug-ins`):** `12%`–`16%` author tint (`--abg`) + `2px solid var(--afg)` bottom border.
+- **Insertion (`.sug-ins`):** `12%` to `16%` author tint (`--abg`) + `2px solid var(--afg)` bottom border.
 - **Deletion (`.sug-del`):** `2px` solid strikethrough in `--afg` + muted `72%` opacity.
 - **Replacement:** Adjacent `.sug-del` + `.sug-ins` sharing one `suggestionId` so accept/reject resolves atomically.
 - **Formatting (`.sug-fmt`):** `2px dotted var(--afg)` bottom border; margin card states the mark delta (e.g., `Format: Bold`).
@@ -198,7 +198,7 @@ Margin cards must never stack blindly at the top of the rail or overlap each oth
 4. **04 Version history:** Author-colored diff sheet (including diagonal-hatch deleted block and inserted block) + right timeline panel with named versions, auto-save groups, `Approved by Alex` sign-off badge, `Author diffs` toggle, and `Restore` action.
 5. **05 Review & sign-off:** Header `Approved (outdated, +4 edits)` badge with `Diff since approval` link, sticky reviewer action banner (`Approve` / `Request changes`), and right-hand Reviewer Picker popover with live attestation state.
 6. **06 Raw Markdown mode:** CodeMirror-style source view (`JetBrains Mono`, ligatures off), line numbers, syntax highlighting, per-line collaboration gutter badges (`✎`, `💬`), right-hand line inspector rail, and `Rich | Markdown` toggle.
-7. **07 Docs home:** Flat document index with live search (`/`), status tabs, tag filter chips, collaborator avatar stacks, status badges, last-edited metadata, and `New doc` / `Import .md` actions.
+7. **07 Docs home:** Document index with nested folders, live search (`/`), status tabs, tag filter chips, collaborator avatar stacks, status badges, last-edited metadata, and `New doc` / `Import .md` actions.
 8. **08 Mobile (`390×844`):** Phone frame with compact header, full-width `16px` prose with inline suggestions, collapsible bottom sheet with `44px` touch-target Accept/Reject buttons and card stepper (`Prev`/`Next`), and docked keyboard formatting bar (suppressing native selection-popover collisions on `pointer: coarse`).
 
 ---
