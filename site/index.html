@@ -122,7 +122,6 @@
               <a class="btn btn-outline" href="#self-hosting">Self-host in 60s</a>
             </div>
             <p class="hero-pills">
-              <a class="pill" href="https://github.com/mr-karan/paraph/releases" target="_blank" rel="noopener noreferrer"><span class="pill-dot" aria-hidden="true"></span>v0.1.0</a>
               <a class="pill" href="https://github.com/mr-karan/paraph/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
             </p>
           </div>
@@ -572,7 +571,6 @@
               <div class="segmented segmented-scroll" role="tablist" aria-label="Install method" data-tabs="install">
                 <button type="button" role="tab" class="seg-option is-active" id="install-tab-sqlite" data-tab="sqlite" aria-selected="true" aria-controls="install-panel-sqlite" tabindex="0">Compose, SQLite</button>
                 <button type="button" role="tab" class="seg-option" id="install-tab-postgres" data-tab="postgres" aria-selected="false" aria-controls="install-panel-postgres" tabindex="-1">Compose, Postgres</button>
-                <button type="button" role="tab" class="seg-option" id="install-tab-binary" data-tab="binary" aria-selected="false" aria-controls="install-panel-binary" tabindex="-1">Binary v0.1.0</button>
               </div>
               <button type="button" class="copy-btn" data-copy="install" aria-label="Copy install commands">
                 <svg class="copy-icon" width="15" height="15" aria-hidden="true"><use href="#icon-copy"/></svg>
@@ -604,16 +602,6 @@ EOF
 ) &amp;&amp; docker compose --env-file deploy/.env \
   -f deploy/docker-compose.postgres.yml up -d</code></pre>
               <p class="code-caption">Runs <code>postgres:16-alpine</code> alongside. Listens on <code>127.0.0.1:8080</code>.</p>
-            </div>
-            <div class="code-panel" id="install-panel-binary" role="tabpanel" aria-labelledby="install-tab-binary" data-panel="binary" hidden>
-<pre class="code-view" tabindex="0"><code>V=v0.1.0 T=x86_64-unknown-linux-gnu
-R=https://github.com/mr-karan/paraph/releases/download/$V
-curl -fLO "$R/paraph-$V-$T.tar.gz" &amp;&amp;
-curl -fLO "$R/SHA256SUMS" &amp;&amp;
-awk -v f="paraph-$V-$T.tar.gz" '$2 == f' SHA256SUMS | sha256sum --check &amp;&amp;
-tar -xzf "paraph-$V-$T.tar.gz" &amp;&amp;
-PARAPH__AUTH__DEV_OPEN_ACCESS=true ./paraph serve</code></pre>
-              <p class="code-caption">Serves <code>127.0.0.1:8080</code> with owner access and no sign-in. Other targets: <code>aarch64-unknown-linux-gnu</code>, <code>aarch64-apple-darwin</code>.</p>
             </div>
           </div>
         </div>
