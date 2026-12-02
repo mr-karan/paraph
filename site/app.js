@@ -1,558 +1,256 @@
-(function () {
-  "use strict";
+(() => {
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const app = document.querySelector(".app");
 
-  const THEME_STORAGE_KEY = "paraph-site-theme";
-  const reducedMotion =
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (app) setUpExample(app);
+  setUpCopy();
+  setUpIndex();
 
-  // Each proposal is "absent" (not yet proposed), "open", "accepted" or "rejected".
-  const INITIAL_PROPOSALS = { wal: "open", attest: "open", acl: "absent" };
+  function setUpExample(app) {
+    const doc = app.querySelector("[data-doc]");
+    const source = app.querySelector("[data-source]");
+    const badge = app.querySelector("[data-badge]");
+    const badgeText = app.querySelector("[data-badge-text]");
+    const diffToggle = app.querySelector("[data-diff-toggle]");
+    const count = app.querySelector("[data-count]");
+    const allButtons = app.querySelectorAll("[data-all]");
+    const reset = app.querySelector("[data-reset]");
+    const pristineDoc = doc.innerHTML;
+    const wide = window.matchMedia("(min-width: 48rem)");
+    let edits = 0;
 
-  const PROPOSAL_TEXT = {
-    wal: {
-      kind: "agent",
-      oldText: "flush every 500 ms",
-      newText: "flush every 250 ms or at 64 KiB",
-    },
-    attest: {
-      kind: "human",
-      newText: "Sign-off attestations survive compaction.",
-    },
-    acl: {
-      kind: "agent",
-      oldText: "any workspace member",
-      newText: "members of this document",
-    },
-  };
-
-  const DOC_ID = "01938f2c-7d1e-7a40-9b6e-3c5d2f81a0b4";
-
-  // SHA-256 hex of the Loro frontiers, as returned by doc_read and every write tool.
-  const HASH_BEFORE = "36db25be89af49707baf9a7ae03bce0802c63e6f2e8527c0396fc3401b56ca88";
-  const HASH_AFTER = "3e00d1cc6e08b84efb3788897cdbbda4fe14c3600889e9ed100dcd20c79521e5";
-
-  const AGENT_STEPS = 4;
-
-  // Mirrors mcp/tools.rs: doc_read returns the hash an edit must quote, and the
-  // MCP layer strips suggestionId from write responses. Each step reads live state
-  // when it runs, so its counts match the document at that moment.
-  function agentStep(index) {
-    const docId = '"docId":"' + DOC_ID + '"';
-    switch (index) {
-      case 0:
-        return { dir: "out", text: "tools/call doc_read {" + docId + ',"mode":"critic"}' };
-      case 1:
-        return {
-          dir: "in",
-          text:
-            "{" + docId + ',"title":"RFC-014: Snapshot compaction",' +
-            '"markdown":"## Compaction policy\\n\\n…","frontiersHash":"' + HASH_BEFORE + '",' +
-            '"openSuggestionsCount":' + openCount() + "}",
-        };
-      case 2:
-        return {
-          dir: "out",
-          text:
-            "tools/call doc_patch_section {" + docId + "," +
-            '"oldText":"any workspace member","newText":"members of this document",' +
-            '"mode":"suggest","expectedFrontiersHash":"' + HASH_BEFORE + '"}',
-        };
-      default:
-        return {
-          dir: "in",
-          text: "{" + docId + ',"frontiersHash":"' + HASH_AFTER + '","openSuggestionsCount":' + openCount() + "}",
-        };
-    }
-  }
-
-  const state = {
-    proposals: Object.assign({}, INITIAL_PROPOSALS),
-    threadOpen: false,
-    agent: "idle", // idle, running, done
-    trace: [],
-  };
-  let agentTimers = [];
-  let arrivalCleanups = [];
-  let lastSignoff = "";
-
-  const $ = function (selector, root) {
-    return (root || document).querySelector(selector);
-  };
-  const $$ = function (selector, root) {
-    return Array.from((root || document).querySelectorAll(selector));
-  };
-
-  /* Header and theme */
-
-  function initHeader() {
-    const header = $("#site-header");
-    function sync() {
-      header.classList.toggle("is-scrolled", window.scrollY > 8);
-    }
-    sync();
-    window.addEventListener("scroll", sync, { passive: true });
-  }
-
-  function initTheme() {
-    const toggle = $("#theme-toggle");
-    const root = document.documentElement;
-
-    function apply(theme, persist) {
-      root.setAttribute("data-theme", theme);
-      const dark = theme === "dark";
-      toggle.setAttribute("aria-pressed", String(dark));
-      toggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
-      if (persist) {
-        try {
-          localStorage.setItem(THEME_STORAGE_KEY, theme);
-        } catch (_) {
-          // Private windows can refuse storage; the toggle still works for this visit.
-        }
+    // Margin cards sit level with their passage and push later cards down,
+    // the way the editor's margin does. Narrow screens stack them instead.
+    function layout() {
+      const cards = [...doc.querySelectorAll(".card")];
+      if (!wide.matches || doc.hidden) {
+        doc.classList.remove("solved");
+        doc.style.minHeight = "";
+        cards.forEach((card) => { card.style.top = ""; });
+        return;
       }
+      doc.classList.add("solved");
+      const base = doc.getBoundingClientRect().top;
+      let floor = 0;
+      for (const card of cards) {
+        if (card.classList.contains("leaving") || card.offsetParent === null) continue;
+        const id = card.dataset.card;
+        const anchor = doc.querySelector(`.s[data-s="${id}"], mark[data-c="${id}"]`);
+        if (!anchor) continue;
+        const top = Math.max(anchor.getBoundingClientRect().top - base - 6, floor);
+        card.style.top = `${top}px`;
+        floor = top + card.offsetHeight + 8;
+      }
+      doc.style.minHeight = `${floor}px`;
     }
 
-    apply(root.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
-    toggle.addEventListener("click", function () {
-      apply(root.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
-    });
-  }
+    const openSuggestions = () => doc.querySelectorAll(".s");
 
-  /* Tabs: one implementation for the workbench, MCP and install switchers. */
-
-  function initTabs(tablist) {
-    const tabs = $$('[role="tab"]', tablist);
-
-    function select(tab, focus) {
-      tabs.forEach(function (t) {
-        const on = t === tab;
-        t.classList.toggle("is-active", on);
-        t.setAttribute("aria-selected", String(on));
-        t.setAttribute("tabindex", on ? "0" : "-1");
-        const panel = document.getElementById(t.getAttribute("aria-controls"));
-        if (panel) {
-          panel.hidden = !on;
-          if (panel.id === "wb-panel-proof" && !on) clearArrivalAnimations();
-        }
-      });
-      if (focus) tab.focus();
-    }
-
-    tabs.forEach(function (tab, index) {
-      tab.addEventListener("click", function () {
-        select(tab, false);
-      });
-      tab.addEventListener("keydown", function (event) {
-        // Array.at wraps negative positions, so ArrowLeft on the first tab lands on the last.
-        const targets = {
-          ArrowRight: (index + 1) % tabs.length,
-          ArrowLeft: index + -1,
-          Home: 0,
-          End: -1,
-        };
-        if (!(event.key in targets)) return;
-        event.preventDefault();
-        select(tabs.at(targets[event.key]), true);
-      });
-    });
-  }
-
-  /* Workbench */
-
-  function openCount() {
-    return Object.keys(state.proposals).filter(function (id) {
-      return state.proposals[id] === "open";
-    }).length;
-  }
-
-  // Reviewers approved v4 as the full projection, with the wal and attest redlines open
-  // and no agent redline. check_approval_staleness compares that projection with the
-  // live one, so accepting or rejecting a v4 redline, or adding a new one, outdates v4
-  // until it is undone. store/approvals.rs reports open suggestions as in review first;
-  // with none open, both v4 redlines are resolved, so v4 is always outdated.
-  function signoff() {
-    const p = state.proposals;
-    const matchesV4 =
-      p.wal === "open" && p.attest === "open" && (p.acl === "absent" || p.acl === "rejected");
-    if (openCount() > 0) {
-      return { cls: "is-review", text: matchesV4 ? "In review · v4 approved" : "In review · edited after v4" };
-    }
-    return { cls: "is-stale", text: "Stale: edited after v4" };
-  }
-
-  function isPristine() {
-    return (
-      state.agent === "idle" &&
-      !state.threadOpen &&
-      Object.keys(INITIAL_PROPOSALS).every(function (id) {
-        return state.proposals[id] === INITIAL_PROPOSALS[id];
-      })
-    );
-  }
-
-  function seg(cls, text) {
-    return { cls: cls, text: text };
-  }
-
-  // Mirrors paraph-core's CriticMarkup projection: {~~old~>new~~}, {++new++},
-  // and {==anchor==}{>>author: note<<} for comment threads.
-  function proposalSegments(id) {
-    const status = state.proposals[id];
-    const t = PROPOSAL_TEXT[id];
-    const cls = "md-critic-" + t.kind;
-    if (status === "open") {
-      return [seg(cls, t.oldText ? "{~~" + t.oldText + "~>" + t.newText + "~~}" : "{++" + t.newText + "++}")];
-    }
-    if (status === "accepted") return [seg("", t.newText)];
-    return t.oldText ? [seg("", t.oldText)] : [];
-  }
-
-  function markdownLines() {
-    const p = state.proposals;
-    const blank = { segments: [] };
-
-    const para1 = [seg("", "Active rooms buffer CRDT updates in memory and ")]
-      .concat(proposalSegments("wal"))
-      .concat([
-        seg("", " before writing to "),
-        seg("md-critic-comment", "{==SQLite WAL or PostgreSQL==}{>>Priya Nair: @platform Ran the compaction path on both backends. No replay on reconnect.<<}"),
-        seg("", "."),
-      ]);
-
-    const attest = proposalSegments("attest");
-    const para2 = [
-      seg("", "After 200 persisted updates, Paraph compacts the room, switching to a shallow snapshot once it is idle and above 10 MiB."),
-    ].concat(attest.length ? [seg("", " ")].concat(attest) : []);
-
-    const para3 = [seg("", "Compacted snapshots are readable by ")]
-      .concat(p.acl === "absent" ? [seg("", PROPOSAL_TEXT.acl.oldText)] : proposalSegments("acl"))
-      .concat([seg("", ".")]);
-
-    function marker(id) {
-      if (p[id] !== "open") return {};
-      const kind = PROPOSAL_TEXT[id].kind;
-      return { gutter: PROPOSAL_TEXT[id].oldText ? "±" : "+", gutterClass: "md-gutter-" + kind };
-    }
-
-    return [
-      { segments: [seg("md-heading", "## Compaction policy")] },
-      blank,
-      Object.assign({ gutter: "¶", gutterClass: "md-gutter-comment" }, marker("wal"), { segments: para1 }),
-      blank,
-      Object.assign(marker("attest"), { segments: para2 }),
-      blank,
-      Object.assign(marker("acl"), { segments: para3 }),
-    ];
-  }
-
-  function renderMarkdown() {
-    const fragment = document.createDocumentFragment();
-    markdownLines().forEach(function (line, index) {
-      const row = document.createElement("div");
-      row.className = "md-line";
-
-      const num = document.createElement("span");
-      num.className = "md-ln";
-      num.textContent = String(index + 1);
-
-      const gutter = document.createElement("span");
-      gutter.className = "md-gutter" + (line.gutterClass ? " " + line.gutterClass : "");
-      gutter.textContent = line.gutter || "";
-
-      const code = document.createElement("span");
-      code.className = "md-code";
-      line.segments.forEach(function (s) {
-        const span = document.createElement("span");
-        if (s.cls) span.className = s.cls;
-        span.textContent = s.text;
-        code.appendChild(span);
-      });
-
-      row.append(num, gutter, code);
-      fragment.appendChild(row);
-    });
-    $("#wb-markdown-lines").replaceChildren(fragment);
-  }
-
-  function renderWorkbench() {
-    Object.keys(state.proposals).forEach(function (id) {
-      const status = state.proposals[id];
-
-      const inline = $('.redline[data-proposal="' + id + '"]');
-      inline.classList.toggle("is-accepted", status === "accepted");
-      inline.classList.toggle("is-rejected", status === "rejected");
-      inline.classList.toggle("is-absent", status === "absent");
-      if (status === "absent") {
-        inline.removeAttribute("tabindex");
+    function render() {
+      const open = openSuggestions().length;
+      count.textContent = open === 0 ? "No open suggestions" : open === 1 ? "1 suggestion" : `${open} suggestions`;
+      allButtons.forEach((b) => { b.hidden = open === 0; });
+      reset.hidden = edits === 0;
+      diffToggle.hidden = edits === 0;
+      if (edits === 0) {
+        badge.className = "badge badge-ok";
+        badgeText.textContent = "Approved by Priya Nair";
+        diffToggle.setAttribute("aria-pressed", "false");
+        doc.classList.remove("show-diff");
       } else {
-        inline.setAttribute("tabindex", "0");
+        badge.className = "badge badge-warn";
+        badgeText.textContent = `Approved by Priya Nair (outdated, +${edits} ${edits === 1 ? "edit" : "edits"})`;
       }
-
-      const card = $('[data-card="' + id + '"]');
-      card.hidden = status === "absent";
-      $('[data-actions="' + id + '"]', card).hidden = status !== "open";
-      $('[data-resolved="' + id + '"]', card).hidden = status === "open" || status === "absent";
-      const label = $('[data-resolved-text="' + id + '"]', card);
-      label.classList.toggle("is-accepted", status === "accepted");
-      label.classList.toggle("is-rejected", status === "rejected");
-      label.textContent =
-        status === "accepted" ? "Accepted" : status === "rejected" ? "Rejected" : "";
-    });
-
-    const open = openCount();
-    $("#wb-status").textContent =
-      open === 0 ? "All suggestions resolved" : open === 1 ? "1 open suggestion" : open + " open suggestions";
-
-    const status = signoff();
-    const pill = $("#signoff-pill");
-    ["is-review", "is-stale"].forEach(function (cls) {
-      pill.classList.toggle(cls, cls === status.cls);
-    });
-    $("#signoff-text").textContent = status.text;
-    if (lastSignoff && status.text !== lastSignoff && !reducedMotion) {
-      pill.classList.remove("is-flipping");
-      void pill.offsetWidth;
-      pill.classList.add("is-flipping");
+      if (!source.hidden) renderSource();
+      layout();
     }
-    lastSignoff = status.text;
 
-    // The agent quoted the hash it read, so proposals stay put until its edit lands.
-    $$("[data-action]").forEach(function (btn) {
-      btn.disabled = state.agent === "running";
-    });
-
-    const runBtn = $("#run-agent");
-    runBtn.disabled = state.agent !== "idle";
-    runBtn.classList.toggle("is-running", state.agent === "running");
-    $("#run-agent-label").textContent =
-      state.agent === "running" ? "Agent reviewing" : state.agent === "done" ? "Agent review added" : "Run MCP agent review";
-
-    renderTrace();
-
-    const toggle = $("#thread-toggle");
-    toggle.setAttribute("aria-expanded", String(state.threadOpen));
-    $("#thread-replies").hidden = !state.threadOpen;
-    $("#thread-toggle-label").textContent = state.threadOpen ? "Hide replies" : "2 replies";
-
-    $("#wb-reset").disabled = isPristine();
-
-    renderMarkdown();
-  }
-
-  function renderTrace() {
-    const trace = $("#mcp-trace");
-    const list = $("#mcp-trace-lines");
-    trace.hidden = state.agent === "idle";
-    if (state.trace.length < list.children.length) {
-      list.replaceChildren();
-    }
-    for (let i = list.children.length; i < state.trace.length; i += 1) {
-      const step = state.trace[i];
-      const li = document.createElement("li");
-      li.className = "trace-line trace-" + step.dir;
-      const dir = document.createElement("span");
-      dir.className = "trace-dir";
-      dir.textContent = step.dir === "out" ? "→" : "←";
-      const body = document.createElement("span");
-      body.textContent = step.text;
-      li.append(dir, body);
-      list.appendChild(li);
-    }
-  }
-
-  function clearAgentTimers() {
-    agentTimers.forEach(window.clearTimeout);
-    agentTimers = [];
-  }
-
-  function clearArrivalAnimations() {
-    arrivalCleanups.forEach(function (cleanup) {
-      cleanup();
-    });
-    arrivalCleanups = [];
-    $('.redline[data-proposal="acl"]').classList.remove("is-new");
-    $('[data-card="acl"]').classList.remove("is-arriving");
-  }
-
-  function runAgent() {
-    if (state.agent !== "idle") return;
-    clearArrivalAnimations();
-    state.agent = "running";
-    state.trace = [];
-    renderWorkbench();
-
-    const stepDelay = reducedMotion ? 0 : 420;
-    for (let index = 0; index < AGENT_STEPS; index += 1) {
-      agentTimers.push(
-        window.setTimeout(function () {
-          // The redline lands when the server answers doc_patch_section.
-          if (index === 3) {
-            state.proposals.acl = "open";
-            const inline = $('.redline[data-proposal="acl"]');
-            const card = $('[data-card="acl"]');
-            // Animate only when the proof is on screen: a hidden panel would start the
-            // animation late, when the visitor switches back. Drop the classes once played.
-            const arrivals = $("#wb-panel-proof").hidden ? [] : [[inline, "is-new"], [card, "is-arriving"]];
-            arrivals.forEach(function (pair) {
-              const el = pair[0];
-              const cls = pair[1];
-              function done() {
-                el.classList.remove(cls);
-                el.removeEventListener("animationend", done);
-                el.removeEventListener("animationcancel", done);
-              }
-              arrivalCleanups.push(done);
-              el.classList.add(cls);
-              el.addEventListener("animationend", done);
-              el.addEventListener("animationcancel", done);
-            });
-          }
-          state.trace.push(agentStep(index));
-          if (index + 1 === AGENT_STEPS) state.agent = "done";
-          renderWorkbench();
-        }, stepDelay * (index + 1))
-      );
-    }
-  }
-
-  function resetWorkbench() {
-    clearAgentTimers();
-    clearArrivalAnimations();
-    state.proposals = Object.assign({}, INITIAL_PROPOSALS);
-    state.agent = "idle";
-    state.trace = [];
-    state.threadOpen = false;
-    renderWorkbench();
-  }
-
-  function initLinkedFocus() {
-    const ids = Array.from(
-      new Set(
-        $$("[data-link]").map(function (el) {
-          return el.getAttribute("data-link");
-        })
-      )
-    );
-    ids.forEach(function (id) {
-      const group = $$('[data-link="' + id + '"]');
-      function set(on) {
-        group.forEach(function (el) {
-          el.classList.toggle("is-focused", on);
-        });
+    function resolve(id, accept) {
+      const span = doc.querySelector(`.s[data-s="${id}"]`);
+      const card = doc.querySelector(`[data-card="${id}"]`);
+      if (!span) return;
+      const ins = span.querySelector("ins");
+      const del = span.querySelector("del");
+      const parts = [];
+      if (accept) {
+        if (del) parts.push(wrap("diff-del", del.textContent));
+        if (ins) parts.push(wrap("diff-ins", ins.textContent));
+      } else if (del) {
+        parts.push(document.createTextNode(del.textContent));
       }
-      group.forEach(function (el) {
-        el.addEventListener("mouseenter", function () {
-          set(true);
-        });
-        el.addEventListener("mouseleave", function () {
-          set(false);
-        });
-        el.addEventListener("focusin", function () {
-          set(true);
-        });
-        el.addEventListener("focusout", function () {
-          set(false);
-        });
-      });
+      span.replaceWith(...parts);
+      if (card) {
+        card.classList.add("leaving");
+        setTimeout(() => { card.remove(); layout(); }, reduceMotion ? 0 : 260);
+      }
+      edits += 1;
+      render();
+    }
+
+    function wrap(className, text) {
+      const el = document.createElement("span");
+      el.className = className;
+      el.textContent = text;
+      return el;
+    }
+
+    doc.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-act]");
+      if (!button) return;
+      const card = button.closest("[data-card]");
+      resolve(card.dataset.card, button.dataset.act === "accept");
+      const next = doc.querySelector(".card:not(.leaving) [data-act]");
+      (next || (reset.hidden ? count : reset)).focus();
     });
-  }
 
-  function initWorkbench() {
-    initTabs($('[data-tabs="workbench"]'));
-
-    $$("[data-action]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const target = btn.getAttribute("data-target");
-        const action = btn.getAttribute("data-action");
-        const next = { accept: "accepted", reject: "rejected", undo: "open" }[action];
-        if (!next || !(target in state.proposals) || state.proposals[target] === "absent") return;
-        state.proposals[target] = next;
-        renderWorkbench();
-        // The clicked button is now hidden; move focus to its replacement in the card.
-        const card = $('[data-card="' + target + '"]');
-        $(next === "open" ? ".action-accept" : ".action-undo", card).focus();
+    allButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        const accept = button.dataset.all === "accept";
+        openSuggestions().forEach((span) => resolve(span.dataset.s, accept));
       });
     });
 
-    // Each button disables itself, so focus moves to the one that just became enabled.
-    $("#run-agent").addEventListener("click", function () {
-      runAgent();
-      $("#wb-reset").focus();
-    });
-    $("#wb-reset").addEventListener("click", function () {
-      resetWorkbench();
-      $("#run-agent").focus();
-    });
-    $("#thread-toggle").addEventListener("click", function () {
-      state.threadOpen = !state.threadOpen;
-      renderWorkbench();
+    reset.addEventListener("click", () => {
+      doc.innerHTML = pristineDoc;
+      edits = 0;
+      app.classList.remove("pending", "arrive");
+      render();
+      count.focus();
     });
 
-    initLinkedFocus();
-    renderWorkbench();
-  }
+    diffToggle.addEventListener("click", () => {
+      const on = doc.classList.toggle("show-diff");
+      diffToggle.setAttribute("aria-pressed", String(on));
+    });
 
-  /* Copy buttons */
+    // Hovering a card or its passage highlights the other.
+    const pair = (target) => {
+      const el = target.closest("[data-card], .s");
+      if (!el || !doc.contains(el)) return [];
+      const id = el.dataset.card || el.dataset.s;
+      return doc.querySelectorAll(`[data-card="${id}"], .s[data-s="${id}"]`);
+    };
+    doc.addEventListener("mouseover", (e) => pair(e.target).forEach((el) => el.classList.add("hot")));
+    doc.addEventListener("mouseout", (e) => pair(e.target).forEach((el) => el.classList.remove("hot")));
 
-  function fallbackCopy(text) {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  }
+    app.querySelectorAll("[data-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        app.dataset.mode = button.dataset.mode;
+        app.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+        layout();
+      });
+    });
 
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(text).then(
-        function () {
-          return true;
-        },
-        function () {
-          return fallbackCopy(text);
+    app.querySelectorAll("[data-surface]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const markdown = button.dataset.surface === "markdown";
+        app.querySelectorAll("[data-surface]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+        doc.hidden = markdown;
+        source.hidden = !markdown;
+        if (markdown) renderSource();
+        layout();
+      });
+    });
+
+    // The Markdown surface shows the accepted text, with gutter marks on lines
+    // that carry an open suggestion or a comment.
+    function renderSource() {
+      const lines = [{ text: "# RFC-031: Rate limits for the public API" }];
+      doc.querySelectorAll("h2, .row > p").forEach((block) => {
+        lines.push({ text: "" });
+        if (block.tagName === "H2") {
+          lines.push({ text: `## ${block.textContent}`, heading: true });
+          return;
         }
-      );
+        const clone = block.cloneNode(true);
+        clone.querySelectorAll(".s ins, .diff-del").forEach((n) => n.remove());
+        clone.querySelectorAll("code").forEach((n) => { n.textContent = `\`${n.textContent}\``; });
+        lines.push({
+          text: clone.textContent,
+          suggestion: Boolean(block.querySelector(".s")),
+          comment: Boolean(block.querySelector("mark.c")),
+        });
+      });
+
+      source.replaceChildren(...lines.map((line, i) => {
+        const row = document.createElement("span");
+        row.className = "ln";
+        const n = document.createElement("span");
+        n.className = "n";
+        n.textContent = String(i + 1);
+        const g = document.createElement("span");
+        g.className = "g";
+        if (line.suggestion) g.append(icon("g-s", "M3 13l1-3.5L10.5 3 13 5.5 6.5 12 3 13z"));
+        if (line.comment) g.append(icon("g-c", "M3 4h10v6.5H7L4 13v-2.5H3z"));
+        const t = document.createElement("span");
+        t.textContent = line.text;
+        if (line.heading || line.text.startsWith("#")) t.className = "md-h";
+        row.append(n, g, t);
+        return row;
+      }));
     }
-    return Promise.resolve(fallbackCopy(text));
+
+    function icon(className, d) {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("class", className);
+      svg.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+      return svg;
+    }
+
+    // The agent's suggestion arrives over MCP once the document is in view.
+    if (!reduceMotion && "IntersectionObserver" in window) {
+      const row = app.querySelector("[data-agent-row]");
+      app.classList.add("pending");
+      const io = new IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        app.classList.remove("pending");
+        app.classList.add("arrive");
+      }, { threshold: 1, rootMargin: "0px 0px -10% 0px" });
+      io.observe(row.querySelector("p"));
+    }
+
+    wide.addEventListener("change", layout);
+    window.addEventListener("resize", () => requestAnimationFrame(layout));
+    document.fonts?.ready.then(layout);
+    render();
   }
 
-  function initCopyButtons() {
-    $$("[data-copy]").forEach(function (btn) {
-      const root = btn.closest("[data-tabs-root]");
-      const label = $(".copy-label", btn);
-      btn.addEventListener("click", function () {
-        const panel = $$('[role="tabpanel"]', root).find(function (p) {
-          return !p.hidden;
-        });
-        const code = $("pre code", panel);
-        copyText(code.textContent).then(function (ok) {
-          btn.classList.toggle("is-copied", ok);
-          label.textContent = ok ? "Copied" : "Press Ctrl+C";
-          if (!ok) {
-            const range = document.createRange();
-            range.selectNodeContents(code);
-            const sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-          }
-          window.clearTimeout(btn._copyTimer);
-          btn._copyTimer = window.setTimeout(function () {
-            btn.classList.remove("is-copied");
-            label.textContent = "Copy";
-          }, 1800);
-        });
+  function setUpCopy() {
+    document.querySelectorAll("[data-code]").forEach((block) => {
+      const button = block.querySelector("[data-copy]");
+      if (!button || !navigator.clipboard) {
+        if (button) button.hidden = true;
+        return;
+      }
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(block.querySelector("code").textContent);
+          button.textContent = "Copied";
+        } catch {
+          button.textContent = "Copy failed";
+        }
+        setTimeout(() => { button.textContent = "Copy"; }, 1600);
       });
     });
   }
 
-  initHeader();
-  initTheme();
-  initWorkbench();
-  initTabs($('[data-tabs="mcp"]'));
-  initTabs($('[data-tabs="install"]'));
-  initCopyButtons();
+  function setUpIndex() {
+    const links = [...document.querySelectorAll(".index a")];
+    const targets = links.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    if (!targets.length || !("IntersectionObserver" in window)) return;
+    const visible = new Set();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => (e.isIntersecting ? visible.add(e.target) : visible.delete(e.target)));
+      const current = targets.find((t) => visible.has(t));
+      if (!current) return;
+      links.forEach((a) => a.setAttribute("aria-current", String(a.getAttribute("href") === `#${current.id}`)));
+    }, { rootMargin: "-20% 0px -60% 0px" });
+    targets.forEach((t) => io.observe(t));
+  }
 })();

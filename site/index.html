@@ -1,649 +1,270 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" class="no-js">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Paraph: Markdown, marked up</title>
-  <meta name="description" content="Paraph is a self-hosted, real-time Markdown editor where people and AI agents propose changes as redlines, reviewers sign off in the margin, and the source stays plain Markdown. One Rust binary.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paraph: redlines and sign-off for Markdown</title>
+  <meta name="description" content="Paraph is a self-hosted collaborative Markdown editor. Reviewers and AI agents propose changes as redlines, discuss them in margin comments, and sign off. Documents stay plain GitHub Flavored Markdown.">
   <link rel="canonical" href="https://paraph.page/">
-  <meta name="theme-color" content="#FBF9F5" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Paraph">
   <meta property="og:url" content="https://paraph.page/">
-  <meta property="og:title" content="Paraph: Markdown, marked up">
-  <meta property="og:description" content="Self-hosted collaborative Markdown with redlines, margin comments, staleness-aware sign-off, and a built-in MCP server so AI agents propose instead of overwrite.">
+  <meta property="og:title" content="Paraph: redlines and sign-off for Markdown">
+  <meta property="og:description" content="Self-hosted collaborative Markdown. People and AI agents propose changes as redlines, and approvals go out of date when the document changes.">
   <meta property="og:image" content="https://paraph.page/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Paraph proof sheet: an agent redline from security-reviewer via MCP and a sign-off pill marked stale after v4.">
+  <meta property="og:image:alt" content="Paraph: redlines and sign-off for Markdown documents. A suggestion from security-reviewer and an approval marked outdated.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:url" content="https://paraph.page/">
-  <meta name="twitter:title" content="Paraph: Markdown, marked up">
-  <meta name="twitter:description" content="Self-hosted collaborative Markdown with redlines, sign-off, and a built-in MCP server for AI agents. One Rust binary.">
+  <meta name="twitter:title" content="Paraph: redlines and sign-off for Markdown">
+  <meta name="twitter:description" content="Self-hosted collaborative Markdown. People and AI agents propose changes as redlines, and approvals go out of date when the document changes.">
   <meta name="twitter:image" content="https://paraph.page/assets/og-card.png">
-  <meta name="twitter:image:alt" content="Paraph proof sheet with an agent redline and a stale sign-off pill.">
 
-  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem("paraph-site-theme");
-        var theme = saved === "dark" || saved === "light"
-          ? saved
-          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-        document.documentElement.setAttribute("data-theme", theme);
-      } catch (_) {}
-    })();
-  </script>
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.replace("no-js", "js");</script>
+  <script src="app.js" defer></script>
 </head>
 <body>
-  <svg class="svg-sprite" width="0" height="0" aria-hidden="true">
-    <symbol id="icon-paraph" viewBox="0 0 24 24" fill="none">
-      <path d="M11.4 4.2H17.4M13.8 4.2V16.2M17.4 4.2V16.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M11.4 4.2C8.5 4.2 6.5 6.0 6.5 8.5C6.5 11.0 8.5 12.7 11.4 12.7H13.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M4.2 19.7C8.2 17.9 13.7 17.8 19.8 19.3" stroke="var(--terra)" stroke-width="2.0" stroke-linecap="round"/>
-    </symbol>
-    <symbol id="icon-sun" viewBox="0 0 20 20" fill="none">
-      <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.6"/>
-      <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-    </symbol>
-    <symbol id="icon-moon" viewBox="0 0 20 20" fill="none">
-      <path d="M15.8 12.6A6.6 6.6 0 0 1 7.4 4.2A6.6 6.6 0 1 0 15.8 12.6Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-    <symbol id="icon-copy" viewBox="0 0 20 20" fill="none">
-      <rect x="7" y="7" width="9.5" height="9.5" rx="2" stroke="currentColor" stroke-width="1.5"/>
-      <path d="M13 7V5.2A1.7 1.7 0 0 0 11.3 3.5H5.2A1.7 1.7 0 0 0 3.5 5.2V11.3A1.7 1.7 0 0 0 5.2 13H7" stroke="currentColor" stroke-width="1.5"/>
-    </symbol>
-    <symbol id="icon-check" viewBox="0 0 20 20" fill="none">
-      <path d="M4.5 10.5L8.2 14.2L15.8 6.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-    <symbol id="icon-close" viewBox="0 0 20 20" fill="none">
-      <path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-    </symbol>
-    <symbol id="icon-github" viewBox="0 0 16 16">
-      <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
-    </symbol>
-    <symbol id="icon-arrow" viewBox="0 0 20 20" fill="none">
-      <path d="M4 10H15.5M11 5.5L15.5 10L11 14.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-    <symbol id="icon-spark" viewBox="0 0 20 20" fill="none">
-      <path d="M10 2.8L11.6 8.4L17.2 10L11.6 11.6L10 17.2L8.4 11.6L2.8 10L8.4 8.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-    </symbol>
-  </svg>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <a class="skip-link" href="#workbench">Skip to the workbench</a>
-
-  <header class="site-header" id="site-header">
-    <div class="header-inner">
-      <a class="brand" href="#top" aria-label="Paraph home">
-        <svg class="brand-mark" width="26" height="26" aria-hidden="true"><use href="#icon-paraph"/></svg>
-        <span class="brand-name">Paraph</span>
-      </a>
-      <nav class="site-nav" aria-label="Sections">
-        <a href="#workbench">Workbench</a>
-        <a href="#compare">Compare</a>
-        <a href="#mcp">Agent MCP</a>
-        <a href="#self-hosting">Self-host</a>
-      </nav>
-      <div class="header-actions">
-        <a class="header-link header-github" href="https://github.com/mr-karan/paraph" target="_blank" rel="noopener noreferrer">
-          <svg width="16" height="16" aria-hidden="true"><use href="#icon-github"/></svg>
-          <span class="header-github-label">GitHub</span>
-        </a>
-        <a class="btn btn-small btn-ink" href="https://demo.paraph.page" target="_blank" rel="noopener noreferrer">Live demo</a>
-        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false">
-          <svg class="theme-icon theme-icon-moon" width="16" height="16" aria-hidden="true"><use href="#icon-moon"/></svg>
-          <svg class="theme-icon theme-icon-sun" width="16" height="16" aria-hidden="true"><use href="#icon-sun"/></svg>
-        </button>
-      </div>
-    </div>
+  <header class="top">
+    <a class="brand" href="/" aria-label="Paraph home">
+      <svg class="mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M11.4 4.2H17.4M13.8 4.2V16.2M17.4 4.2V16.2" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M11.4 4.2C8.5 4.2 6.5 6.0 6.5 8.5C6.5 11.0 8.5 12.7 11.4 12.7H13.8" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
+        <path class="mark-flourish" d="M4.2 19.7C8.2 17.9 13.7 17.8 19.8 19.3" stroke-width="2.05" stroke-linecap="round"/>
+      </svg>
+      <span>Paraph</span>
+    </a>
+    <nav class="top-links" aria-label="External">
+      <a href="https://github.com/mr-karan/paraph">GitHub</a>
+    </nav>
   </header>
 
-  <main id="top">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="container">
-        <div class="hero-grid">
-          <h1 class="hero-title" id="hero-title">Markdown,<br><em>marked up.</em></h1>
+  <nav class="index" aria-label="On this page">
+    <ol>
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#review">Review</a></li>
+      <li><a href="#agents">Agents</a></li>
+      <li><a href="#setup">Setup</a></li>
+      <li><a href="#docs">Documentation</a></li>
+    </ol>
+  </nav>
 
-          <div class="hero-side">
-            <p class="hero-lede">Paraph is a self-hosted, real-time Markdown editor where people and AI agents propose changes as redlines, reviewers sign off in the margin, and the source stays plain Markdown in one Rust binary.</p>
-            <div class="hero-ctas">
-              <a class="btn btn-terra" href="https://demo.paraph.page" target="_blank" rel="noopener noreferrer">
-                Try live demo
-                <svg width="16" height="16" aria-hidden="true"><use href="#icon-arrow"/></svg>
-              </a>
-              <a class="btn btn-outline" href="#self-hosting">Self-host in 60s</a>
-            </div>
-            <p class="hero-pills">
-              <a class="pill" href="https://github.com/mr-karan/paraph/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div class="container container-wide">
-        <div class="workbench" id="workbench" aria-label="Interactive Paraph proof workbench">
-          <span class="crop crop-tl" aria-hidden="true"></span>
-          <span class="crop crop-tr" aria-hidden="true"></span>
-          <span class="crop crop-bl" aria-hidden="true"></span>
-          <span class="crop crop-br" aria-hidden="true"></span>
-
-          <div class="wb-head">
-            <div class="wb-title-block">
-              <p class="wb-crumbs"><span>Platform</span><span aria-hidden="true">/</span><span>RFCs</span></p>
-              <p class="wb-doc-title">RFC-014: Snapshot compaction</p>
-            </div>
-            <div class="wb-head-meta">
-              <span class="presence" aria-label="3 people in this document">
-                <span class="avatar avatar-sage" aria-hidden="true">ML</span>
-                <span class="avatar avatar-ochre" aria-hidden="true">PN</span>
-                <span class="avatar avatar-terra" aria-hidden="true">You</span>
-              </span>
-              <span class="signoff is-review" id="signoff-pill" role="status" aria-live="polite">
-                <span class="signoff-mark" aria-hidden="true"></span>
-                <span class="signoff-text" id="signoff-text">In review · v4 approved</span>
-              </span>
-            </div>
-          </div>
-
-          <div class="wb-toolbar">
-            <div class="segmented" role="tablist" aria-label="Editor surface" data-tabs="workbench">
-              <button type="button" role="tab" class="seg-option is-active" id="tab-proof" data-tab="proof" aria-selected="true" aria-controls="wb-panel-proof" tabindex="0">Proof <span class="seg-sub">Suggesting</span></button>
-              <button type="button" role="tab" class="seg-option" id="tab-markdown" data-tab="markdown" aria-selected="false" aria-controls="wb-panel-markdown" tabindex="-1">Raw Markdown <span class="seg-sub">CriticMarkup</span></button>
-            </div>
-            <span class="wb-status" id="wb-status" aria-live="polite">2 open suggestions</span>
-            <div class="wb-toolbar-actions">
-              <button type="button" class="btn btn-small btn-agent" id="run-agent">
-                <svg width="15" height="15" aria-hidden="true"><use href="#icon-spark"/></svg>
-                <span id="run-agent-label">Run MCP agent review</span>
-              </button>
-              <button type="button" class="wb-reset" id="wb-reset" disabled>Reset</button>
-            </div>
-          </div>
-
-          <div class="mcp-trace" id="mcp-trace" hidden>
-            <div class="mcp-trace-head">
-              <span class="trace-chip">POST /mcp</span>
-              <span class="trace-who"><strong>security-reviewer</strong> token, <code>suggest</code> ceiling</span>
-            </div>
-            <ol class="mcp-trace-lines" id="mcp-trace-lines" aria-live="polite"></ol>
-          </div>
-
-          <div class="wb-panel" id="wb-panel-proof" role="tabpanel" aria-labelledby="tab-proof">
-            <div class="wb-proof-grid">
-              <article class="wb-sheet" aria-label="Document proof sheet">
-                <h2 class="doc-heading">Compaction policy</h2>
-                <p class="doc-para">
-                  Active rooms buffer CRDT updates in memory and
-                  <span class="redline redline-agent" data-proposal="wal" data-link="wal" tabindex="0"><del class="redline-del">flush every 500 ms</del><ins class="redline-ins">flush every 250 ms or at 64 KiB</ins></span>
-                  before writing to
-                  <mark class="comment-anchor" data-link="thread" tabindex="0">SQLite WAL or PostgreSQL</mark>.
-                </p>
-                <p class="doc-para">
-                  After 200 persisted updates, Paraph compacts the room, switching to a shallow snapshot once it is idle and above 10 MiB.
-                  <span class="redline redline-human" data-proposal="attest" data-link="attest" tabindex="0"><ins class="redline-ins">Sign-off attestations survive compaction.</ins></span>
-                </p>
-                <p class="doc-para">
-                  Compacted snapshots are readable by
-                  <span class="redline redline-agent is-absent" data-proposal="acl" data-link="acl"><del class="redline-del">any workspace member</del><ins class="redline-ins">members of this document</ins></span>.<span class="remote-caret" aria-hidden="true"><span class="remote-flag">Priya</span></span>
-                </p>
-              </article>
-
-              <aside class="wb-rail" aria-label="Margin review rail">
-                <div class="margin-card margin-agent" data-card="wal" data-link="wal">
-                  <div class="margin-head">
-                    <span class="author-dot dot-agent" aria-hidden="true"></span>
-                    <span class="margin-author">editorial-bot</span>
-                    <span class="margin-role">MCP, suggest</span>
-                  </div>
-                  <p class="margin-body">Match the shipped 250 ms batcher and add a 64 KiB size trigger.</p>
-                  <div class="margin-actions" data-actions="wal">
-                    <button type="button" class="action-btn action-accept" data-action="accept" data-target="wal"><svg width="14" height="14" aria-hidden="true"><use href="#icon-check"/></svg><span>Accept</span></button>
-                    <button type="button" class="action-btn action-reject" data-action="reject" data-target="wal"><svg width="14" height="14" aria-hidden="true"><use href="#icon-close"/></svg><span>Reject</span></button>
-                  </div>
-                  <div class="margin-resolved" data-resolved="wal" hidden>
-                    <span class="resolved-label" data-resolved-text="wal"></span>
-                    <button type="button" class="action-undo" data-action="undo" data-target="wal">Undo</button>
-                  </div>
-                </div>
-
-                <div class="margin-card margin-human" data-card="attest" data-link="attest">
-                  <div class="margin-head">
-                    <span class="author-dot dot-human" aria-hidden="true"></span>
-                    <span class="margin-author">Maya Lin</span>
-                    <span class="margin-role">Suggesting</span>
-                  </div>
-                  <p class="margin-body">State that compaction never drops an earlier sign-off.</p>
-                  <div class="margin-actions" data-actions="attest">
-                    <button type="button" class="action-btn action-accept" data-action="accept" data-target="attest"><svg width="14" height="14" aria-hidden="true"><use href="#icon-check"/></svg><span>Accept</span></button>
-                    <button type="button" class="action-btn action-reject" data-action="reject" data-target="attest"><svg width="14" height="14" aria-hidden="true"><use href="#icon-close"/></svg><span>Reject</span></button>
-                  </div>
-                  <div class="margin-resolved" data-resolved="attest" hidden>
-                    <span class="resolved-label" data-resolved-text="attest"></span>
-                    <button type="button" class="action-undo" data-action="undo" data-target="attest">Undo</button>
-                  </div>
-                </div>
-
-                <div class="margin-card margin-agent margin-new" data-card="acl" data-link="acl" hidden>
-                  <div class="margin-head">
-                    <span class="author-dot dot-agent" aria-hidden="true"></span>
-                    <span class="margin-author">security-reviewer</span>
-                    <span class="margin-role">MCP, suggest</span>
-                  </div>
-                  <p class="margin-body">Snapshots should follow document access, not workspace membership.</p>
-                  <div class="margin-actions" data-actions="acl">
-                    <button type="button" class="action-btn action-accept" data-action="accept" data-target="acl"><svg width="14" height="14" aria-hidden="true"><use href="#icon-check"/></svg><span>Accept</span></button>
-                    <button type="button" class="action-btn action-reject" data-action="reject" data-target="acl"><svg width="14" height="14" aria-hidden="true"><use href="#icon-close"/></svg><span>Reject</span></button>
-                  </div>
-                  <div class="margin-resolved" data-resolved="acl" hidden>
-                    <span class="resolved-label" data-resolved-text="acl"></span>
-                    <button type="button" class="action-undo" data-action="undo" data-target="acl">Undo</button>
-                  </div>
-                </div>
-
-                <div class="margin-card margin-comment" data-link="thread">
-                  <div class="margin-head">
-                    <span class="author-dot dot-comment" aria-hidden="true"></span>
-                    <span class="margin-author">Priya Nair</span>
-                    <span class="margin-role">Comment</span>
-                  </div>
-                  <p class="margin-body"><span class="mention">@platform</span> Ran the compaction path on both backends. No replay on reconnect.</p>
-                  <button type="button" class="thread-toggle" id="thread-toggle" aria-expanded="false" aria-controls="thread-replies">
-                    <span class="thread-caret" aria-hidden="true"></span>
-                    <span id="thread-toggle-label">2 replies</span>
-                  </button>
-                  <div class="thread-replies" id="thread-replies" hidden>
-                    <div class="reply">
-                      <span class="reply-author">Maya Lin</span>
-                      <p>Same on Postgres 16 from the compose template.</p>
-                    </div>
-                    <div class="reply">
-                      <span class="reply-author">You</span>
-                      <p>Resolving once v5 is signed off.</p>
-                    </div>
-                  </div>
-                </div>
-              </aside>
-            </div>
-          </div>
-
-          <div class="wb-panel" id="wb-panel-markdown" role="tabpanel" aria-labelledby="tab-markdown" hidden>
-            <div class="wb-markdown-shell">
-              <div class="wb-markdown-head">
-                <span>rfc-014.md</span>
-              </div>
-              <div class="wb-markdown-lines" id="wb-markdown-lines" aria-label="Raw Markdown source"></div>
-            </div>
-          </div>
-        </div>
-      </div>
+  <main id="main">
+    <section class="intro col" id="overview" aria-labelledby="title">
+      <h1 id="title">Redlines and sign-off for Markdown documents</h1>
+      <p>Paraph is a collaborative Markdown editor you run on your own server. Reviewers suggest changes as tracked insertions and deletions, discuss them in margin comments, and approve the document when it is ready. Every document stays plain GitHub Flavored Markdown.</p>
+      <p>AI agents connect over MCP and take the same path. Give one a Suggest token and its edits arrive as redlines with its name on them, for a person to accept or reject.</p>
+      <p class="actions">
+        <a class="button" href="#setup">Run it yourself</a>
+        <a class="quiet-link" href="#docs">Documentation</a>
+      </p>
     </section>
 
-    <section class="section section-ink" id="architecture" aria-labelledby="arch-title">
-      <div class="container">
-        <header class="section-head">
-          <h2 id="arch-title">Built like a native tool, <em>not SPA bloat.</em></h2>
-          <p class="section-lede">One Rust core runs on the server and, compiled to WebAssembly, in every browser tab. The same code validates a redline on both sides of the wire.</p>
-        </header>
-
-        <dl class="figures">
-          <div class="figure">
-            <dt>Deploy unit</dt>
-            <dd><span class="figure-num">1</span><span class="figure-unit">binary</span></dd>
-            <dd class="figure-note">Web client and WASM embedded with <code>rust-embed</code>.</dd>
+    <figure class="app" id="example" aria-labelledby="example-title">
+      <p class="app-hint col-inset">An example document. <span class="js-only">Accept or reject a suggestion: Priya approved the document as it stands, so any change puts her approval out of date.</span></p>
+      <div class="app-frame">
+        <div class="app-head">
+          <div class="app-title">
+            <span class="crumb">Platform / RFCs</span>
+            <span class="doc-name" id="example-title">RFC-031: Rate limits for the public API</span>
           </div>
-          <div class="figure">
-            <dt>Cold room load</dt>
-            <dd><span class="figure-num">1 to 3</span><span class="figure-unit">ms</span></dd>
-            <dd class="figure-note">Last snapshot plus the updates since compaction.</dd>
+          <div class="signoff" data-signoff aria-live="polite">
+            <span class="badge badge-ok" data-badge>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>
+              <span data-badge-text>Approved by Priya Nair</span>
+            </span>
+            <button type="button" class="link-button js-only" data-diff-toggle hidden aria-pressed="false">Diff since approval</button>
           </div>
-          <div class="figure">
-            <dt>Idle memory</dt>
-            <dd><span class="figure-num">~24</span><span class="figure-unit">MB RSS</span></dd>
-            <dd class="figure-note">Rooms leave memory after five idle minutes.</dd>
-          </div>
-          <div class="figure">
-            <dt>Runtime dependencies</dt>
-            <dd><span class="figure-num">0</span><span class="figure-unit">Node or Redis</span></dd>
-          </div>
-        </dl>
-
-        <div class="arch-grid">
-          <figure class="arch-figure">
-            <svg class="arch-diagram" viewBox="0 0 520 300" fill="none" role="img" aria-label="Browser tabs and MCP agents connect to one paraph binary, which shares the paraph-core crate with the browser and stores data in SQLite WAL or PostgreSQL.">
-              <rect x="6" y="8" width="236" height="70" rx="4" class="svg-box"/>
-              <text x="124" y="34" text-anchor="middle" class="svg-title">Browser tab</text>
-              <text x="124" y="53" text-anchor="middle" class="svg-meta">Tiptap, CodeMirror 6</text>
-              <text x="124" y="69" text-anchor="middle" class="svg-mono">paraph-core.wasm, Loro, IndexedDB</text>
-
-              <rect x="278" y="8" width="236" height="70" rx="4" class="svg-box"/>
-              <text x="396" y="34" text-anchor="middle" class="svg-title">AI agents and scripts</text>
-              <text x="396" y="53" text-anchor="middle" class="svg-meta">Streamable HTTP or stdio</text>
-              <text x="396" y="69" text-anchor="middle" class="svg-mono">POST /mcp, paraph mcp</text>
-
-              <path d="M124 78V104H260V122" class="svg-wire"/>
-              <path d="M396 78V104H260" class="svg-wire"/>
-              <text x="144" y="98" class="svg-tag">WebSocket</text>
-              <text x="320" y="98" class="svg-tag">JSON-RPC</text>
-
-              <rect x="30" y="122" width="460" height="84" rx="4" class="svg-box-accent"/>
-              <text x="260" y="150" text-anchor="middle" class="svg-title">paraph serve</text>
-              <text x="260" y="170" text-anchor="middle" class="svg-meta">Axum, Loro CRDT rooms, OIDC, /admin, /metrics</text>
-              <text x="260" y="190" text-anchor="middle" class="svg-mono">paraph-core (native)</text>
-
-              <path d="M150 206V230" class="svg-wire"/>
-              <path d="M370 206V230" class="svg-wire"/>
-
-              <rect x="6" y="230" width="236" height="62" rx="4" class="svg-box"/>
-              <text x="124" y="256" text-anchor="middle" class="svg-title">SQLite WAL or PostgreSQL</text>
-              <text x="124" y="276" text-anchor="middle" class="svg-meta">FTS5 or Postgres full text</text>
-
-              <rect x="278" y="230" width="236" height="62" rx="4" class="svg-box"/>
-              <text x="396" y="256" text-anchor="middle" class="svg-title">Git work tree</text>
-              <text x="396" y="276" text-anchor="middle" class="svg-meta">paraph git-sync, tar.zst backups</text>
-            </svg>
-          </figure>
-
-          <dl class="ledger">
-            <div class="ledger-row">
-              <dt>Loro CRDT with IndexedDB</dt>
-              <dd>Open tabs keep unsent edits in IndexedDB and replay them on reconnect.</dd>
-            </div>
-            <div class="ledger-row">
-              <dt>SQLite WAL or PostgreSQL</dt>
-              <dd>One SQLite file by default; set <code>db.url</code> to use PostgreSQL instead.</dd>
-            </div>
-          </dl>
         </div>
+
+        <div class="app-tools js-only" role="toolbar" aria-label="Editor">
+          <div class="seg" role="group" aria-label="Surface">
+            <button type="button" aria-pressed="true" data-surface="rich">Rich</button>
+            <button type="button" aria-pressed="false" data-surface="markdown">Markdown</button>
+          </div>
+          <div class="seg" role="group" aria-label="Mode">
+            <button type="button" aria-pressed="false" data-mode="editing">Editing</button>
+            <button type="button" aria-pressed="true" data-mode="suggesting">Suggesting</button>
+            <button type="button" aria-pressed="false" data-mode="viewing">Viewing</button>
+          </div>
+        </div>
+
+        <div class="app-strip js-only" data-strip>
+          <span data-count tabindex="-1">3 suggestions</span>
+          <span class="strip-actions">
+            <button type="button" class="link-button" data-all="accept">Accept all</button>
+            <button type="button" class="link-button" data-all="reject">Reject all</button>
+            <button type="button" class="link-button" data-reset hidden>Reset</button>
+          </span>
+        </div>
+
+        <div class="app-body" data-body>
+          <div class="doc" data-doc>
+            <div class="row">
+              <p>The public API has no request limits. One client retrying in a tight loop can <mark class="c" data-c="c1">slow search for everyone</mark>, and we have no way to tell it to back off.</p>
+              <div class="cards">
+                <article class="card card-comment" data-card="c1">
+                  <header><span class="avatar" data-author="priya" aria-hidden="true">PN</span><span class="who">Priya Nair</span></header>
+                  <p>Do we know how often this happens?</p>
+                  <div class="reply">
+                    <header><span class="avatar" data-author="tomas" aria-hidden="true">TB</span><span class="who">Tomas Berg</span></header>
+                    <p>Twice last quarter. <span class="mention">@platform</span> has the incident notes.</p>
+                  </div>
+                </article>
+              </div>
+            </div>
+            <h2 class="row-h">Limits</h2>
+            <div class="row">
+              <p>Each API token may send <span class="s" data-s="s1" data-author="tomas"><del>100</del><ins>300</ins></span> requests per minute. A request over the limit gets a <code>429</code> response with a <code>Retry-After</code> header.</p>
+              <div class="cards">
+                <article class="card" data-card="s1">
+                  <header><span class="avatar" data-author="tomas" aria-hidden="true">TB</span><span class="who">Tomas Berg</span><span class="card-actions js-only"><button type="button" data-act="accept" aria-label="Accept Tomas Berg’s suggestion" title="Accept"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button><button type="button" data-act="reject" aria-label="Reject Tomas Berg’s suggestion" title="Reject"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></span></header>
+                  <p>Replace “100” with “300”</p>
+                </article>
+              </div>
+            </div>
+
+            <div class="row" data-agent-row>
+              <p>Limits apply per token<span class="s" data-s="s2" data-author="agent"><ins>, and per source IP for requests without a token</ins></span>.</p>
+              <div class="cards">
+                <article class="card" data-card="s2">
+                  <header><span class="avatar avatar-agent" data-author="agent" aria-hidden="true">SR</span><span class="who">security-reviewer</span><span class="card-actions js-only"><button type="button" data-act="accept" aria-label="Accept security-reviewer’s suggestion" title="Accept"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button><button type="button" data-act="reject" aria-label="Reject security-reviewer’s suggestion" title="Reject"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></span></header>
+                  <p>Add “, and per source IP for requests without a token”</p>
+                </article>
+              </div>
+            </div>
+
+            <div class="row">
+              <p>Internal services call the API with their own tokens and keep the current behavior until each team opts in.</p>
+            </div>
+            <h2 class="row-h">Rollout</h2>
+            <div class="row">
+              <p>Enable the limiter <span class="s" data-s="s3" data-author="tomas"><del>for every token on the first day</del><ins>in log-only mode for a week, then enforce it</ins></span>.</p>
+              <div class="cards">
+                <article class="card" data-card="s3">
+                  <header><span class="avatar" data-author="tomas" aria-hidden="true">TB</span><span class="who">Tomas Berg</span><span class="card-actions js-only"><button type="button" data-act="accept" aria-label="Accept Tomas Berg’s rollout suggestion" title="Accept"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></button><button type="button" data-act="reject" aria-label="Reject Tomas Berg’s rollout suggestion" title="Reject"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></span></header>
+                  <p>Replace “for every token on the first day”</p>
+                </article>
+              </div>
+            </div>
+          </div>
+          <pre class="source" data-source hidden></pre>
+        </div>
+
       </div>
+      <figcaption class="wire" data-wire>
+        <span class="wire-from">security-reviewer over MCP</span>
+        <code>doc_patch_section {"heading": "Limits", "mode": "suggest"}</code>
+      </figcaption>
+    </figure>
+
+    <section class="col section" id="review" aria-labelledby="review-title">
+      <h2 id="review-title">Review</h2>
+      <dl class="props">
+        <div class="prop">
+          <dt>Suggestions</dt>
+          <dd>In Suggesting mode, edits become insertions, deletions and formatting changes that the author accepts or rejects one at a time or all at once.</dd>
+          <dd class="spec" aria-hidden="true"><span class="sp-prose">flush every <del>500</del><ins>250</ins> ms</span></dd>
+        </div>
+        <div class="prop">
+          <dt>Nested and cross-block</dt>
+          <dd>A suggestion can sit inside another person’s suggestion or span several blocks, and each one resolves on its own.</dd>
+          <dd class="spec" aria-hidden="true"><span class="sp-prose">ship on <ins class="a-tomas">next <del class="a-agent">Tuesday</del><ins class="a-agent">Thursday</ins></ins></span></dd>
+        </div>
+        <div class="prop">
+          <dt>Checked by the server</dt>
+          <dd>The server validates every change from someone with Suggest access, so a reviewer cannot make a direct edit.</dd>
+        </div>
+        <div class="prop">
+          <dt>Comments</dt>
+          <dd>Comments anchor to a passage and hold a thread, with mentions for people and teams.</dd>
+          <dd class="spec" aria-hidden="true"><span class="sp-prose">a <mark class="c">Retry-After header</mark></span></dd>
+        </div>
+        <div class="prop">
+          <dt>Sign-off</dt>
+          <dd>An approval records the exact version it approved and goes out of date, with a diff, when the document changes.</dd>
+          <dd class="spec" aria-hidden="true"><span class="badge badge-warn"><span>Approved (outdated, +4 edits)</span></span></dd>
+        </div>
+        <div class="prop">
+          <dt>Rich and Markdown</dt>
+          <dd>Rich and Markdown modes edit the same document, so comments and open suggestions survive a switch.</dd>
+          <dd class="spec" aria-hidden="true"><span class="sp-pair"><strong class="sp-prose">250 ms</strong><code>**250 ms**</code></span></dd>
+        </div>
+        <div class="prop">
+          <dt>Markdown out</dt>
+          <dd>Export Markdown, CriticMarkup or a .zip review bundle, or sync documents both ways with a Git repository.</dd>
+          <dd class="spec" aria-hidden="true"><code>every {--500--}{++250++} ms</code></dd>
+        </div>
+      </dl>
     </section>
 
-    <section class="section" id="compare" aria-labelledby="compare-title">
-      <div class="container">
-        <header class="section-head">
-          <h2 id="compare-title">Review for Markdown, <em>without leaving Markdown.</em></h2>
-          <p class="section-lede">Wikis render Markdown but cannot redline it. Docs can redline but lose the source. Pull requests keep the source but review line by line. Paraph does the review on the prose and keeps the file.</p>
-        </header>
-
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Feature comparison table">
-          <table class="compare">
-            <thead>
-              <tr>
-                <th scope="col">Criterion</th>
-                <th scope="col" class="col-paraph">Paraph</th>
-                <th scope="col">HedgeDoc</th>
-                <th scope="col">Outline</th>
-                <th scope="col">Google Docs</th>
-                <th scope="col">GitHub PRs</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Lossless rich and raw Markdown</th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>Both, same document</td>
-                <td><span class="mk mk-part"></span>Raw with preview</td>
-                <td><span class="mk mk-part"></span>Rich, Markdown import</td>
-                <td><span class="mk mk-no"></span>Rich only</td>
-                <td><span class="mk mk-part"></span>Raw with preview</td>
-              </tr>
-              <tr>
-                <th scope="row">Suggesting mode with validated redlines</th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>Server-validated</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-yes"></span>Yes</td>
-                <td><span class="mk mk-part"></span>Line suggestions</td>
-              </tr>
-              <tr>
-                <th scope="row">AI agents propose via <code>/mcp</code></th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>Suggest-capped tokens</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-no"></span>No redlines</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-part"></span>Agents open PRs</td>
-              </tr>
-              <tr>
-                <th scope="row">Staleness-aware sign-off</th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>Pinned to a version</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-part"></span>Approvals, paid plans</td>
-                <td><span class="mk mk-yes"></span>Dismiss stale reviews</td>
-              </tr>
-              <tr>
-                <th scope="row">Bidirectional <code>git-sync</code></th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>Conflicts become redlines</td>
-                <td><span class="mk mk-no"></span>Export only</td>
-                <td><span class="mk mk-no"></span>Export only</td>
-                <td><span class="mk mk-no"></span>No</td>
-                <td><span class="mk mk-yes"></span>Native</td>
-              </tr>
-              <tr>
-                <th scope="row">Folders and <code>[[wikilinks]]</code></th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>With backlinks</td>
-                <td><span class="mk mk-no"></span>Flat notes</td>
-                <td><span class="mk mk-yes"></span>Collections, backlinks</td>
-                <td><span class="mk mk-part"></span>Drive folders</td>
-                <td><span class="mk mk-part"></span>Directories</td>
-              </tr>
-              <tr>
-                <th scope="row">Self-hosted ops</th>
-                <td class="col-paraph"><span class="mk mk-yes"></span>One binary, SQLite</td>
-                <td><span class="mk mk-part"></span>Node.js and a database</td>
-                <td><span class="mk mk-part"></span>Node.js, Postgres, Redis</td>
-                <td><span class="mk mk-no"></span>Hosted only</td>
-                <td><span class="mk mk-part"></span>Enterprise Server</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-band" id="mcp" aria-labelledby="mcp-title">
-      <div class="container">
-        <div class="split">
-          <div class="mcp-copy">
-            <header class="section-head section-head-tight">
-              <h2 id="mcp-title">Give agents a red pen, <em>not the keys.</em></h2>
-              <p class="section-lede">Every token carries a role ceiling and a scope, so an agent&rsquo;s work can wait in the margin for a person.</p>
-            </header>
-
-            <div class="tokens">
-              <div class="token token-suggest">
-                <div class="token-head">
-                  <span class="token-name">security-reviewer</span>
-                  <span class="token-role">suggest</span>
-                </div>
-                <dl class="token-fields">
-                  <div><dt>Scope</dt><dd>One document, RFC-014</dd></div>
-                  <div><dt>Can</dt><dd>Read, comment, propose redlines</dd></div>
-                  <div><dt>Cannot</dt><dd>Write with <code>mode: "edit"</code>, resolve, share</dd></div>
-                </dl>
-              </div>
-              <div class="token token-edit">
-                <div class="token-head">
-                  <span class="token-name">release-notes-bot</span>
-                  <span class="token-role">edit</span>
-                </div>
-                <dl class="token-fields">
-                  <div><dt>Scope</dt><dd>Team <code>@platform</code></dd></div>
-                  <div><dt>Can</dt><dd><code>mode: "edit"</code>, guarded by <code>expectedFrontiersHash</code></dd></div>
-                  <div><dt>Audit</dt><dd>Sharing and review calls logged with the token id</dd></div>
-                </dl>
-              </div>
-            </div>
-
-            <ul class="tool-chips" aria-label="A few of the MCP tools">
-              <li>doc_outline</li>
-              <li>doc_patch_section</li>
-              <li>suggestions_list</li>
-              <li>comment_reply</li>
-              <li>version_diff</li>
-              <li>review_request</li>
-            </ul>
-          </div>
-
-          <div class="code-card" data-tabs-root>
-            <div class="code-card-bar">
-              <div class="segmented" role="tablist" aria-label="MCP transport" data-tabs="mcp">
-                <button type="button" role="tab" class="seg-option is-active" id="mcp-tab-http" data-tab="http" aria-selected="true" aria-controls="mcp-panel-http" tabindex="0">Streamable HTTP <code class="seg-code">/mcp</code></button>
-                <button type="button" role="tab" class="seg-option" id="mcp-tab-stdio" data-tab="stdio" aria-selected="false" aria-controls="mcp-panel-stdio" tabindex="-1">Stdio <code class="seg-code">paraph mcp</code></button>
-              </div>
-              <button type="button" class="copy-btn" data-copy="mcp" aria-label="Copy MCP configuration">
-                <svg class="copy-icon" width="15" height="15" aria-hidden="true"><use href="#icon-copy"/></svg>
-                <svg class="copy-icon-done" width="15" height="15" aria-hidden="true"><use href="#icon-check"/></svg>
-                <span class="copy-label">Copy</span>
-              </button>
-            </div>
-            <div class="code-panel" id="mcp-panel-http" role="tabpanel" aria-labelledby="mcp-tab-http" data-panel="http">
-<pre class="code-view" tabindex="0"><code>{
+    <section class="col section" id="agents" aria-labelledby="agents-title">
+      <h2 id="agents-title">Agents</h2>
+      <p>Paraph serves MCP over HTTP at <code>/mcp</code>, and <code>paraph mcp</code> bridges it to stdio. Each token has a role ceiling and a scope. With a Suggest ceiling, an agent can read, comment and propose changes, and the server turns its Markdown into redlines attributed to the token.</p>
+      <div class="code" data-code>
+        <pre><code>{
   "mcpServers": {
     "paraph": {
       "type": "http",
       "url": "https://docs.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer ${PARAPH_TOKEN}"
-      }
+      "headers": { "Authorization": "Bearer ${PARAPH_TOKEN}" }
     }
   }
 }</code></pre>
-              <p class="code-caption">Create the token at <code>/settings/tokens</code>.</p>
-            </div>
-            <div class="code-panel" id="mcp-panel-stdio" role="tabpanel" aria-labelledby="mcp-tab-stdio" data-panel="stdio" hidden>
-<pre class="code-view" tabindex="0"><code>{
-  "mcpServers": {
-    "paraph": {
-      "command": "paraph",
-      "args": ["mcp"],
-      "env": {
-        "PARAPH_URL": "https://docs.example.com",
-        "PARAPH_TOKEN": "${PARAPH_TOKEN}"
-      }
-    }
-  }
-}</code></pre>
-              <p class="code-caption">Needs the <code>paraph</code> binary on the client machine.</p>
-            </div>
-          </div>
-        </div>
+        <button type="button" class="copy js-only" data-copy>Copy</button>
       </div>
+      <p>Create tokens at <code>/settings/tokens</code>. A Suggest token cannot accept or reject suggestions, even on documents you own. <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">MCP and agents guide</a></p>
     </section>
 
-    <section class="section" id="self-hosting" aria-labelledby="host-title">
-      <div class="container">
-        <div class="split split-host">
-          <div>
-            <header class="section-head section-head-tight">
-              <h2 id="host-title">Up in sixty seconds, <em>yours for good.</em></h2>
-              <p class="section-lede">Upgrades are a new image or a new binary. The sample Caddyfile in <code>deploy/</code> handles HTTPS.</p>
-            </header>
-
-            <dl class="ledger ledger-compact">
-              <div class="ledger-row">
-                <dt>Sign in your way</dt>
-                <dd>OIDC with PKCE (Authentik, Keycloak, Pocket ID, Google) and group sync to <code>@teams</code>, or email and password.</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Docs that live in Git too</dt>
-                <dd><code>paraph git-sync --repo ./handbook --push</code> pulls file edits in losslessly and turns conflicts into redlines.</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Writing, not fighting</dt>
-                <dd>Type <code>/</code> for blocks, KaTeX math, Mermaid diagrams, tables and code with highlighting. Templates for RFCs, ADRs, postmortems and meetings.</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Leave whenever</dt>
-                <dd><code>paraph backup</code> writes a verified <code>.tar.zst</code>. <code>paraph export-all</code> hands you plain Markdown.</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div class="code-card code-card-terminal" data-tabs-root>
-            <div class="code-card-bar">
-              <div class="segmented segmented-scroll" role="tablist" aria-label="Install method" data-tabs="install">
-                <button type="button" role="tab" class="seg-option is-active" id="install-tab-sqlite" data-tab="sqlite" aria-selected="true" aria-controls="install-panel-sqlite" tabindex="0">Compose, SQLite</button>
-                <button type="button" role="tab" class="seg-option" id="install-tab-postgres" data-tab="postgres" aria-selected="false" aria-controls="install-panel-postgres" tabindex="-1">Compose, Postgres</button>
-              </div>
-              <button type="button" class="copy-btn" data-copy="install" aria-label="Copy install commands">
-                <svg class="copy-icon" width="15" height="15" aria-hidden="true"><use href="#icon-copy"/></svg>
-                <svg class="copy-icon-done" width="15" height="15" aria-hidden="true"><use href="#icon-check"/></svg>
-                <span class="copy-label">Copy</span>
-              </button>
-            </div>
-            <div class="code-panel" id="install-panel-sqlite" role="tabpanel" aria-labelledby="install-tab-sqlite" data-panel="sqlite">
-<pre class="code-view" tabindex="0"><code>git clone https://github.com/mr-karan/paraph &amp;&amp; cd paraph &amp;&amp;
-ADMIN_PASSWORD=$(openssl rand -hex 24) &amp;&amp;
-(set -C; umask 077; cat &gt; deploy/.env &lt;&lt;EOF
+    <section class="col section" id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Setup</h2>
+      <p>Paraph is one Rust binary with the web app built in, on SQLite or PostgreSQL. With Docker Compose and SQLite:</p>
+      <div class="code" data-code>
+        <pre><code>git clone https://github.com/mr-karan/paraph &amp;&amp; cd paraph
+cat &gt; deploy/.env &lt;&lt;'EOF'
 PARAPH__APP__PUBLIC_URL=https://docs.example.com
 PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$ADMIN_PASSWORD
+PARAPH__AUTH__LOCAL_ADMIN_PASSWORD='replace-with-a-generated-password'
 EOF
-) &amp;&amp; docker compose --env-file deploy/.env \
-  -f deploy/docker-compose.sqlite.yml up -d</code></pre>
-              <p class="code-caption">Listens on <code>127.0.0.1:8080</code>.</p>
-            </div>
-            <div class="code-panel" id="install-panel-postgres" role="tabpanel" aria-labelledby="install-tab-postgres" data-panel="postgres" hidden>
-<pre class="code-view" tabindex="0"><code>git clone https://github.com/mr-karan/paraph &amp;&amp; cd paraph &amp;&amp;
-ADMIN_PASSWORD=$(openssl rand -hex 24) &amp;&amp; PG_PASSWORD=$(openssl rand -hex 32) &amp;&amp;
-(set -C; umask 077; cat &gt; deploy/.env &lt;&lt;EOF
-PARAPH__APP__PUBLIC_URL=https://docs.example.com
-PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$ADMIN_PASSWORD
-POSTGRES_PASSWORD=$PG_PASSWORD
-EOF
-) &amp;&amp; docker compose --env-file deploy/.env \
-  -f deploy/docker-compose.postgres.yml up -d</code></pre>
-              <p class="code-caption">Runs <code>postgres:16-alpine</code> alongside. Listens on <code>127.0.0.1:8080</code>.</p>
-            </div>
-          </div>
-        </div>
+chmod 600 deploy/.env
+docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d</code></pre>
+        <button type="button" class="copy js-only" data-copy>Copy</button>
       </div>
+      <p>It listens on <code>127.0.0.1:8080</code>. Put a TLS reverse proxy in front; <code>deploy/Caddyfile</code> works as is. For PostgreSQL, add <code>POSTGRES_PASSWORD</code> to <code>deploy/.env</code> and use <code>docker-compose.postgres.yml</code>.</p>
+      <p>From source:</p>
+      <div class="code" data-code>
+        <pre><code>nix develop
+just web-install &amp;&amp; just release
+PARAPH__AUTH__DEV_OPEN_ACCESS=true target/release/paraph serve</code></pre>
+        <button type="button" class="copy js-only" data-copy>Copy</button>
+      </div>
+      <p>Then open <code>http://127.0.0.1:8080</code>. Development access skips sign-in and only works on a loopback address.</p>
     </section>
 
-    <section class="closing" aria-labelledby="closing-title">
-      <div class="container closing-inner">
-        <p class="closing-mark" aria-hidden="true">&para;</p>
-        <h2 id="closing-title">Mark up the next draft together.</h2>
-        <div class="hero-ctas">
-          <a class="btn btn-terra" href="https://demo.paraph.page" target="_blank" rel="noopener noreferrer">
-            Try live demo
-            <svg width="16" height="16" aria-hidden="true"><use href="#icon-arrow"/></svg>
-          </a>
-          <a class="btn btn-outline" href="https://github.com/mr-karan/paraph" target="_blank" rel="noopener noreferrer">
-            <svg width="16" height="16" aria-hidden="true"><use href="#icon-github"/></svg>
-            Star on GitHub
-          </a>
-        </div>
-      </div>
+    <section class="col section" id="docs" aria-labelledby="docs-title">
+      <h2 id="docs-title">Documentation</h2>
+      <ul class="doc-links">
+        <li><a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">Self-hosting</a> Compose, systemd, reverse proxies, configuration, metrics, backup and restore</li>
+        <li><a href="https://github.com/mr-karan/paraph/blob/main/docs/authentication.md">Authentication</a> OIDC, the local administrator, sessions and share links</li>
+        <li><a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">MCP and AI agents</a> <code>/mcp</code>, <code>paraph mcp</code>, scoped tokens and Suggest-only agents</li>
+        <li><a href="https://github.com/mr-karan/paraph/blob/main/docs/git-sync.md">Git sync</a> Layout, manifest, conflicts and scheduling</li>
+        <li><a href="https://github.com/mr-karan/paraph/blob/main/docs/architecture.md">Architecture</a> Rust server, shared WASM core, Loro CRDT and storage</li>
+      </ul>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <a class="brand" href="#top" aria-label="Paraph home">
-          <svg class="brand-mark" width="22" height="22" aria-hidden="true"><use href="#icon-paraph"/></svg>
-          <span class="brand-name brand-name-small">Paraph</span>
-        </a>
-      </div>
-      <nav class="footer-links" aria-label="Footer">
-        <a href="https://github.com/mr-karan/paraph" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/mr-karan/paraph/tree/main/docs" target="_blank" rel="noopener noreferrer">Documentation</a>
-        <a href="https://demo.paraph.page" target="_blank" rel="noopener noreferrer">Live Demo</a>
-        <a href="https://github.com/mr-karan/paraph/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
-        <a href="https://github.com/mr-karan/paraph/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
-      </nav>
-    </div>
+  <footer class="foot col">
+    <p>Paraph is free software under the <a href="https://github.com/mr-karan/paraph/blob/main/LICENSE">AGPL-3.0</a>.</p>
+    <p class="foot-links"><a href="https://github.com/mr-karan/paraph">Source</a><a href="https://github.com/mr-karan/paraph/blob/main/SECURITY.md">Security</a></p>
   </footer>
-
-  <script src="./app.js" defer></script>
 </body>
 </html>
