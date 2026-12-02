@@ -309,40 +309,72 @@ function focusTrigger(event: Event) {
   </DialogRoot>
 </template>
 
-<style scoped>
-.export-menu,
-.import-dialog {
+<!-- Unscoped: Reka portals these surfaces to <body>, outside this component's scope attribute. -->
+<style>
+.export-menu {
   z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 224px;
+  padding: 6px;
   background: var(--bg-surface);
   color: var(--ink-primary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-md);
-  font: 13px var(--font-ui);
+  font: 13px/1.35 var(--font-ui);
 }
-.export-menu { min-width: 220px; padding: 4px; }
-.export-menu :deep([role="menuitem"]) {
-  display: block;
-  padding: 8px 12px;
+.export-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
   border-radius: var(--r-sm);
   color: inherit;
   text-decoration: none;
+  white-space: nowrap;
   outline: none;
   cursor: pointer;
 }
-.export-menu :deep([data-highlighted]) { background: var(--bg-hover); }
-.export-menu :deep([role="separator"]) { border-top: 1px solid var(--border-subtle); }
+.export-menu [role="menuitem"]:is([data-highlighted], :hover, :focus-visible) { background: var(--bg-hover); }
+.export-menu [role="menuitem"][data-disabled] { opacity: 0.5; cursor: not-allowed; }
+.export-menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--border-subtle); }
+
 .import-overlay { position: fixed; inset: 0; z-index: 59; background: var(--bg-scrim); }
 .import-dialog {
   position: fixed;
   inset: 50% auto auto 50%;
+  z-index: 60;
   transform: translate(-50%, -50%);
   width: min(420px, calc(100vw - 32px));
   padding: 24px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+  font: 13px/1.35 var(--font-ui);
 }
 .import-dialog h2 { margin: 0 0 20px; font-size: 17px; }
-.import-file,
-.import-dialog fieldset { display: grid; gap: 8px; margin: 0 0 16px; }
-.import-dialog legend { margin-bottom: 8px; }
-.import-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.import-dialog .import-file,
+.import-dialog fieldset { display: grid; gap: 8px; margin: 0 0 16px; padding: 0; border: 0; }
+.import-dialog legend { margin-bottom: 8px; padding: 0; font-weight: 600; }
+.import-dialog .import-file { font-weight: 600; }
+.import-dialog .import-file input { min-inline-size: 0; max-inline-size: 100%; font: inherit; font-weight: 400; color: var(--ink-secondary); }
+.import-dialog .import-file input::file-selector-button {
+  margin-inline-end: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.import-dialog fieldset label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.import-dialog input[type="radio"] { margin: 0; accent-color: var(--accent); }
+.import-dialog [role="alert"] { margin: 0 0 16px; color: var(--status-danger-fg); }
+.import-dialog .import-actions { display: flex; gap: 8px; justify-content: flex-end; }
 </style>
