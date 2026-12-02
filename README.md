@@ -12,6 +12,7 @@ and every document stays clean GitHub Flavored Markdown.
 [Website](https://paraph.page) · [Live demo](https://demo.paraph.page) · [Self-hosting](docs/self-hosting.md) · [MCP and agents](docs/mcp-agents.md)
 
 [![CI](https://github.com/mr-karan/paraph/actions/workflows/ci.yml/badge.svg)](https://github.com/mr-karan/paraph/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mr-karan/paraph)](https://github.com/mr-karan/paraph/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 </div>
@@ -40,6 +41,8 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d
 ```
 
 Paraph listens on `127.0.0.1:8080`; put a TLS reverse proxy in front ([`deploy/Caddyfile`](deploy/Caddyfile) works as is). For PostgreSQL, add `POSTGRES_PASSWORD` to `deploy/.env` and use [`docker-compose.postgres.yml`](deploy/docker-compose.postgres.yml). The [self-hosting guide](docs/self-hosting.md) covers release binaries with systemd, reverse proxies, OIDC, metrics, and backup and restore.
+
+Release binaries for Linux (x86_64, arm64) and macOS (Apple silicon) are on the [releases page](https://github.com/mr-karan/paraph/releases/latest).
 
 To try it from source:
 
