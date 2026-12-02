@@ -1,5 +1,6 @@
 import { ParaphImage, type ImageUploadOptions } from "./image-upload";
 import { codeHighlightPlugin, codeLanguages } from "./code-highlight";
+import { MathRenderError, renderMath } from "./math";
 import { renderMermaid } from "./mermaid";
 import { Extension, Mark as TiptapMark, mergeAttributes } from "@tiptap/core";
 import Blockquote from "@tiptap/extension-blockquote";
@@ -750,6 +751,35 @@ const SuggestionBlockAttributes = Extension.create<SuggestionColorOptions>({
   },
 });
 
+interface CodePreview {
+  name: string;
+  title: string;
+  noun: string;
+  /** Re-render when the app theme changes. */
+  themed: boolean;
+  render: (source: string, signal: AbortSignal) => Promise<Element>;
+  failure: (error: unknown) => string;
+}
+
+const previews = new Map<string, CodePreview>([
+  ["mermaid", {
+    name: "mermaid",
+    title: "Diagram",
+    noun: "diagram",
+    themed: true,
+    render: (source, signal) => renderMermaid(source, document.documentElement.dataset.theme === "dark", signal),
+    failure: () => "Could not render this diagram. Open Source to check its syntax.",
+  }],
+  ["math", {
+    name: "math",
+    title: "Math",
+    noun: "math",
+    themed: false,
+    render: renderMath,
+    failure: (error) => error instanceof MathRenderError ? error.message : "Could not render this equation.",
+  }],
+]);
+
 export function createParaphEditorExtensions(
   doc: LoroDocType,
   ephemeralStore: CursorEphemeralStore,
@@ -793,16 +823,14 @@ export function createParaphEditorExtensions(
           const toggle = document.createElement("button");
           toggle.type = "button";
           toggle.className = "btn btn-ghost btn-sm";
-          toggle.dataset.testid = "mermaid-view-toggle";
           bar.append(select, printLabel, toggle);
           const pre = document.createElement("pre");
           const contentDOM = document.createElement("code");
           pre.append(contentDOM);
-          const preview = document.createElement("div");
-          preview.className = "mermaid-preview";
-          preview.contentEditable = "false";
-          preview.setAttribute("aria-live", "polite");
-          dom.append(bar, preview, pre);
+          const surface = document.createElement("div");
+          surface.contentEditable = "false";
+          surface.setAttribute("aria-live", "polite");
+          dom.append(bar, surface, pre);
 
           function language() {
             const value: unknown = current.attrs.language;
@@ -833,59 +861,66 @@ export function createParaphEditorExtensions(
           function syncPermission() {
             select.disabled = !canSetLanguage();
           }
+          /** Shows the preview or the source and returns the preview to render, if any. */
           function renderSurface() {
-            const mermaid = language() === "mermaid";
-            dom.classList.toggle("is-mermaid", mermaid);
-            toggle.hidden = !mermaid;
-            toggle.textContent = sourceOpen ? "Diagram" : "Source";
-            toggle.setAttribute("aria-label", sourceOpen ? "Show diagram" : "Show diagram source");
-            const diagramVisible = mermaid && !sourceOpen;
-            pre.classList.toggle("mermaid-surface-hidden", diagramVisible);
-            preview.classList.toggle("mermaid-surface-hidden", !diagramVisible);
-            return diagramVisible;
+            const kind = previews.get(language());
+            for (const name of previews.keys()) dom.classList.toggle(`is-${name}`, kind?.name === name);
+            toggle.hidden = !kind;
+            if (kind) {
+              toggle.dataset.testid = `${kind.name}-view-toggle`;
+              toggle.textContent = sourceOpen ? kind.title : "Source";
+              toggle.setAttribute("aria-label", sourceOpen ? `Show ${kind.noun}` : `Show ${kind.noun} source`);
+              surface.className = `${kind.name}-preview`;
+              surface.dataset.testid = `${kind.name}-preview`;
+            }
+            const previewVisible = !!kind && !sourceOpen;
+            pre.classList.toggle("preview-surface-hidden", previewVisible);
+            surface.classList.toggle("preview-surface-hidden", !previewVisible);
+            return previewVisible ? kind : undefined;
           }
           function stopRender() {
             clearTimeout(timer);
             pending?.abort();
           }
-          function renderDiagram() {
+          function renderPreview() {
             stopRender();
-            if (!renderSurface()) return;
+            const kind = renderSurface();
+            if (!kind) return;
 
             const controller = new AbortController();
             pending = controller;
             const { signal } = controller;
             const source = current.textContent;
-            const dark = document.documentElement.dataset.theme === "dark";
-            preview.textContent = "Rendering diagram…";
+            surface.textContent = `Rendering ${kind.noun}…`;
             timer = setTimeout(async () => {
               try {
-                const svg = await renderMermaid(source, dark, signal);
-                if (!signal.aborted) preview.replaceChildren(svg);
-              } catch {
+                const rendered = await kind.render(source, signal);
+                if (!signal.aborted) surface.replaceChildren(rendered);
+              } catch (error) {
                 if (!signal.aborted) {
                   const message = document.createElement("p");
-                  message.className = "mermaid-error";
-                  message.textContent = "Could not render this diagram. Open Source to check its syntax.";
-                  preview.replaceChildren(message);
+                  message.className = `${kind.name}-error`;
+                  message.dataset.testid = `${kind.name}-preview-error`;
+                  message.textContent = kind.failure(error);
+                  surface.replaceChildren(message);
                 }
               }
             }, 100);
           }
-          const themeObserver = new MutationObserver(renderDiagram);
+          const themeObserver = new MutationObserver(renderPreview);
           function observeTheme() {
             themeObserver.disconnect();
-            if (language() === "mermaid") {
+            if (previews.get(language())?.themed) {
               themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
             }
           }
           function revealSourceAtSelection() {
-            if (language() !== "mermaid" || sourceOpen || !editor.isEditable || !editor.view.hasFocus()) return;
+            if (!previews.has(language()) || sourceOpen || !editor.isEditable || !editor.view.hasFocus()) return;
             const pos = getPos();
             const { head } = editor.state.selection;
             if (pos === undefined || head <= pos || head >= pos + current.nodeSize) return;
             sourceOpen = true;
-            renderDiagram();
+            renderPreview();
           }
 
           select.addEventListener("change", () => {
@@ -900,7 +935,7 @@ export function createParaphEditorExtensions(
           });
           toggle.addEventListener("click", () => {
             sourceOpen = !sourceOpen;
-            renderDiagram();
+            renderPreview();
             const pos = getPos();
             if (sourceOpen && editor.isEditable && pos !== undefined) {
               editor.commands.setTextSelection(pos + 1);
@@ -912,7 +947,7 @@ export function createParaphEditorExtensions(
           editor.on("focus", revealSourceAtSelection);
           renderBlock();
           observeTheme();
-          renderDiagram();
+          renderPreview();
 
           return {
             dom,
@@ -928,13 +963,13 @@ export function createParaphEditorExtensions(
                 observeTheme();
               }
               renderBlock();
-              if (sourceChanged && sourceOpen) preview.replaceChildren();
-              if (languageChanged || sourceChanged) renderDiagram();
+              if (sourceChanged && sourceOpen) surface.replaceChildren();
+              if (languageChanged || sourceChanged) renderPreview();
               else renderSurface();
               return true;
             },
             stopEvent(event) {
-              return event.target instanceof Node && (bar.contains(event.target) || preview.contains(event.target));
+              return event.target instanceof Node && (bar.contains(event.target) || surface.contains(event.target));
             },
             ignoreMutation(mutation) {
               return mutation.type !== "selection" && !contentDOM.contains(mutation.target);

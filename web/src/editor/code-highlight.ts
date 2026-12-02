@@ -4,7 +4,7 @@ import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
 const lowlight = createLowlight(common);
-export const codeLanguages = [...lowlight.listLanguages(), "mermaid"].sort();
+export const codeLanguages = [...lowlight.listLanguages(), "math", "mermaid"].sort();
 
 type Token = { from: number; to: number; className: string };
 type SyntaxTree = ReturnType<typeof lowlight.highlight>;

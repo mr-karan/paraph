@@ -36,6 +36,9 @@ import {
 import { suggestBlockStyle, suggestionId, suggestionRange, suggestionSelector, type SuggestModeController } from "../editor/editor-suggestions";
 import { openImagePicker } from "../editor/image-upload";
 import { resolveSourceComments } from "../editor/source-comments";
+import {
+  closeSlashMenu, highlightSlashCommand, runSlashCommand, SlashCommands, type SlashCommand, type SlashMenu,
+} from "../editor/slash-commands";
 import { usePaletteStore, type PaletteAction } from "../stores/palette";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useAuthStore } from "../stores/auth";
@@ -62,6 +65,7 @@ import EditorHeader from "./EditorHeader.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import OfflineRescueBanner from "./OfflineRescueBanner.vue";
 import ReviewBar from "./ReviewBar.vue";
+import SlashCommandMenu from "./SlashCommandMenu.vue";
 
 export interface ParaphTestHook {
   readonly editor: Editor;
@@ -126,6 +130,7 @@ const canReplyToSuggestion = computed(() => canComment.value &&
 
 const editorRef = shallowRef<Editor | undefined>(undefined);
 const editorCanvas = shallowRef<HTMLElement | null>(null);
+const slashMenu = shallowRef<SlashMenu | null>(null);
 const markdown = ref(false);
 const focusMarkdown = ref(false);
 const blockedDeepLinks = new Set<string>();
@@ -617,13 +622,19 @@ async function mountDocumentSession(resetSeed?: {
   const editor = new Editor({
     editable:
       session.isHydrated && initialMode !== "viewing" && !isSessionLocked(),
-    extensions: createParaphEditorExtensions(
-      client.doc,
-      client.ephemeralStore,
-      imageUpload,
-      suggestController,
-      (authorId) => suggestions.authorSlot(authorId),
-    ),
+    extensions: [
+      ...createParaphEditorExtensions(
+        client.doc,
+        client.ephemeralStore,
+        imageUpload,
+        suggestController,
+        (authorId) => suggestions.authorSlot(authorId),
+      ),
+      SlashCommands.configure({
+        isEnabled: () => session.mode === "editing",
+        onChange: (menu) => { slashMenu.value = menu; },
+      }),
+    ],
     onTransaction: ({ editor: ed, transaction }) => {
       if (transaction.docChanged) outlineDoc.value = ed.state.doc;
       refreshUndoRedoFlags(ed);
@@ -899,12 +910,21 @@ watch(
 );
 
 watch(() => session.mode, () => {
+  if (editorRef.value) closeSlashMenu(editorRef.value.view);
   suggestions.showInViewing = false;
   if (session.mode === "viewing" && suggestions.byId.has(comments.activeId ?? "")) {
     comments.activeId = null;
     comments.sheetOpen = false;
   }
 });
+
+function insertSlashCommand(command: SlashCommand): void {
+  if (editorRef.value) runSlashCommand(editorRef.value, command);
+}
+
+function highlightSlashItem(index: number): void {
+  if (editorRef.value) highlightSlashCommand(editorRef.value.view, index);
+}
 
 function handleToggleOffline(): void {
   if (!collabClient || isSessionLocked()) {
@@ -1261,6 +1281,13 @@ onBeforeUnmount(() => {
       @pointerdown.prevent
       @click="editorComments.startDraft()"
     ><MessageSquare :size="13" /> Comment</button>
+    <SlashCommandMenu
+      v-if="slashMenu && editorRef"
+      :menu="slashMenu"
+      :view="editorRef.view"
+      @highlight="highlightSlashItem"
+      @select="insertSlashCommand"
+    />
     <p v-if="comments.error" class="comment-service-error" role="alert">{{ comments.error }}</p>
     <ShareDialog
       v-if="shareDialogRequested"

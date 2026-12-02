@@ -4549,11 +4549,74 @@ body,
   font: inherit;
 }
 .doc-codebar select:disabled { opacity: 0.72; cursor: default; }
-.doc-codeblock .mermaid-surface-hidden, .code-print-language, .print-document-title { display: none; }
+.doc-codeblock .preview-surface-hidden, .code-print-language, .print-document-title { display: none; }
 .mermaid-preview { padding: var(--sp-5); min-height: 42px; color: var(--ink-secondary); overflow: hidden; }
 .mermaid-preview svg { display: block; width: 100%; height: auto; margin-inline: auto; }
 .mermaid-error { margin: 0; color: var(--status-warn-fg); }
 .mermaid-staging { position: fixed; inset: 0 auto auto -100000px; visibility: hidden; pointer-events: none; }
+.math-preview {
+  padding: var(--sp-5);
+  min-height: 42px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  color: var(--ink-primary);
+  font: 16px/1.5 var(--font-reading);
+}
+.math-preview .katex-display { margin: 0; }
+.math-error {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--status-danger-bd);
+  border-radius: var(--r-sm);
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.slash-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(280px, calc(100vw - 16px));
+  max-height: min(320px, calc(100dvh - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-md);
+  font: 13px/1.4 var(--font-ui);
+}
+.slash-menu button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.slash-menu button svg { flex: none; color: var(--ink-secondary); }
+.slash-menu button[aria-selected="true"] { background: var(--accent-tint); color: var(--accent); }
+.slash-menu button[aria-selected="true"] svg { color: currentColor; }
+.slash-menu-empty { margin: 0; padding: 8px 10px; color: var(--ink-secondary); }
+@media (width < 768px) {
+  .slash-menu button { min-height: 44px; }
+}
 
 :root {
   --syntax-keyword: #852f72;
@@ -4598,7 +4661,7 @@ body,
 
   .editor-shell :is(.editor-header, .editor-toolbar, .outline-rail, .comment-rail, .margin-rail,
     .resolved-drawer, .mob-sheet, .signoff-banner, .review-strip, .rescue-banner, .raw-markdown, .comment-selection-pill,
-    .comment-service-error, .doc-codebar button, .doc-codebar select, .remote-cursor, .cursor-flag, .sheet-title,
+    .comment-service-error, .slash-menu, .doc-codebar button, .doc-codebar select, .remote-cursor, .cursor-flag, .sheet-title,
     .doc-trashed-banner),
   :is(.editorial-dialog, .editorial-dialog-overlay, .modal-overlay, .signoff-panel, .history-dialog,
     .notification-inbox, .suggestion-toast, .import-overlay, .import-dialog, .export-menu, .palette-overlay, .palette-dialog) {
@@ -4626,7 +4689,7 @@ body,
     font: 600 28px/1.22 var(--font-reading);
   }
   .editor-shell :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
-  .editor-shell :is(.doc-codeblock, .mermaid-preview, blockquote, table) { break-inside: avoid; }
+  .editor-shell :is(.doc-codeblock, .mermaid-preview, .math-preview, .katex-display, blockquote, table) { break-inside: avoid; }
   .editor-shell .ProseMirror pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .editor-shell .ProseMirror .tableWrapper { overflow: visible; }
   .code-print-language { display: inline; }
@@ -4637,4 +4700,8 @@ body,
   }
   .editor-shell .is-mermaid:has(.mermaid-preview svg) pre { display: none; }
   .editor-shell .is-mermaid:not(:has(.mermaid-preview svg)) pre { display: block; }
+  .editor-shell .is-math .math-preview:not(:has(.katex)) { display: none; }
+  .editor-shell .is-math .math-preview:has(.katex) { display: block; overflow: visible; }
+  .editor-shell .is-math:has(.math-preview .katex) :is(pre, .doc-codebar) { display: none; }
+  .editor-shell .is-math:not(:has(.math-preview .katex)) pre { display: block; }
 }
