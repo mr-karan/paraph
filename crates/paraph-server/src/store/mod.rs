@@ -20,6 +20,8 @@ macro_rules! database {
 pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
+pub(crate) mod folders;
+pub(crate) mod links;
 pub(crate) mod notifications;
 pub(crate) mod teams;
 pub(crate) mod templates;
@@ -33,6 +35,7 @@ pub(crate) fn team_db_error(source: sqlx::Error) -> ServerError {
 }
 pub mod postgres;
 pub mod sqlite;
+pub mod sync;
 pub(crate) mod versions;
 
 use std::collections::HashSet;
@@ -197,11 +200,13 @@ pub struct DocRecord {
     pub created_at: String,
     pub updated_at: String,
     pub trashed_at: Option<String>,
+    pub folder_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CreateDocInput {
     pub team_id: Option<Uuid>,
+    pub folder_id: Option<Uuid>,
     pub title: Option<String>,
     pub tags: Vec<String>,
     pub slug: Option<String>,
@@ -221,6 +226,16 @@ pub struct DocListQuery {
     pub offset: u32,
     /// When `Some`, restricts results to documents owned by or explicitly shared with `user_id`.
     pub user_id: Option<Uuid>,
+    pub folder: FolderFilter,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FolderFilter {
+    #[default]
+    Any,
+    Unfiled,
+    In(Uuid),
+    Within(Uuid),
 }
 
 impl Default for DocListQuery {
@@ -236,8 +251,19 @@ impl Default for DocListQuery {
             limit: DEFAULT_LIST_LIMIT,
             offset: 0,
             user_id: None,
+            folder: FolderFilter::Any,
         }
     }
+}
+
+/// Metadata edits applied in one transaction. `folder` distinguishes "leave unchanged" (`None`)
+/// from "move to root" (`Some(None)`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DocMetaChanges {
+    pub title: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub trashed: Option<bool>,
+    pub folder: Option<Option<Uuid>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -477,6 +503,34 @@ impl DbStore {
         }
     }
 
+    /// Opens an existing database for reading only: no file creation, migrations, or seeding.
+    pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        let trimmed = url.trim();
+        if trimmed.starts_with("sqlite:") {
+            Ok(Self::Sqlite(SqliteStore::connect_read_only(trimmed).await?))
+        } else if trimmed.starts_with("postgres://") || trimmed.starts_with("postgresql://") {
+            Ok(Self::Postgres(PgStore::connect_read_only(trimmed).await?))
+        } else {
+            Err(ServerError::ConfigInvalid {
+                field: "db.url",
+                message: format!(
+                    "unsupported database URL scheme in '{trimmed}'; expected 'sqlite:' or 'postgres://'"
+                ),
+            })
+        }
+    }
+
+    /// Closes every pooled connection, letting SQLite fold its WAL back into the database file.
+    pub async fn close(&self) {
+        match self {
+            Self::Postgres(store) => store.pool.close().await,
+            Self::Sqlite(store) => {
+                store.write_pool.close().await;
+                store.read_pool.close().await;
+            }
+        }
+    }
+
     pub fn backend_name(&self) -> &'static str {
         match self {
             Self::Postgres(_) => "postgres",
@@ -641,9 +695,19 @@ impl DbStore {
         input: CreateDocInput,
         initial: InitialDocSnapshot,
     ) -> Result<DocRecord, ServerError> {
+        self.create_doc_with_id(Uuid::now_v7(), input, initial)
+            .await
+    }
+
+    pub(crate) async fn create_doc_with_id(
+        &self,
+        id: Uuid,
+        input: CreateDocInput,
+        initial: InitialDocSnapshot,
+    ) -> Result<DocRecord, ServerError> {
         match self {
-            Self::Postgres(store) => store.create_doc_with_snapshot(input, initial).await,
-            Self::Sqlite(store) => store.create_doc_with_snapshot(input, initial).await,
+            Self::Postgres(store) => store.create_doc_with_snapshot(id, input, initial).await,
+            Self::Sqlite(store) => store.create_doc_with_snapshot(id, input, initial).await,
         }
     }
 
@@ -681,20 +745,25 @@ impl DbStore {
         title: Option<String>,
         tags: Option<Vec<String>>,
     ) -> Result<DocRecord, ServerError> {
-        self.update_doc_metadata(id, title, tags, None)
-            .await
-            .map(|(doc, _)| doc)
+        self.update_doc_metadata(
+            id,
+            DocMetaChanges {
+                title,
+                tags,
+                ..DocMetaChanges::default()
+            },
+        )
+        .await
+        .map(|(doc, _)| doc)
     }
     pub(crate) async fn update_doc_metadata(
         &self,
         id: Uuid,
-        title: Option<String>,
-        tags: Option<Vec<String>>,
-        trashed: Option<bool>,
+        changes: DocMetaChanges,
     ) -> Result<(DocRecord, Option<bool>), ServerError> {
         match self {
-            Self::Postgres(store) => store.update_doc_meta(id, title, tags, trashed).await,
-            Self::Sqlite(store) => store.update_doc_meta(id, title, tags, trashed).await,
+            Self::Postgres(store) => store.update_doc_meta(id, changes).await,
+            Self::Sqlite(store) => store.update_doc_meta(id, changes).await,
         }
     }
 

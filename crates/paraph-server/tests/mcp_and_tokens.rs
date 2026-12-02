@@ -251,7 +251,7 @@ async fn exercise(url: &str) {
     }
     let catalog = admin.rpc("tools/list", json!({})).await;
     let tools = catalog["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 29);
+    assert_eq!(tools.len(), 31);
     let templates = tools
         .iter()
         .find(|tool| tool["name"] == "templates_list")

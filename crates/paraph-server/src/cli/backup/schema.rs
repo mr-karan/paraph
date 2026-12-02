@@ -6,13 +6,20 @@ pub(super) struct Table {
     pub json_text: &'static [&'static str],
 }
 
+const FOLDER_ORDER: &str = "(WITH RECURSIVE up(id) AS (SELECT t.parent_id
+    UNION SELECT f.parent_id FROM folders f JOIN up ON f.id = up.id)
+    SELECT COUNT(*) FROM up WHERE id IS NOT NULL), t.id";
+
 // Foreign-key order. JSON-backed SQLite text retains its original formatting in the archive.
 pub(super) const TABLES: &[Table] = &[
     Table::new("users", "id").booleans(&["is_instance_admin"]),
     Table::new("sessions", "token_hash").blobs(&["token_hash"]),
     Table::new("teams", "id"),
     Table::new("team_members", "team_id, user_id"),
+    // Parents before children, so each row's parent_id already exists on restore.
+    Table::new("folders", FOLDER_ORDER),
     Table::new("docs", "id").json_text(&["tags"]),
+    Table::new("doc_links", "source_doc_id, target_doc_id"),
     Table::new("api_tokens", "id")
         .blobs(&["token_hash"])
         .booleans(&["allow_admin"]),

@@ -152,6 +152,10 @@ pub struct RoomHub {
 }
 
 impl RoomHub {
+    pub(crate) fn store(&self) -> &DbStore {
+        &self.store
+    }
+
     pub fn new(store: DbStore, max_doc_bytes: usize, crdt: CrdtConfig) -> Self {
         Self::with_idle_timeout(store, max_doc_bytes, DEFAULT_IDLE_TIMEOUT, crdt)
     }

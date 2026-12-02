@@ -5,6 +5,7 @@ mod attachments;
 mod auth;
 mod comments;
 mod export;
+mod folders;
 mod notifications;
 mod smtp;
 mod teams;
@@ -44,8 +45,8 @@ use crate::error::ServerError;
 use crate::rooms::protocol::DocEvent;
 use crate::rooms::{PeerIdentity, RoomHub};
 use crate::store::{
-    role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocRecord, DocStatusFilter, NewAuditLog,
-    UserRecord, DEFAULT_LIST_LIMIT, DEFAULT_OWNER_ID,
+    role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocMetaChanges, DocRecord,
+    DocStatusFilter, FolderFilter, NewAuditLog, UserRecord, DEFAULT_LIST_LIMIT, DEFAULT_OWNER_ID,
 };
 
 const WS_PING_INTERVAL: Duration = Duration::from_secs(20);
@@ -114,6 +115,12 @@ pub struct ListDocsParams {
     pub tag: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<Uuid>,
+    #[serde(default)]
+    pub unfiled: bool,
+    #[serde(rename = "includeSubfolders", default)]
+    pub include_subfolders: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +141,8 @@ pub struct CreateDocRequest {
     #[serde(default)]
     pub tags: Vec<String>,
     pub slug: Option<String>,
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<Uuid>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -141,6 +150,9 @@ pub struct UpdateDocMetaRequest {
     pub trashed: Option<bool>,
     pub title: Option<String>,
     pub tags: Option<Vec<String>>,
+    /// Omitted keeps the folder; `null` moves the document to the root.
+    #[serde(rename = "folderId", default, deserialize_with = "folders::present")]
+    pub folder_id: Option<Option<Uuid>>,
 }
 
 fn build_csp_header(public_url: &str) -> HeaderValue {
@@ -166,6 +178,8 @@ pub async fn serve_until_shutdown(
     signal: impl std::future::Future<Output = ()>,
 ) -> Result<(), ServerError> {
     use std::future::IntoFuture;
+    // Held until shutdown so `paraph git-sync` cannot write underneath live rooms.
+    let serve_lock = hub.store().serve_lock().await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(
         listener,
@@ -194,6 +208,7 @@ pub async fn serve_until_shutdown(
         }
     };
     hub.shutdown_all().await;
+    serve_lock.release().await;
     result.map_err(ServerError::Serve)
 }
 
@@ -341,6 +356,7 @@ fn rest_routes(state: &AppState) -> Router<AppState> {
         )
         .merge(tokens::routes())
         .merge(templates::routes())
+        .merge(folders::routes())
         .merge(teams::routes(state.clone()))
         .merge(comments::routes())
         .merge(notifications::routes(state.clone()))
@@ -774,6 +790,19 @@ async fn list_docs_handler(
         },
         None => DocStatusFilter::All,
     };
+    let folder = match (params.folder_id, params.unfiled, params.include_subfolders) {
+        (None, false, false) => FolderFilter::Any,
+        (None, true, false) => FolderFilter::Unfiled,
+        (Some(id), false, false) => FolderFilter::In(id),
+        (Some(id), false, true) => FolderFilter::Within(id),
+        _ => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "INVALID_QUERY",
+                "use folderId (optionally with includeSubfolders) or unfiled, not both",
+            )
+        }
+    };
 
     let query = DocListQuery {
         token_doc_id: ctx.api_token.as_ref().and_then(|t| t.doc_id),
@@ -786,6 +815,7 @@ async fn list_docs_handler(
         limit: params.limit.unwrap_or(DEFAULT_LIST_LIMIT),
         offset: params.offset.unwrap_or(0),
         user_id: scoped_user_id,
+        folder,
     };
 
     match state.store.list_docs(&query).await {
@@ -858,9 +888,17 @@ async fn create_doc_handler(
         }
         req.markdown = Some(template.body_md);
     }
+    if let Some(folder) = req.folder_id {
+        if let Err(err) =
+            folders::check_doc_folder(&state, &ctx, folder, req.team_id, user.id).await
+        {
+            return server_error_to_response(err);
+        }
+    }
     let input = CreateDocInput {
         title: req.title,
         team_id: req.team_id,
+        folder_id: req.folder_id,
         tags: req.tags,
         slug: req.slug,
         owner_id: Some(user.id),
@@ -895,6 +933,7 @@ async fn create_doc_handler(
                 "title": doc.title,
                 "slug": doc.slug,
                 "teamId": doc.team_id,
+                "folderId": doc.folder_id,
             });
             if let Some(id) = req.template_id {
                 metadata["templateId"] = json!(id);
@@ -989,15 +1028,26 @@ async fn update_doc_handler(
     } else {
         Role::Edit
     };
-    let (_, access) = match load_doc_and_authorize(&state, &headers, &ctx, id, required).await {
-        Ok(value) => value,
-        Err(e) => return server_error_to_response(e),
+    let (existing, access) =
+        match load_doc_and_authorize(&state, &headers, &ctx, id, required).await {
+            Ok(value) => value,
+            Err(e) => return server_error_to_response(e),
+        };
+    if let Some(Some(folder)) = body.folder_id {
+        if let Err(err) =
+            folders::check_doc_folder(&state, &ctx, folder, existing.team_id, existing.owner_id)
+                .await
+        {
+            return server_error_to_response(err);
+        }
+    }
+    let changes = DocMetaChanges {
+        title: body.title,
+        tags: body.tags,
+        trashed: body.trashed,
+        folder: body.folder_id,
     };
-    match state
-        .store
-        .update_doc_metadata(id, body.title, body.tags, body.trashed)
-        .await
-    {
+    match state.store.update_doc_metadata(id, changes).await {
         Ok((mut doc, transition)) => {
             doc.effective_role = Some(access.role);
             if body.trashed == Some(true) {

@@ -1,5 +1,7 @@
 # Git sync
 
+> **Experimental.** `paraph git-sync` is new in v0.1.0. Commit or back up the work tree before every sync, and report problems on [GitHub](https://github.com/mr-karan/paraph/issues).
+
 `paraph git-sync` keeps a set of Paraph documents and a directory of Markdown files in a Git work tree in step, in both directions. Edit in Paraph with live collaboration and review, or edit the files in your usual tools and pull requests, and the next sync carries the changes across.
 
 ## How it works
@@ -95,9 +97,12 @@ A lock on the repository also stops two syncs of the same work tree from overlap
 
 ## Safety
 
-- Paths are checked component by component. Nothing outside the work tree or inside `.git` is read or written, and symlinks are never followed.
-- Files are written through a temporary file and an atomic rename.
-- A tracked file is deleted only if its content still matches the last synced hash.
+- Document paths are checked component by component. They must stay inside the work tree, outside Git’s private directory, and cannot follow symlinks.
+- Push checks the exact bytes of tracked files. An edit, including an extra frontmatter field, holds the write until pull has read it. Push also compares a destination with its owner’s checked bytes when their names differ only by case.
+- Before inserting a new document, pull records its ID and source hashes in `paraph-sync-imports.json` in the work tree’s private Git directory. If pull stops before publishing the manifest, the next run on that checkout and scope recovers the imported document by ID.
+- Before replacing files, push saves their original contents and intended ownership in `paraph-sync-recovery.json` inside the work tree’s private Git directory. Before publishing the manifest it also records obsolete paths and their expected hashes. If a run stops, the next writing push or pull restores interrupted writes or finishes cleanup for the published manifest. Recovery checks the checkout and, before replaying cleanup, the published manifest’s hash. A mismatch leaves the recovery record and files in place. Check out the branch and commit named in the error, restore any stashed sync changes, and rerun. To abandon recovery, inspect the work tree and remove the recovery record at the path in the error. A retry compares bytes before restoring or deleting a file. Git commits resume once recovery finishes.
+- A process that keeps an old file descriptor open and writes to the displaced inode after sync’s final comparison can lose that write. If another process edits the manifest between sync’s final comparison and the rename that publishes the new manifest, sync can overwrite that edit.
+- Push accepts the bytes from the latest pull and the current canonical bytes if sync previously read or wrote them. Cleanup deletes a file only while its bytes still match the version accepted during planning.
 - Each document write checks that the document's snapshot and WAL did not change since the run read it.
 - Other staged changes in the work tree stay out of the sync commit.
 

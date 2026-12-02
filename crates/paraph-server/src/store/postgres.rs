@@ -3,17 +3,19 @@ mod attachments;
 mod comments;
 mod versions;
 
+use std::str::FromStr;
 use std::time::Duration;
 
 use paraph_core::Role;
 use serde_json::Value as JsonValue;
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
 use sqlx::{Postgres, QueryBuilder, Row};
 use time::{Duration as TimeDuration, OffsetDateTime};
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::error::ServerError;
+use crate::store::links::LinkIndex as _;
 use crate::store::versions::{
     history_error, BlockAuthor, CompactionVersion, VersionAuthor, VersionSummary,
 };
@@ -23,7 +25,7 @@ use crate::store::{
     normalize_tags, parse_db_role, role_to_db_str, title_from_slug, validate_slug, validate_title,
     AuditLogEntry, AuditLogPage, AuditLogQuery, CompactionInput, CreateDocInput,
     CreateShareLinkInput, DocListPage, DocListQuery, DocMemberRecord, DocRecord, DocStatusFilter,
-    LoadedRoomState, NewAuditLog, PendingWalUpdate, ReviewStatus, SessionUserRecord,
+    FolderFilter, LoadedRoomState, NewAuditLog, PendingWalUpdate, ReviewStatus, SessionUserRecord,
     ShareLinkGrantLookup, ShareLinkLookup, ShareLinkRecord, TailUpdate, UserRecord,
     DEFAULT_OWNER_COLOR_INDEX, DEFAULT_OWNER_EMAIL, DEFAULT_OWNER_ID, DEFAULT_OWNER_NAME,
 };
@@ -48,17 +50,66 @@ impl PgStore {
                 message: e.to_string(),
             })?;
 
+        Self::migrate(&pool).await?;
+
+        let store = Self { pool };
+        store.seed_default_owner().await?;
+        Ok(store)
+    }
+
+    /// Connects without migrating or seeding. Every transaction is read-only.
+    pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        let connect_error = |message: String| ServerError::DbConnect {
+            backend: "postgres",
+            message,
+        };
+        let options = PgConnectOptions::from_str(url)
+            .map_err(|e| connect_error(e.to_string()))?
+            .options([("default_transaction_read_only", "on")]);
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect_with(options)
+            .await
+            .map_err(|e| connect_error(e.to_string()))?;
+        Ok(Self { pool })
+    }
+
+    /// Runs migrations, then indexes existing documents' links once. The index and its marker
+    /// commit together, so an interrupted backfill reruns on the next start.
+    async fn migrate(pool: &PgPool) -> Result<(), ServerError> {
+        let query_error = |source| ServerError::DbQuery {
+            context: "backfill document links",
+            source,
+        };
         PG_MIGRATOR
-            .run(&pool)
+            .run(pool)
             .await
             .map_err(|source| ServerError::DbMigrate {
                 backend: "postgres",
                 source,
             })?;
-
-        let store = Self { pool };
-        store.seed_default_owner().await?;
-        Ok(store)
+        let mut tx = pool.begin().await.map_err(query_error)?;
+        // Servers starting together take turns, so only the first one rebuilds.
+        sqlx::query("LOCK TABLE backfill_markers IN EXCLUSIVE MODE")
+            .execute(&mut *tx)
+            .await
+            .map_err(query_error)?;
+        let done: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM backfill_markers WHERE name = $1)")
+                .bind(super::links::BACKFILL)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(query_error)?;
+        if !done {
+            tx.rebuild_links().await?;
+            sqlx::query("INSERT INTO backfill_markers (name, completed_at) VALUES ($1, now())")
+                .bind(super::links::BACKFILL)
+                .execute(&mut *tx)
+                .await
+                .map_err(query_error)?;
+        }
+        tx.commit().await.map_err(query_error)
     }
 
     async fn seed_default_owner(&self) -> Result<(), ServerError> {
@@ -661,15 +712,19 @@ impl PgStore {
     // ---- Documents ----
 
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
-        self.create_doc_with_snapshot(input, build_initial_doc_snapshot(None, usize::MAX)?)
-            .await
+        self.create_doc_with_snapshot(
+            Uuid::now_v7(),
+            input,
+            build_initial_doc_snapshot(None, usize::MAX)?,
+        )
+        .await
     }
     pub(crate) async fn create_doc_with_snapshot(
         &self,
+        id: Uuid,
         input: CreateDocInput,
         initial: super::InitialDocSnapshot,
     ) -> Result<DocRecord, ServerError> {
-        let id = Uuid::now_v7();
         let title = match input.title {
             Some(raw) => validate_title(&raw)?,
             None => "Untitled".to_owned(),
@@ -704,8 +759,8 @@ impl PgStore {
         }
 
         let insert_res = sqlx::query(
-            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at, team_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)",
+            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at, team_id, folder_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9)",
         )
         .bind(id)
         .bind(&slug)
@@ -715,6 +770,7 @@ impl PgStore {
         .bind(&initial.content_md)
         .bind(now)
         .bind(input.team_id)
+        .bind(input.folder_id)
         .execute(&mut *tx)
         .await;
 
@@ -750,6 +806,7 @@ impl PgStore {
             context: "create_doc insert doc_snapshots",
             source,
         })?;
+        super::links::refresh_pg(&mut tx, id, &initial.content_md).await?;
 
         tx.commit().await.map_err(|source| ServerError::DbQuery {
             context: "create_doc commit",
@@ -773,7 +830,7 @@ impl PgStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id
              FROM docs d
              JOIN users u ON u.id = d.owner_id
              WHERE d.id = $1",
@@ -795,7 +852,7 @@ impl PgStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id
              FROM docs d
              JOIN users u ON u.id = d.owner_id
              WHERE d.slug = $1",
@@ -827,6 +884,7 @@ impl PgStore {
                 tags: Vec::new(),
                 slug: Some(clean_slug.clone()),
                 owner_id: None,
+                folder_id: None,
             })
             .await;
 
@@ -894,7 +952,7 @@ impl PgStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at, ",
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id, ",
         );
         if query.user_id.is_some() {
             list_qb
@@ -995,10 +1053,14 @@ impl PgStore {
     pub(crate) async fn update_doc_meta(
         &self,
         id: Uuid,
-        title: Option<String>,
-        tags: Option<Vec<String>>,
-        trashed: Option<bool>,
+        changes: super::DocMetaChanges,
     ) -> Result<(DocRecord, Option<bool>), ServerError> {
+        let super::DocMetaChanges {
+            title,
+            tags,
+            trashed,
+            folder,
+        } = changes;
         let next_title = title.as_deref().map(validate_title).transpose()?;
         let next_tags = tags.as_deref().map(normalize_tags).transpose()?;
         let now = OffsetDateTime::now_utc();
@@ -1017,7 +1079,7 @@ impl PgStore {
                 .ok_or_else(|| ServerError::DocNotFound(id.to_string()))?;
         if was_trashed
             && trashed != Some(false)
-            && (trashed.is_none() || title.is_some() || tags.is_some())
+            && (trashed.is_none() || title.is_some() || tags.is_some() || folder.is_some())
         {
             return Err(ServerError::DocTrashed(id.to_string()));
         }
@@ -1026,6 +1088,7 @@ impl PgStore {
              SET title = COALESCE($1, title),
                  tags = COALESCE($2, tags),
                  trashed_at = CASE WHEN $5::boolean IS NULL THEN trashed_at WHEN $5::boolean THEN COALESCE(trashed_at,$3) ELSE NULL END,
+                 folder_id = CASE WHEN $6 THEN $7 ELSE folder_id END,
                  updated_at = $3
              WHERE id = $4",
         )
@@ -1034,6 +1097,8 @@ impl PgStore {
         .bind(now)
         .bind(id)
         .bind(trashed)
+        .bind(folder.is_some())
+        .bind(folder.flatten())
         .execute(&mut *tx)
         .await.map_err(db_error)?;
         let doc = Self::read_doc_by_id(&mut *tx, id)
@@ -2068,6 +2133,9 @@ impl PgStore {
             context: "append_updates update docs",
             source,
         })?;
+        if let Some(markdown) = content_md {
+            super::links::refresh_pg(&mut tx, doc_id, markdown).await?;
+        }
 
         tx.commit().await.map_err(|source| ServerError::DbQuery {
             context: "append_updates commit",
@@ -2164,6 +2232,9 @@ impl PgStore {
             context: "compact_room_snapshot update docs",
             source,
         })?;
+        if let Some(markdown) = input.content_md.as_deref() {
+            super::links::refresh_pg(&mut tx, input.doc_id, markdown).await?;
+        }
 
         let created = match version {
             Some(CompactionVersion::Auto(version)) => {
@@ -2257,6 +2328,21 @@ fn append_pg_filters<'a>(
     if let Some(review_status) = query.status.review_status_filter() {
         qb.push(" AND d.review_status = ");
         qb.push_bind(review_status);
+    }
+
+    match query.folder {
+        FolderFilter::Any => {}
+        FolderFilter::Unfiled => {
+            qb.push(" AND d.folder_id IS NULL ");
+        }
+        FolderFilter::In(folder) => {
+            qb.push(" AND d.folder_id = ").push_bind(folder);
+        }
+        FolderFilter::Within(folder) => {
+            qb.push(" AND d.folder_id IN (WITH RECURSIVE sub(id, depth) AS (SELECT ")
+                .push_bind(folder)
+                .push("::uuid, 1 UNION ALL SELECT f.id, sub.depth + 1 FROM folders f JOIN sub ON f.parent_id = sub.id WHERE sub.depth < 64) SELECT id FROM sub) ");
+        }
     }
 
     if let Some(tag_val) = tag {
@@ -2424,6 +2510,12 @@ fn row_to_doc_record(row: PgRow) -> Result<DocRecord, ServerError> {
         created_at: format_rfc3339_utc(created_at),
         updated_at: format_rfc3339_utc(updated_at),
         trashed_at: trashed_at.map(format_rfc3339_utc),
+        folder_id: row
+            .try_get("folder_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode folder_id",
+                source,
+            })?,
     })
 }
 

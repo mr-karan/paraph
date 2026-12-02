@@ -17,10 +17,11 @@ use crate::auth::tokens::hex_encode;
 use crate::config::MAX_ATTACHMENT_BYTES;
 use crate::files::{parent_dir, valid_sha256};
 use crate::store::attachments::{blob_path, read_blob, sniff_image, write_blob};
+use crate::store::links::LinkIndex as _;
 use crate::DbStore;
 use schema::{Table, TABLES};
 
-const FORMAT_VERSION: u32 = 5;
+const FORMAT_VERSION: u32 = 6;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
@@ -29,7 +30,8 @@ const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
 
 type RowData = Map<String, Value>;
 struct RestoreRows {
-    legacy_docs: bool,
+    /// Columns that older archives lack, restored as NULL.
+    added_columns: &'static [&'static str],
     reader: BufReader<File>,
     line: Vec<u8>,
 }
@@ -44,8 +46,8 @@ impl Iterator for RestoreRows {
             Ok(_) => Some(
                 serde_json::from_slice(&self.line)
                     .map(|mut row: RowData| {
-                        if self.legacy_docs {
-                            row.entry("team_id").or_insert(Value::Null);
+                        for &column in self.added_columns {
+                            row.entry(column).or_insert(Value::Null);
                         }
                         row
                     })
@@ -144,7 +146,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
 pub(super) struct VerifiedBackup {
     staging: StagingDir,
     hashes: BTreeSet<String>,
-    legacy: bool,
+    format_version: u32,
 }
 
 pub(super) fn verify(
@@ -248,7 +250,8 @@ pub(super) fn verify(
     }
 
     let mut manifest = manifest.ok_or_else(|| invalid("missing backup manifest"))?;
-    let legacy = manifest.format_version == 1;
+    let format_version = manifest.format_version;
+    let legacy = format_version == 1;
     if !(1..=FORMAT_VERSION).contains(&manifest.format_version) {
         return Err(invalid(format!(
             "unsupported backup format version {}",
@@ -259,6 +262,19 @@ pub(super) fn verify(
         return Err(invalid(
             "backup members or SHA-256 checksums differ from manifest.json",
         ));
+    }
+    if manifest.format_version < 6 {
+        for name in ["folders", "doc_links"] {
+            if manifest.row_counts.contains_key(name)
+                || checksums.contains_key(&format!("tables/{name}.ndjson"))
+            {
+                return Err(invalid(
+                    "unexpected folder or document link table in legacy archive",
+                ));
+            }
+            staging.create(&format!("{name}.ndjson"))?;
+            manifest.row_counts.insert(name.into(), 0);
+        }
     }
     if manifest.format_version < 5 {
         if manifest.row_counts.contains_key("templates")
@@ -326,15 +342,26 @@ pub(super) fn verify(
     Ok(VerifiedBackup {
         staging,
         hashes,
-        legacy,
+        format_version,
     })
 }
 
 impl VerifiedBackup {
     fn rows(&self, table: &Table) -> ArchiveResult<RestoreRows> {
         let mut rows = restore_rows(&self.staging, table.name)?;
-        rows.legacy_docs = self.legacy && table.name == "docs";
+        if table.name == "docs" {
+            rows.added_columns = match self.format_version {
+                1 => &["team_id", "folder_id"],
+                2..=5 => &["folder_id"],
+                _ => &[],
+            };
+        }
         Ok(rows)
+    }
+
+    /// Archives before version 6 carry no link index, so rebuild it from the restored Markdown.
+    fn rebuild_links(&self) -> bool {
+        self.format_version < 6
     }
 
     pub(super) async fn restore(self, store: &DbStore, data_dir: &Path) -> ArchiveResult<()> {
@@ -345,6 +372,9 @@ impl VerifiedBackup {
                 for table in TABLES {
                     sqlite::restore(&mut tx, table, self.rows(table)?).await?;
                 }
+                if self.rebuild_links() {
+                    tx.rebuild_links().await?;
+                }
                 self.install_blobs(data_dir)?;
                 tx.commit().await?;
             }
@@ -353,6 +383,9 @@ impl VerifiedBackup {
                 postgres::ensure_empty(&mut tx).await?;
                 for table in TABLES {
                     postgres::restore(&mut tx, table, self.rows(table)?).await?;
+                }
+                if self.rebuild_links() {
+                    tx.rebuild_links().await?;
                 }
                 postgres::restart_sequences(&mut tx).await?;
                 self.install_blobs(data_dir)?;
@@ -469,7 +502,7 @@ fn check_member_size(path: &str, size: u64, remaining: u64) -> ArchiveResult<()>
 fn restore_rows(staging: &StagingDir, table: &str) -> ArchiveResult<RestoreRows> {
     let file = staging.path(&format!("{table}.ndjson"));
     Ok(RestoreRows {
-        legacy_docs: false,
+        added_columns: &[],
         reader: BufReader::new(File::open(file)?),
         line: Vec::new(),
     })

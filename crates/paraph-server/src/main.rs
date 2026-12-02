@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use paraph_server::auth::cookies::CookiePolicy;
 use paraph_server::auth::{bootstrap_local_admin, warn_if_insecure_cookie_policy};
+use paraph_server::cli::git_sync::GitSyncArgs;
 use paraph_server::cli::ArchiveCommand;
 use paraph_server::{build_app, Config, DbStore, ServerError};
 use tokio::net::TcpListener;
@@ -38,6 +39,8 @@ enum Command {
     },
     #[command(flatten)]
     Archive(ArchiveCommand),
+    /// Sync documents with Markdown files in a Git work tree (experimental: commit or back up the work tree first)
+    GitSync(GitSyncArgs),
 }
 
 #[tokio::main]
@@ -60,13 +63,18 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::GitSync(args) => {
+            init_stderr_tracing();
+            match run_git_sync(&args).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("paraph git-sync: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Archive(command) => {
-            let filter =
-                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-            tracing_subscriber::fmt()
-                .with_env_filter(filter)
-                .with_writer(std::io::stderr)
-                .init();
+            init_stderr_tracing();
             match command.run().await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
@@ -76,6 +84,30 @@ async fn main() -> ExitCode {
             }
         }
     }
+}
+
+fn init_stderr_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
+/// Prints the sync report as JSON on stdout.
+async fn run_git_sync(args: &GitSyncArgs) -> Result<(), ServerError> {
+    let config = Config::load(args.config.as_deref())?;
+    // A dry run must not create, migrate, or seed the database.
+    let store = if args.dry_run {
+        DbStore::connect_read_only(&config.db.url).await?
+    } else {
+        DbStore::connect(&config.db.url).await?
+    };
+    let report = paraph_server::cli::git_sync::run(&store, &config, args).await?;
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|err| ServerError::Storage(format!("encode sync report: {err}")))?;
+    println!("{json}");
+    Ok(())
 }
 
 fn init_json_stdout_tracing() {

@@ -5,12 +5,22 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     (
         "docs_list",
         "Search accessible documents",
-        "q? status? teamId? scope? tag? limit? offset?",
+        "q? status? teamId? scope? tag? folderId? limit? offset?",
     ),
     (
         "templates_list",
         "List available document templates",
         "teamId?",
+    ),
+    (
+        "list_folders",
+        "List accessible personal and team folders",
+        "teamId? scope?",
+    ),
+    (
+        "get_backlinks",
+        "List accessible documents that link to a document",
+        "docId",
     ),
     ("doc_read", "Read the current document", "docId mode?"),
     (
@@ -21,7 +31,7 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     (
         "doc_create",
         "Create a document from Markdown or a template",
-        "title? markdown? tags? teamId? templateId?",
+        "title? markdown? tags? teamId? templateId? folderId?",
     ),
     (
         "doc_update_meta",
@@ -128,7 +138,9 @@ pub(super) fn tools() -> Value {
                     required.push(key);
                 }
                 let mut schema = json!({"type":kind(key)});
-                if *name == "templates_list" && key == "teamId" {
+                if key == "folderId"
+                    || (key == "teamId" && matches!(*name, "templates_list" | "list_folders"))
+                {
                     schema["format"] = json!("uuid");
                 }
                 if kind(key) == "array" {
@@ -141,6 +153,7 @@ pub(super) fn tools() -> Value {
                         &["accept", "reject", "accept_all", "reject_all"]
                     }
                     ("approval_submit", "status") => &["approved", "changes_requested"],
+                    ("list_folders", "scope") => &["personal", "all"],
                     _ => &[],
                 };
                 if !options.is_empty() {
@@ -158,7 +171,7 @@ pub(super) fn tools() -> Value {
                     "additionalProperties":false
                 }
             });
-            if *name == "templates_list" {
+            if matches!(*name, "templates_list" | "list_folders" | "get_backlinks") {
                 tool["annotations"] = json!({"readOnlyHint":true});
             }
             tool

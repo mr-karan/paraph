@@ -77,6 +77,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
             tags: vec!["review".into()],
             slug: Some("portable".into()),
             owner_id: Some(owner),
+            folder_id: None,
         })
         .await
         .unwrap();
@@ -530,6 +531,52 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         .keys()
         .any(|path| path.contains(&trash.id.to_string())));
 
+    // The review server is stopped by now, so file the document through a fresh one.
+    let (app, hub) = build_app(Config::load(Some(&source.config)).unwrap(), store.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let folder = |body: Value| {
+        let mut jar = owner_jar.clone();
+        async move {
+            let created =
+                http_req(addr, "POST", "/api/v1/folders", Some(&mut jar), Some(&body)).await;
+            assert_status(&created, 201);
+            created.json()["data"]["id"].as_str().unwrap().to_owned()
+        }
+    };
+    let parent = folder(json!({"name":"Specs"})).await;
+    let child = folder(json!({"name":"Drafts","parentId":parent})).await;
+    assert_status(
+        &http_req(
+            addr,
+            "PATCH",
+            &doc_path,
+            Some(&mut owner_jar.clone()),
+            Some(&json!({"folderId": child})),
+        )
+        .await,
+        200,
+    );
+    let linker = http_req(
+        addr,
+        "POST",
+        "/api/v1/docs",
+        Some(&mut owner_jar.clone()),
+        Some(&json!({"title":"Index","markdown":"See [[portable]]."})),
+    )
+    .await;
+    assert_status(&linker, 201);
+    server.abort();
+    hub.shutdown_all().await;
+
     let backup = temp.path.join("backup.tar.zst");
     source.run("backup", "--out", &backup, &[]);
     let original = fs::read(&backup).unwrap();
@@ -540,17 +587,30 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(fs::read(&backup).unwrap(), original);
     let members = read_tar(&backup);
     let manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
-    assert_eq!(manifest["format_version"], 5);
+    assert_eq!(manifest["format_version"], 6);
+    let folder_rows: Vec<Value> = members["tables/folders.ndjson"]
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    assert_eq!(folder_rows.len(), 2);
+    assert!(
+        folder_rows[0]["parent_id"].is_null(),
+        "parents precede children"
+    );
+    assert_eq!(folder_rows[1]["parent_id"], folder_rows[0]["id"]);
     for (name, count) in [
+        ("folders", 2),
+        ("doc_links", 1),
         ("templates", 1),
         ("api_tokens", 1),
         ("webhooks", 1),
         ("users", 4),
         ("sessions", 3),
-        ("docs", 3),
+        ("docs", 4),
         ("share_links", 1),
         ("share_link_grants", 1),
-        ("doc_snapshots", 3),
+        ("doc_snapshots", 4),
         ("doc_updates", 1),
         ("comments", 1),
         ("comment_messages", 2),
@@ -589,6 +649,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         "same-backend backups must be byte-identical"
     );
     verify_restored(target_url, doc.id, &tail).await;
+    verify_folders(target_url, doc.id, &child).await;
 
     let portable = Settings::new(&temp.path, "portable", portable_url);
     portable.run("restore", "--in", &backup, &confirmation);
@@ -612,6 +673,29 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
         );
     }
     verify_restored(portable_url, doc.id, &tail).await;
+    verify_folders(portable_url, doc.id, &child).await;
+}
+
+async fn verify_folders(url: &str, doc_id: Uuid, child: &str) {
+    let store = DbStore::connect(url).await.unwrap();
+    let doc = store.get_doc_by_id(doc_id).await.unwrap().unwrap();
+    assert_eq!(
+        doc.folder_id.map(|id| id.to_string()).as_deref(),
+        Some(child)
+    );
+    assert_eq!(index_counts(url).await, (2, 1));
+}
+
+/// Folder and document-link row counts.
+async fn index_counts(url: &str) -> (i64, i64) {
+    let query = "SELECT (SELECT COUNT(*) FROM folders), (SELECT COUNT(*) FROM doc_links)";
+    if url.starts_with("sqlite:") {
+        let mut conn = sqlx::SqliteConnection::connect(url).await.unwrap();
+        sqlx::query_as(query).fetch_one(&mut conn).await.unwrap()
+    } else {
+        let mut conn = sqlx::PgConnection::connect(url).await.unwrap();
+        sqlx::query_as(query).fetch_one(&mut conn).await.unwrap()
+    }
 }
 
 async fn seed_review_metadata(
@@ -753,6 +837,10 @@ async fn restores_documents_from_a_v3_archive() {
 async fn restores_documents_from_a_v4_archive() {
     restore_legacy(4).await;
 }
+#[tokio::test]
+async fn restores_documents_from_a_v5_archive_and_rebuilds_links() {
+    restore_legacy(5).await;
+}
 async fn restore_legacy(version: u32) {
     let source_db = EphemeralSqlite::create();
     let sqlite = EphemeralSqlite::create();
@@ -762,11 +850,45 @@ async fn restore_legacy(version: u32) {
 
     let store = DbStore::connect(source_db.url()).await.unwrap();
     let doc = store.create_doc(CreateDocInput::default()).await.unwrap();
+    linking_doc(&store, &doc.slug).await;
     let archive = temp.path.join("backup.tar.zst");
     source.run("backup", "--out", &archive, &[]);
     let mut members = read_tar(&archive);
     let mut manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
     manifest["format_version"] = json!(version);
+    if version == 5 {
+        let mut mislabeled = members.clone();
+        mislabeled.insert(
+            "manifest.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        );
+        let bad = temp.path.join("mislabeled-v5.tar.zst");
+        write_tar(&bad, &mislabeled);
+        let target = Settings::new(&temp.path, "sqlite", sqlite.url());
+        assert_failed(
+            &target.invoke("restore", "--in", &bad, &["--confirm-empty-target"]),
+            "unexpected folder or document link table",
+        );
+    }
+    let links = members.remove("tables/doc_links.ndjson").unwrap();
+    assert_eq!(
+        links
+            .split(|&b| b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count(),
+        1
+    );
+    for table in ["doc_links", "folders"] {
+        manifest["sha256"]
+            .as_object_mut()
+            .unwrap()
+            .remove(&format!("tables/{table}.ndjson"));
+        manifest["row_counts"]
+            .as_object_mut()
+            .unwrap()
+            .remove(table);
+    }
+    assert!(members.remove("tables/folders.ndjson").unwrap().is_empty());
     if version == 4 {
         let mut mislabeled = members.clone();
         mislabeled.insert(
@@ -795,7 +917,7 @@ async fn restore_legacy(version: u32) {
         version == 1
             || (version < 3 && *t == "api_tokens")
             || (version < 4 && matches!(*t, "notifications" | "webhooks"))
-            || *t == "templates"
+            || (version < 5 && *t == "templates")
     }) {
         let file = format!("tables/{table}.ndjson");
         assert!(members.remove(&file).unwrap().is_empty());
@@ -805,18 +927,29 @@ async fn restore_legacy(version: u32) {
             .unwrap()
             .remove(table);
     }
-    if version == 1 {
-        let file = "tables/docs.ndjson";
-        let mut row: Value = serde_json::from_slice(&members[file]).unwrap();
-        assert_eq!(
-            row.as_object_mut().unwrap().remove("team_id"),
-            Some(Value::Null)
-        );
-        let mut bytes = serde_json::to_vec(&row).unwrap();
+    let file = "tables/docs.ndjson";
+    let mut bytes = Vec::new();
+    for line in members[file]
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+    {
+        let mut row: Value = serde_json::from_slice(line).unwrap();
+        let removed: &[&str] = if version == 1 {
+            &["team_id", "folder_id"]
+        } else {
+            &["folder_id"]
+        };
+        for column in removed {
+            assert_eq!(
+                row.as_object_mut().unwrap().remove(*column),
+                Some(Value::Null)
+            );
+        }
+        bytes.extend(serde_json::to_vec(&row).unwrap());
         bytes.push(b'\n');
-        manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(&bytes)));
-        members.insert(file.into(), bytes);
     }
+    manifest["sha256"][file] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    members.insert(file.into(), bytes);
     members.insert(
         "manifest.json".into(),
         serde_json::to_vec(&manifest).unwrap(),
@@ -833,6 +966,11 @@ async fn restore_legacy(version: u32) {
             .unwrap()
             .team_id
             .is_none());
+        assert_eq!(
+            index_counts(url).await,
+            (0, 1),
+            "links rebuild from Markdown"
+        );
     }
     let mut conn = sqlx::SqliteConnection::connect(sqlite.url()).await.unwrap();
     let teams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM teams")
@@ -840,6 +978,34 @@ async fn restore_legacy(version: u32) {
         .await
         .unwrap();
     assert_eq!(teams, 0);
+}
+
+/// Creates a document whose accepted Markdown links to `slug`.
+async fn linking_doc(store: &DbStore, slug: &str) {
+    let mut config = Config::default();
+    config.auth.dev_open_access = true;
+    let (app, hub) = build_app(config, store.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let created = http_req(
+        addr,
+        "POST",
+        "/api/v1/docs",
+        None,
+        Some(&json!({"title":"Linker","markdown":format!("[[{slug}]]")})),
+    )
+    .await;
+    assert_status(&created, 201);
+    server.abort();
+    hub.shutdown_all().await;
 }
 
 #[tokio::test]

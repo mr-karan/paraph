@@ -473,6 +473,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
             title: Some("RFC-012: Storage Engine".to_owned()),
             tags: vec!["rfc".to_owned(), "storage".to_owned()],
             slug: Some("rfc-012-storage".to_owned()),
+            folder_id: None,
             owner_id: None,
         })
         .await
@@ -489,6 +490,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
             title: Some("Duplicate Slug".to_owned()),
             tags: vec![],
             slug: Some("rfc-012-storage".to_owned()),
+            folder_id: None,
             owner_id: None,
         })
         .await
@@ -501,6 +503,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
             title: Some("Incident Postmortem 404".to_owned()),
             tags: vec!["ops".to_owned(), "storage".to_owned()],
             slug: None,
+            folder_id: None,
             owner_id: None,
         })
         .await

@@ -92,6 +92,8 @@ impl Session<'_> {
             }
             "docs_list" => self.rest("GET", "/api/v1/docs".into(), args).await?,
             "templates_list" => self.rest("GET", "/api/v1/templates".into(), args).await?,
+            "list_folders" => self.rest("GET", "/api/v1/folders".into(), args).await?,
+            "get_backlinks" => get("/backlinks").await?,
             "teams_list" => self.rest("GET", "/api/v1/teams".into(), args).await?,
             "users_search" => {
                 let user =

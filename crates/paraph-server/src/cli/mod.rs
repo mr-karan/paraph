@@ -1,5 +1,6 @@
 mod backup;
 mod export_all;
+pub mod git_sync;
 pub mod mcp;
 
 use std::fs::{self, File, OpenOptions};

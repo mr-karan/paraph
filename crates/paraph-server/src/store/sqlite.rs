@@ -3,6 +3,8 @@ mod attachments;
 mod comments;
 mod versions;
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -18,6 +20,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::error::ServerError;
+use crate::store::links::LinkIndex as _;
 use crate::store::versions::{
     history_error, BlockAuthor, CompactionVersion, VersionAuthor, VersionSummary,
 };
@@ -27,10 +30,10 @@ use crate::store::{
     normalize_tags, now_rfc3339_utc, parse_db_role, parse_rfc3339_utc, role_to_db_str,
     title_from_slug, validate_slug, validate_title, AuditLogEntry, AuditLogPage, AuditLogQuery,
     CompactionInput, CreateDocInput, CreateShareLinkInput, DocListPage, DocListQuery,
-    DocMemberRecord, DocRecord, DocStatusFilter, LoadedRoomState, NewAuditLog, PendingWalUpdate,
-    ReviewStatus, SessionUserRecord, ShareLinkGrantLookup, ShareLinkLookup, ShareLinkRecord,
-    TailUpdate, UserRecord, DEFAULT_OWNER_COLOR_INDEX, DEFAULT_OWNER_EMAIL, DEFAULT_OWNER_ID,
-    DEFAULT_OWNER_NAME,
+    DocMemberRecord, DocRecord, DocStatusFilter, FolderFilter, LoadedRoomState, NewAuditLog,
+    PendingWalUpdate, ReviewStatus, SessionUserRecord, ShareLinkGrantLookup, ShareLinkLookup,
+    ShareLinkRecord, TailUpdate, UserRecord, DEFAULT_OWNER_COLOR_INDEX, DEFAULT_OWNER_EMAIL,
+    DEFAULT_OWNER_ID, DEFAULT_OWNER_NAME,
 };
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/sqlite");
@@ -39,6 +42,8 @@ static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/s
 pub struct SqliteStore {
     pub(crate) write_pool: SqlitePool,
     pub(crate) read_pool: SqlitePool,
+    /// Advisory lock file shared by `paraph serve` and `paraph git-sync`; `None` in memory.
+    pub(crate) lock_path: Option<PathBuf>,
 }
 
 impl SqliteStore {
@@ -54,9 +59,8 @@ impl SqliteStore {
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
 
-        let is_memory = url == "sqlite::memory:"
-            || url.contains(":memory:")
-            || url.to_ascii_lowercase().contains("mode=memory");
+        let is_memory = is_memory_sqlite(url);
+        let db_path = opts.get_filename().to_owned();
 
         let (write_pool, read_pool) = if is_memory {
             let pool = SqlitePoolOptions::new()
@@ -82,13 +86,7 @@ impl SqliteStore {
                     message: e.to_string(),
                 })?;
 
-            SQLITE_MIGRATOR
-                .run(&write_pool)
-                .await
-                .map_err(|source| ServerError::DbMigrate {
-                    backend: "sqlite",
-                    source,
-                })?;
+            Self::migrate(&write_pool).await?;
 
             let read_pool = SqlitePoolOptions::new()
                 .max_connections(8)
@@ -103,21 +101,93 @@ impl SqliteStore {
         };
 
         if is_memory {
-            SQLITE_MIGRATOR
-                .run(&write_pool)
-                .await
-                .map_err(|source| ServerError::DbMigrate {
-                    backend: "sqlite",
-                    source,
-                })?;
+            Self::migrate(&write_pool).await?;
         }
 
         let store = Self {
             write_pool,
             read_pool,
+            // Resolved after connecting, when the file exists, so every alias shares one lock.
+            lock_path: (!is_memory).then(|| lock_path_for(&db_path)),
         };
         store.seed_default_owner().await?;
         Ok(store)
+    }
+
+    /// Opens an existing database without creating it, migrating it, or seeding it.
+    pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        let connect_error = |message: String| ServerError::DbConnect {
+            backend: "sqlite",
+            message,
+        };
+        let opts = SqliteConnectOptions::from_str(url)
+            .map_err(|e| connect_error(e.to_string()))?
+            .read_only(true)
+            .create_if_missing(false)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        if is_memory_sqlite(url) || !opts.get_filename().is_file() {
+            return Err(connect_error(format!(
+                "database {} does not exist. A dry run never creates one; check db.url",
+                opts.get_filename().display()
+            )));
+        }
+        // Probe the canonical database's WAL sidecar (never an alias sidecar beside a symlink)
+        // so closed databases stay immutable without creating -wal or -shm files on disk.
+        let raw_path = opts.get_filename().to_path_buf();
+        let canonical = fs::canonicalize(&raw_path).unwrap_or_else(|_| raw_path.clone());
+        let mut canonical_wal = canonical.as_os_str().to_owned();
+        canonical_wal.push("-wal");
+        let opts = opts
+            .filename(&canonical)
+            .immutable(!Path::new(&canonical_wal).exists());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect_with(opts)
+            .await
+            .map_err(|e| connect_error(e.to_string()))?;
+        Ok(Self {
+            write_pool: pool.clone(),
+            read_pool: pool,
+            lock_path: None,
+        })
+    }
+
+    /// Runs migrations, then indexes existing documents' links once. The index and its marker
+    /// commit together, so an interrupted backfill reruns on the next start.
+    async fn migrate(pool: &SqlitePool) -> Result<(), ServerError> {
+        let query_error = |source| ServerError::DbQuery {
+            context: "backfill document links",
+            source,
+        };
+        SQLITE_MIGRATOR
+            .run(pool)
+            .await
+            .map_err(|source| ServerError::DbMigrate {
+                backend: "sqlite",
+                source,
+            })?;
+        let mut tx = pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(query_error)?;
+        let done: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM backfill_markers WHERE name = ?1)")
+                .bind(super::links::BACKFILL)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(query_error)?;
+        if !done {
+            tx.rebuild_links().await?;
+            sqlx::query("INSERT INTO backfill_markers (name, completed_at) VALUES (?1, ?2)")
+                .bind(super::links::BACKFILL)
+                .bind(now_rfc3339_utc())
+                .execute(&mut *tx)
+                .await
+                .map_err(query_error)?;
+        }
+        tx.commit().await.map_err(query_error)
     }
 
     async fn seed_default_owner(&self) -> Result<(), ServerError> {
@@ -733,15 +803,19 @@ impl SqliteStore {
     // ---- Documents ----
 
     pub async fn create_doc(&self, input: CreateDocInput) -> Result<DocRecord, ServerError> {
-        self.create_doc_with_snapshot(input, build_initial_doc_snapshot(None, usize::MAX)?)
-            .await
+        self.create_doc_with_snapshot(
+            Uuid::now_v7(),
+            input,
+            build_initial_doc_snapshot(None, usize::MAX)?,
+        )
+        .await
     }
     pub(crate) async fn create_doc_with_snapshot(
         &self,
+        id: Uuid,
         input: CreateDocInput,
         initial: super::InitialDocSnapshot,
     ) -> Result<DocRecord, ServerError> {
-        let id = Uuid::now_v7();
         let title = match input.title {
             Some(raw) => validate_title(&raw)?,
             None => "Untitled".to_owned(),
@@ -779,8 +853,8 @@ impl SqliteStore {
         }
 
         let insert_res = sqlx::query(
-            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at, team_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+            "INSERT INTO docs (id, slug, title, owner_id, tags, content_md, created_at, updated_at, team_id, folder_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
         )
         .bind(&id_str)
         .bind(&slug)
@@ -790,6 +864,7 @@ impl SqliteStore {
         .bind(&initial.content_md)
         .bind(&now)
         .bind(input.team_id.map(|id| id.to_string()))
+        .bind(input.folder_id.map(|id| id.to_string()))
         .execute(&mut *tx)
         .await;
 
@@ -825,6 +900,7 @@ impl SqliteStore {
             context: "create_doc insert doc_snapshots",
             source,
         })?;
+        super::links::refresh_sqlite(&mut tx, id, &initial.content_md).await?;
 
         tx.commit().await.map_err(|source| ServerError::DbQuery {
             context: "create_doc commit",
@@ -848,7 +924,7 @@ impl SqliteStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id
              FROM docs d
              JOIN users u ON u.id = d.owner_id
              WHERE d.id = ?1",
@@ -870,7 +946,7 @@ impl SqliteStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id
              FROM docs d
              JOIN users u ON u.id = d.owner_id
              WHERE d.slug = ?1",
@@ -902,6 +978,7 @@ impl SqliteStore {
                 tags: Vec::new(),
                 slug: Some(clean_slug.clone()),
                 owner_id: None,
+                folder_id: None,
             })
             .await;
 
@@ -985,7 +1062,7 @@ impl SqliteStore {
                     d.open_suggestions_count, d.open_comments_count, d.content_md,
                     d.team_id, (SELECT slug FROM teams WHERE id=d.team_id) AS team_slug,
                     (SELECT name FROM teams WHERE id=d.team_id) AS team_name, d.owner_id, u.display_name AS owner_name, u.color_index AS owner_color_index,
-                    d.created_at, d.updated_at, d.trashed_at, ",
+                    d.created_at, d.updated_at, d.trashed_at, d.folder_id, ",
         );
         if user_id_str.is_some() {
             list_qb
@@ -1088,10 +1165,14 @@ impl SqliteStore {
     pub(crate) async fn update_doc_meta(
         &self,
         id: Uuid,
-        title: Option<String>,
-        tags: Option<Vec<String>>,
-        trashed: Option<bool>,
+        changes: super::DocMetaChanges,
     ) -> Result<(DocRecord, Option<bool>), ServerError> {
+        let super::DocMetaChanges {
+            title,
+            tags,
+            trashed,
+            folder,
+        } = changes;
         let next_title = title.as_deref().map(validate_title).transpose()?;
         let next_tags = tags.as_deref().map(normalize_tags).transpose()?;
         let next_tags_json = next_tags
@@ -1122,7 +1203,7 @@ impl SqliteStore {
                 .ok_or_else(|| ServerError::DocNotFound(id.to_string()))?;
         if was_trashed
             && trashed != Some(false)
-            && (trashed.is_none() || title.is_some() || tags.is_some())
+            && (trashed.is_none() || title.is_some() || tags.is_some() || folder.is_some())
         {
             return Err(ServerError::DocTrashed(id.to_string()));
         }
@@ -1131,6 +1212,7 @@ impl SqliteStore {
              SET title = COALESCE(?1, title),
                  tags = COALESCE(?2, tags),
                  trashed_at = CASE WHEN ?5 IS NULL THEN trashed_at WHEN ?5 THEN COALESCE(trashed_at,?3) ELSE NULL END,
+                 folder_id = CASE WHEN ?6 THEN ?7 ELSE folder_id END,
                  updated_at = ?3
              WHERE id = ?4",
         )
@@ -1139,6 +1221,8 @@ impl SqliteStore {
         .bind(&now)
         .bind(id.to_string())
         .bind(trashed)
+        .bind(folder.is_some())
+        .bind(folder.flatten().map(|id| id.to_string()))
         .execute(&mut *tx)
         .await.map_err(db_error)?;
         let doc = Self::read_doc_by_id(&mut *tx, id)
@@ -2186,6 +2270,9 @@ impl SqliteStore {
             context: "append_updates update docs",
             source,
         })?;
+        if let Some(markdown) = content_md {
+            super::links::refresh_sqlite(&mut tx, doc_id, markdown).await?;
+        }
 
         tx.commit().await.map_err(|source| ServerError::DbQuery {
             context: "append_updates commit",
@@ -2283,6 +2370,9 @@ impl SqliteStore {
             context: "compact_room_snapshot update docs",
             source,
         })?;
+        if let Some(markdown) = input.content_md.as_deref() {
+            super::links::refresh_sqlite(&mut tx, input.doc_id, markdown).await?;
+        }
 
         let created = match version {
             Some(CompactionVersion::Auto(version)) => {
@@ -2336,6 +2426,75 @@ impl SqliteStore {
     }
 }
 
+fn lock_path_for(db: &Path) -> PathBuf {
+    let resolved = fs::canonicalize(db)
+        .ok()
+        .or_else(|| {
+            let parent = db.parent().filter(|p| !p.as_os_str().is_empty());
+            Some(
+                fs::canonicalize(parent.unwrap_or(Path::new(".")))
+                    .ok()?
+                    .join(db.file_name()?),
+            )
+        })
+        .unwrap_or_else(|| db.to_path_buf());
+    let mut path = resolved.into_os_string();
+    path.push(".paraph.lock");
+    PathBuf::from(path)
+}
+
+fn decode_query_component(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn is_memory_sqlite(url: &str) -> bool {
+    let body = url
+        .trim_start_matches("sqlite://")
+        .trim_start_matches("sqlite:");
+    let (database, params) = body.split_once('?').unwrap_or((body, ""));
+    if database == ":memory:" || database == "file::memory:" {
+        return true;
+    }
+    params.split('&').any(|pair| {
+        pair.split_once('=').is_some_and(|(key, value)| {
+            decode_query_component(key) == "mode" && decode_query_component(value) == "memory"
+        })
+    })
+}
+
 fn append_sqlite_filters<'a>(
     qb: &mut QueryBuilder<'a, Sqlite>,
     query: &DocListQuery,
@@ -2377,6 +2536,21 @@ fn append_sqlite_filters<'a>(
     if let Some(review_status) = query.status.review_status_filter() {
         qb.push(" AND d.review_status = ");
         qb.push_bind(review_status);
+    }
+
+    match query.folder {
+        FolderFilter::Any => {}
+        FolderFilter::Unfiled => {
+            qb.push(" AND d.folder_id IS NULL ");
+        }
+        FolderFilter::In(folder) => {
+            qb.push(" AND d.folder_id = ").push_bind(folder.to_string());
+        }
+        FolderFilter::Within(folder) => {
+            qb.push(" AND d.folder_id IN (WITH RECURSIVE sub(id, depth) AS (SELECT ")
+                .push_bind(folder.to_string())
+                .push(", 1 UNION ALL SELECT f.id, sub.depth + 1 FROM folders f JOIN sub ON f.parent_id = sub.id WHERE sub.depth < 64) SELECT id FROM sub) ");
+        }
     }
 
     if let Some(tag_val) = tag {
@@ -2573,6 +2747,14 @@ fn row_to_doc_record(row: SqliteRow) -> Result<DocRecord, ServerError> {
                 context: "decode trashed_at",
                 source,
             })?,
+        folder_id: row
+            .try_get::<Option<String>, _>("folder_id")
+            .map_err(|source| ServerError::DbQuery {
+                context: "decode folder_id",
+                source,
+            })?
+            .map(|s| parse_uuid_str(&s, "folder id"))
+            .transpose()?,
     })
 }
 
@@ -2969,5 +3151,29 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
     match err {
         sqlx::Error::Database(db_err) => db_err.is_unique_violation(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_detection_uses_parsed_options_and_query() {
+        for url in [
+            "sqlite::memory:",
+            "sqlite://:memory:",
+            "sqlite://?mode=memory&cache=shared",
+            "sqlite://?mode=%6demory&cache=shared",
+            "sqlite:file:memdb?mode=memory&cache=shared",
+        ] {
+            assert!(is_memory_sqlite(url), "{url}");
+        }
+        for url in [
+            "sqlite:///tmp/foo-mode=memory.db?mode=rwc",
+            "sqlite:///tmp/notes:memory:.db",
+        ] {
+            assert!(!is_memory_sqlite(url), "{url}");
+        }
     }
 }

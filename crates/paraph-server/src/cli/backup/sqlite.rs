@@ -16,7 +16,7 @@ pub(super) async fn dump(
     out: &mut impl Write,
 ) -> ArchiveResult<u64> {
     let columns = columns(tx, table).await?;
-    let query = format!("SELECT * FROM {} ORDER BY {}", table.name, table.key);
+    let query = format!("SELECT * FROM {} t ORDER BY {}", table.name, table.key);
     let mut rows = sqlx::query(&query).fetch(tx);
     let mut count = 0;
     while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx))
