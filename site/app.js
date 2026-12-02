@@ -2,268 +2,251 @@
   "use strict";
 
   const THEME_STORAGE_KEY = "paraph-site-theme";
+  const reducedMotion =
+    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const proposalState = {
-    "agent-wal": "open",
-    "human-attest": "open",
-  };
+  // Each proposal is "absent" (not yet proposed), "open", "accepted" or "rejected".
+  const INITIAL_PROPOSALS = { wal: "open", attest: "open", acl: "absent" };
 
-  let activeMode = "proof";
-  let activeMcpTab = "http";
-
-  const MCP_SNIPPETS = {
-    http: {
-      caption:
-        "Connects over Streamable HTTP using a suggest-capped Bearer token created in Paraph settings.",
-      code: [
-        "{",
-        '  "mcpServers": {',
-        '    "paraph": {',
-        '      "type": "http",',
-        '      "url": "https://docs.example.com/mcp",',
-        '      "headers": {',
-        '        "Authorization": "Bearer ${PARAPH_TOKEN}"',
-        "      }",
-        "    }",
-        "  }",
-        "}",
-      ].join("\n"),
+  const PROPOSAL_TEXT = {
+    wal: {
+      kind: "agent",
+      oldText: "flush every 500 ms",
+      newText: "flush every 250 ms or at 64 KiB",
     },
-    stdio: {
-      caption:
-        "Bridges local desktop assistants over stdin and stdout using the same paraph binary.",
-      code: [
-        "{",
-        '  "mcpServers": {',
-        '    "paraph": {',
-        '      "command": "paraph",',
-        '      "args": ["mcp"],',
-        '      "env": {',
-        '        "PARAPH_URL": "https://docs.example.com",',
-        '        "PARAPH_TOKEN": "${PARAPH_TOKEN}"',
-        "      }",
-        "    }",
-        "  }",
-        "}",
-      ].join("\n"),
+    attest: {
+      kind: "human",
+      newText: "Sign-off attestations survive compaction.",
     },
-    curl: {
-      caption:
-        "Sends Streamable HTTP JSON-RPC requests directly to POST /mcp with MCP-Protocol-Version 2025-03-26.",
-      code: [
-        "curl -fsS 'https://docs.example.com/mcp' \\",
-        '  -H "Authorization: Bearer ${PARAPH_TOKEN}" \\',
-        "  -H 'Accept: application/json, text/event-stream' \\",
-        "  -H 'Content-Type: application/json' \\",
-        "  -H 'MCP-Protocol-Version: 2025-03-26' \\",
-        "  --data '{",
-        '    "jsonrpc": "2.0",',
-        '    "id": 1,',
-        '    "method": "initialize",',
-        '    "params": {',
-        '      "protocolVersion": "2025-03-26",',
-        '      "capabilities": {},',
-        '      "clientInfo": { "name": "curl", "version": "1.0" }',
-        "    }",
-        "  }'",
-        "",
-        "curl -fsS 'https://docs.example.com/mcp' \\",
-        '  -H "Authorization: Bearer ${PARAPH_TOKEN}" \\',
-        "  -H 'Accept: application/json, text/event-stream' \\",
-        "  -H 'Content-Type: application/json' \\",
-        "  -H 'MCP-Protocol-Version: 2025-03-26' \\",
-        '  --data \'{"jsonrpc":"2.0","id":2,"method":"tools/list"}\'',
-      ].join("\n"),
+    acl: {
+      kind: "agent",
+      oldText: "any workspace member",
+      newText: "members of this document",
     },
   };
 
-  function initHeaderScroll() {
-    const header = document.getElementById("site-header");
-    if (!header) return;
+  const DOC_ID = "01938f2c-7d1e-7a40-9b6e-3c5d2f81a0b4";
 
-    function sync() {
-      header.classList.toggle("is-scrolled", window.scrollY > 12);
+  // SHA-256 hex of the Loro frontiers, as returned by doc_read and every write tool.
+  const HASH_BEFORE = "36db25be89af49707baf9a7ae03bce0802c63e6f2e8527c0396fc3401b56ca88";
+  const HASH_AFTER = "3e00d1cc6e08b84efb3788897cdbbda4fe14c3600889e9ed100dcd20c79521e5";
+
+  const AGENT_STEPS = 4;
+
+  // Mirrors mcp/tools.rs: doc_read returns the hash an edit must quote, and the
+  // MCP layer strips suggestionId from write responses. Each step reads live state
+  // when it runs, so its counts match the document at that moment.
+  function agentStep(index) {
+    const docId = '"docId":"' + DOC_ID + '"';
+    switch (index) {
+      case 0:
+        return { dir: "out", text: "tools/call doc_read {" + docId + ',"mode":"critic"}' };
+      case 1:
+        return {
+          dir: "in",
+          text:
+            "{" + docId + ',"title":"RFC-014: Snapshot compaction",' +
+            '"markdown":"## Compaction policy\\n\\n…","frontiersHash":"' + HASH_BEFORE + '",' +
+            '"openSuggestionsCount":' + openCount() + "}",
+        };
+      case 2:
+        return {
+          dir: "out",
+          text:
+            "tools/call doc_patch_section {" + docId + "," +
+            '"oldText":"any workspace member","newText":"members of this document",' +
+            '"mode":"suggest","expectedFrontiersHash":"' + HASH_BEFORE + '"}',
+        };
+      default:
+        return {
+          dir: "in",
+          text: "{" + docId + ',"frontiersHash":"' + HASH_AFTER + '","openSuggestionsCount":' + openCount() + "}",
+        };
     }
+  }
 
+  const state = {
+    proposals: Object.assign({}, INITIAL_PROPOSALS),
+    threadOpen: false,
+    agent: "idle", // idle, running, done
+    trace: [],
+  };
+  let agentTimers = [];
+  let arrivalCleanups = [];
+  let lastSignoff = "";
+
+  const $ = function (selector, root) {
+    return (root || document).querySelector(selector);
+  };
+  const $$ = function (selector, root) {
+    return Array.from((root || document).querySelectorAll(selector));
+  };
+
+  /* Header and theme */
+
+  function initHeader() {
+    const header = $("#site-header");
+    function sync() {
+      header.classList.toggle("is-scrolled", window.scrollY > 8);
+    }
     sync();
     window.addEventListener("scroll", sync, { passive: true });
   }
 
-  function initThemeToggle() {
-    const toggle = document.getElementById("theme-toggle");
-    const label = document.getElementById("theme-toggle-label");
-    if (!toggle || !label) return;
+  function initTheme() {
+    const toggle = $("#theme-toggle");
+    const root = document.documentElement;
 
-    function applyTheme(theme, persist) {
-      document.documentElement.setAttribute("data-theme", theme);
-      const isDark = theme === "dark";
-      toggle.setAttribute("aria-pressed", String(isDark));
-      toggle.setAttribute(
-        "aria-label",
-        isDark ? "Switch to light theme" : "Switch to dark theme"
-      );
-      label.textContent = isDark ? "Light" : "Dark";
+    function apply(theme, persist) {
+      root.setAttribute("data-theme", theme);
+      const dark = theme === "dark";
+      toggle.setAttribute("aria-pressed", String(dark));
+      toggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
       if (persist) {
         try {
           localStorage.setItem(THEME_STORAGE_KEY, theme);
-        } catch (_) {}
+        } catch (_) {
+          // Private windows can refuse storage; the toggle still works for this visit.
+        }
       }
     }
 
-    const current =
-      document.documentElement.getAttribute("data-theme") === "dark"
-        ? "dark"
-        : "light";
-    applyTheme(current, false);
-
+    apply(root.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
     toggle.addEventListener("click", function () {
-      const next =
-        document.documentElement.getAttribute("data-theme") === "dark"
-          ? "light"
-          : "dark";
-      applyTheme(next, true);
+      apply(root.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
     });
   }
 
-  function appendSpan(parent, className, text) {
-    const span = document.createElement("span");
-    if (className) span.className = className;
-    span.textContent = text;
-    parent.appendChild(span);
+  /* Tabs: one implementation for the workbench, MCP and install switchers. */
+
+  function initTabs(tablist) {
+    const tabs = $$('[role="tab"]', tablist);
+
+    function select(tab, focus) {
+      tabs.forEach(function (t) {
+        const on = t === tab;
+        t.classList.toggle("is-active", on);
+        t.setAttribute("aria-selected", String(on));
+        t.setAttribute("tabindex", on ? "0" : "-1");
+        const panel = document.getElementById(t.getAttribute("aria-controls"));
+        if (panel) {
+          panel.hidden = !on;
+          if (panel.id === "wb-panel-proof" && !on) clearArrivalAnimations();
+        }
+      });
+      if (focus) tab.focus();
+    }
+
+    tabs.forEach(function (tab, index) {
+      tab.addEventListener("click", function () {
+        select(tab, false);
+      });
+      tab.addEventListener("keydown", function (event) {
+        // Array.at wraps negative positions, so ArrowLeft on the first tab lands on the last.
+        const targets = {
+          ArrowRight: (index + 1) % tabs.length,
+          ArrowLeft: index + -1,
+          Home: 0,
+          End: -1,
+        };
+        if (!(event.key in targets)) return;
+        event.preventDefault();
+        select(tabs.at(targets[event.key]), true);
+      });
+    });
   }
 
-  function buildMarkdownLines() {
-    const container = document.getElementById("wb-markdown-lines");
-    if (!container) return;
+  /* Workbench */
 
-    const lines = [
-      {
-        gutter: "",
-        gutterClass: "",
-        segments: [
-          { cls: "md-heading", text: "# RFC-014: Snapshot compaction" },
-        ],
-      },
-      { gutter: "", gutterClass: "", segments: [{ cls: "", text: "" }] },
-      {
-        gutter: "",
-        gutterClass: "",
-        segments: [
-          { cls: "md-heading", text: "## Snapshot compaction policy" },
-        ],
-      },
-      { gutter: "", gutterClass: "", segments: [{ cls: "", text: "" }] },
-    ];
+  function openCount() {
+    return Object.keys(state.proposals).filter(function (id) {
+      return state.proposals[id] === "open";
+    }).length;
+  }
 
-    const p1Segments = [
-      { cls: "", text: "Active document rooms buffer CRDT operations in memory and " },
-    ];
-    if (proposalState["agent-wal"] === "open") {
-      p1Segments.push({
-        cls: "md-critic-del",
-        text: "{--flush WAL updates every 500 milliseconds--}",
-      });
-      p1Segments.push({
-        cls: "md-critic-ins-agent",
-        text: "{++flush WAL updates every 250 milliseconds or at 64 KiB++}",
-      });
-    } else if (proposalState["agent-wal"] === "accepted") {
-      p1Segments.push({
-        cls: "",
-        text: "flush WAL updates every 250 milliseconds or at 64 KiB",
-      });
-    } else {
-      p1Segments.push({
-        cls: "",
-        text: "flush WAL updates every 500 milliseconds",
-      });
+  // Reviewers approved v4 as the full projection, with the wal and attest redlines open
+  // and no agent redline. check_approval_staleness compares that projection with the
+  // live one, so accepting or rejecting a v4 redline, or adding a new one, outdates v4
+  // until it is undone. store/approvals.rs reports open suggestions as in review first;
+  // with none open, both v4 redlines are resolved, so v4 is always outdated.
+  function signoff() {
+    const p = state.proposals;
+    const matchesV4 =
+      p.wal === "open" && p.attest === "open" && (p.acl === "absent" || p.acl === "rejected");
+    if (openCount() > 0) {
+      return { cls: "is-review", text: matchesV4 ? "In review · v4 approved" : "In review · edited after v4" };
     }
-    p1Segments.push({
-      cls: "",
-      text: " before writing to SQLite WAL or PostgreSQL 15+.",
-    });
+    return { cls: "is-stale", text: "Stale: edited after v4" };
+  }
 
-    lines.push({
-      gutter: proposalState["agent-wal"] === "open" ? "±" : "¶",
-      gutterClass:
-        proposalState["agent-wal"] === "open"
-          ? "md-gutter-agent"
-          : "md-gutter-comment",
-      segments: p1Segments,
-    });
+  function isPristine() {
+    return (
+      state.agent === "idle" &&
+      !state.threadOpen &&
+      Object.keys(INITIAL_PROPOSALS).every(function (id) {
+        return state.proposals[id] === INITIAL_PROPOSALS[id];
+      })
+    );
+  }
 
-    lines.push({
-      gutter: "",
-      gutterClass: "",
-      segments: [{ cls: "", text: "" }],
-    });
+  function seg(cls, text) {
+    return { cls: cls, text: text };
+  }
 
-    const p2Segments = [
-      {
-        cls: "",
-        text: "Once a room reaches 200 persisted WAL updates, Paraph triggers a rolling shallow snapshot",
-      },
-    ];
-    if (proposalState["human-attest"] === "open") {
-      p2Segments.push({ cls: "", text: " " });
-      p2Segments.push({
-        cls: "md-critic-ins-human",
-        text: "{++and preserves prior version attestations across compaction++}",
-      });
-    } else if (proposalState["human-attest"] === "accepted") {
-      p2Segments.push({
-        cls: "",
-        text: " and preserves prior version attestations across compaction",
-      });
+  // Mirrors paraph-core's CriticMarkup projection: {~~old~>new~~}, {++new++},
+  // and {==anchor==}{>>author: note<<} for comment threads.
+  function proposalSegments(id) {
+    const status = state.proposals[id];
+    const t = PROPOSAL_TEXT[id];
+    const cls = "md-critic-" + t.kind;
+    if (status === "open") {
+      return [seg(cls, t.oldText ? "{~~" + t.oldText + "~>" + t.newText + "~~}" : "{++" + t.newText + "++}")];
     }
-    p2Segments.push({
-      cls: "",
-      text: " so readers never replay full edit histories on reconnect.",
-    });
+    if (status === "accepted") return [seg("", t.newText)];
+    return t.oldText ? [seg("", t.oldText)] : [];
+  }
 
-    lines.push({
-      gutter: proposalState["human-attest"] === "open" ? "+" : "",
-      gutterClass:
-        proposalState["human-attest"] === "open" ? "md-gutter-human" : "",
-      segments: p2Segments,
-    });
+  function markdownLines() {
+    const p = state.proposals;
+    const blank = { segments: [] };
 
-    lines.push({
-      gutter: "",
-      gutterClass: "",
-      segments: [{ cls: "", text: "" }],
-    });
+    const para1 = [seg("", "Active rooms buffer CRDT updates in memory and ")]
+      .concat(proposalSegments("wal"))
+      .concat([
+        seg("", " before writing to "),
+        seg("md-critic-comment", "{==SQLite WAL or PostgreSQL==}{>>Priya Nair: @platform Ran the compaction path on both backends. No replay on reconnect.<<}"),
+        seg("", "."),
+      ]);
 
-    lines.push({
-      gutter: "",
-      gutterClass: "",
-      segments: [
-        {
-          cls: "",
-          text: "Idle rooms unload after five minutes and rehydrate cleanly on the next WebSocket join.",
-        },
-      ],
-    });
+    const attest = proposalSegments("attest");
+    const para2 = [
+      seg("", "After 200 persisted updates, Paraph compacts the room, switching to a shallow snapshot once it is idle and above 10 MiB."),
+    ].concat(attest.length ? [seg("", " ")].concat(attest) : []);
 
-    lines.push({
-      gutter: "",
-      gutterClass: "",
-      segments: [{ cls: "", text: "" }],
-    });
+    const para3 = [seg("", "Compacted snapshots are readable by ")]
+      .concat(p.acl === "absent" ? [seg("", PROPOSAL_TEXT.acl.oldText)] : proposalSegments("acl"))
+      .concat([seg("", ".")]);
 
-    lines.push({
-      gutter: "¶",
-      gutterClass: "md-gutter-comment",
-      segments: [
-        {
-          cls: "md-comment-note",
-          text: "<!-- Anchor: SQLite WAL or PostgreSQL 15+ (Priya Nair, @platform-eng) -->",
-        },
-      ],
-    });
+    function marker(id) {
+      if (p[id] !== "open") return {};
+      const kind = PROPOSAL_TEXT[id].kind;
+      return { gutter: PROPOSAL_TEXT[id].oldText ? "±" : "+", gutterClass: "md-gutter-" + kind };
+    }
 
+    return [
+      { segments: [seg("md-heading", "## Compaction policy")] },
+      blank,
+      Object.assign({ gutter: "¶", gutterClass: "md-gutter-comment" }, marker("wal"), { segments: para1 }),
+      blank,
+      Object.assign(marker("attest"), { segments: para2 }),
+      blank,
+      Object.assign(marker("acl"), { segments: para3 }),
+    ];
+  }
+
+  function renderMarkdown() {
     const fragment = document.createDocumentFragment();
-    lines.forEach(function (line, index) {
+    markdownLines().forEach(function (line, index) {
       const row = document.createElement("div");
       row.className = "md-line";
 
@@ -272,241 +255,243 @@
       num.textContent = String(index + 1);
 
       const gutter = document.createElement("span");
-      gutter.className = line.gutterClass
-        ? "md-gutter " + line.gutterClass
-        : "md-gutter";
-      gutter.textContent = line.gutter;
+      gutter.className = "md-gutter" + (line.gutterClass ? " " + line.gutterClass : "");
+      gutter.textContent = line.gutter || "";
 
       const code = document.createElement("span");
       code.className = "md-code";
-      line.segments.forEach(function (seg) {
-        appendSpan(code, seg.cls, seg.text);
+      line.segments.forEach(function (s) {
+        const span = document.createElement("span");
+        if (s.cls) span.className = s.cls;
+        span.textContent = s.text;
+        code.appendChild(span);
       });
 
-      row.appendChild(num);
-      row.appendChild(gutter);
-      row.appendChild(code);
+      row.append(num, gutter, code);
       fragment.appendChild(row);
     });
-
-    container.replaceChildren(fragment);
+    $("#wb-markdown-lines").replaceChildren(fragment);
   }
 
   function renderWorkbench() {
-    let openCount = 0;
+    Object.keys(state.proposals).forEach(function (id) {
+      const status = state.proposals[id];
 
-    Object.keys(proposalState).forEach(function (id) {
-      const status = proposalState[id];
-      if (status === "open") openCount += 1;
-
-      const inlineEl = document.querySelector(
-        '.redline[data-proposal="' + id + '"]'
-      );
-      if (inlineEl) {
-        inlineEl.classList.toggle("is-accepted", status === "accepted");
-        inlineEl.classList.toggle("is-rejected", status === "rejected");
-      }
-
-      const actionsEl = document.querySelector('[data-actions="' + id + '"]');
-      const resolvedEl = document.querySelector('[data-resolved="' + id + '"]');
-      const resolvedText = document.querySelector(
-        '[data-resolved-text="' + id + '"]'
-      );
-
-      if (actionsEl && resolvedEl && resolvedText) {
-        const isOpen = status === "open";
-        actionsEl.hidden = !isOpen;
-        resolvedEl.hidden = isOpen;
-        resolvedText.classList.toggle("is-accepted", status === "accepted");
-        resolvedText.classList.toggle("is-rejected", status === "rejected");
-        if (status === "accepted") {
-          resolvedText.textContent = "Accepted into baseline";
-        } else if (status === "rejected") {
-          resolvedText.textContent = "Rejected";
-        } else {
-          resolvedText.textContent = "";
-        }
-      }
-    });
-
-    const statusEl = document.getElementById("wb-status");
-    if (statusEl) {
-      if (openCount === 0) {
-        statusEl.textContent = "All suggestions resolved";
-      } else if (openCount === 1) {
-        statusEl.textContent = "1 open suggestion";
+      const inline = $('.redline[data-proposal="' + id + '"]');
+      inline.classList.toggle("is-accepted", status === "accepted");
+      inline.classList.toggle("is-rejected", status === "rejected");
+      inline.classList.toggle("is-absent", status === "absent");
+      if (status === "absent") {
+        inline.removeAttribute("tabindex");
       } else {
-        statusEl.textContent = openCount + " open suggestions";
+        inline.setAttribute("tabindex", "0");
       }
-    }
 
-    const resetBtn = document.getElementById("wb-reset");
-    if (resetBtn) {
-      resetBtn.disabled = openCount === Object.keys(proposalState).length;
-    }
-
-    const proofPanel = document.getElementById("wb-panel-proof");
-    const mdPanel = document.getElementById("wb-panel-markdown");
-    if (proofPanel && mdPanel) {
-      proofPanel.hidden = activeMode !== "proof";
-      mdPanel.hidden = activeMode !== "markdown";
-    }
-
-    document.querySelectorAll("[data-wb-mode]").forEach(function (btn) {
-      const selected = btn.getAttribute("data-wb-mode") === activeMode;
-      btn.classList.toggle("is-active", selected);
-      btn.setAttribute("aria-selected", String(selected));
-      btn.setAttribute("tabindex", selected ? "0" : "-1");
+      const card = $('[data-card="' + id + '"]');
+      card.hidden = status === "absent";
+      $('[data-actions="' + id + '"]', card).hidden = status !== "open";
+      $('[data-resolved="' + id + '"]', card).hidden = status === "open" || status === "absent";
+      const label = $('[data-resolved-text="' + id + '"]', card);
+      label.classList.toggle("is-accepted", status === "accepted");
+      label.classList.toggle("is-rejected", status === "rejected");
+      label.textContent =
+        status === "accepted" ? "Accepted" : status === "rejected" ? "Rejected" : "";
     });
 
-    buildMarkdownLines();
+    const open = openCount();
+    $("#wb-status").textContent =
+      open === 0 ? "All suggestions resolved" : open === 1 ? "1 open suggestion" : open + " open suggestions";
+
+    const status = signoff();
+    const pill = $("#signoff-pill");
+    ["is-review", "is-stale"].forEach(function (cls) {
+      pill.classList.toggle(cls, cls === status.cls);
+    });
+    $("#signoff-text").textContent = status.text;
+    if (lastSignoff && status.text !== lastSignoff && !reducedMotion) {
+      pill.classList.remove("is-flipping");
+      void pill.offsetWidth;
+      pill.classList.add("is-flipping");
+    }
+    lastSignoff = status.text;
+
+    // The agent quoted the hash it read, so proposals stay put until its edit lands.
+    $$("[data-action]").forEach(function (btn) {
+      btn.disabled = state.agent === "running";
+    });
+
+    const runBtn = $("#run-agent");
+    runBtn.disabled = state.agent !== "idle";
+    runBtn.classList.toggle("is-running", state.agent === "running");
+    $("#run-agent-label").textContent =
+      state.agent === "running" ? "Agent reviewing" : state.agent === "done" ? "Agent review added" : "Run MCP agent review";
+
+    renderTrace();
+
+    const toggle = $("#thread-toggle");
+    toggle.setAttribute("aria-expanded", String(state.threadOpen));
+    $("#thread-replies").hidden = !state.threadOpen;
+    $("#thread-toggle-label").textContent = state.threadOpen ? "Hide replies" : "2 replies";
+
+    $("#wb-reset").disabled = isPristine();
+
+    renderMarkdown();
   }
 
-  function bindTablistKeyboard(tabs, onSelect) {
-    const list = Array.from(tabs);
-    list.forEach(function (tab, index) {
-      tab.addEventListener("keydown", function (event) {
-        let nextIndex = -1;
-        if (event.key === "ArrowRight") {
-          nextIndex = (index + 1) % list.length;
-        } else if (event.key === "ArrowLeft") {
-          nextIndex = (index - 1 + list.length) % list.length;
-        } else if (event.key === "Home") {
-          nextIndex = 0;
-        } else if (event.key === "End") {
-          nextIndex = list.length - 1;
-        }
-        if (nextIndex === -1) return;
-        event.preventDefault();
-        const nextTab = list[nextIndex];
-        onSelect(nextTab);
-        nextTab.focus();
-      });
-    });
-  }
-
-  function setLinkedFocus(type, id, focused) {
-    if (type === "proposal") {
-      const inlineEl = document.querySelector(
-        '.redline[data-proposal="' + id + '"]'
-      );
-      const cardEl = document.querySelector(
-        '.margin-item[data-card="' + id + '"]'
-      );
-      if (inlineEl) inlineEl.classList.toggle("is-focused", focused);
-      if (cardEl) cardEl.classList.toggle("is-focused", focused);
-    } else if (type === "comment") {
-      const anchorEl = document.querySelector(
-        '.comment-anchor[data-comment="' + id + '"]'
-      );
-      const cardEl = document.querySelector(
-        '.margin-item[data-comment-card="' + id + '"]'
-      );
-      if (anchorEl) anchorEl.classList.toggle("is-focused", focused);
-      if (cardEl) cardEl.classList.toggle("is-focused", focused);
+  function renderTrace() {
+    const trace = $("#mcp-trace");
+    const list = $("#mcp-trace-lines");
+    trace.hidden = state.agent === "idle";
+    if (state.trace.length < list.children.length) {
+      list.replaceChildren();
+    }
+    for (let i = list.children.length; i < state.trace.length; i += 1) {
+      const step = state.trace[i];
+      const li = document.createElement("li");
+      li.className = "trace-line trace-" + step.dir;
+      const dir = document.createElement("span");
+      dir.className = "trace-dir";
+      dir.textContent = step.dir === "out" ? "→" : "←";
+      const body = document.createElement("span");
+      body.textContent = step.text;
+      li.append(dir, body);
+      list.appendChild(li);
     }
   }
 
-  function initWorkbench() {
-    const modeTabs = document.querySelectorAll("[data-wb-mode]");
-    function selectMode(btn) {
-      const mode = btn.getAttribute("data-wb-mode");
-      if (mode === "proof" || mode === "markdown") {
-        activeMode = mode;
-        renderWorkbench();
-      }
-    }
+  function clearAgentTimers() {
+    agentTimers.forEach(window.clearTimeout);
+    agentTimers = [];
+  }
 
-    modeTabs.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        selectMode(btn);
-      });
+  function clearArrivalAnimations() {
+    arrivalCleanups.forEach(function (cleanup) {
+      cleanup();
     });
-    bindTablistKeyboard(modeTabs, selectMode);
+    arrivalCleanups = [];
+    $('.redline[data-proposal="acl"]').classList.remove("is-new");
+    $('[data-card="acl"]').classList.remove("is-arriving");
+  }
 
-    document.querySelectorAll("[data-action]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const action = btn.getAttribute("data-action");
-        const target = btn.getAttribute("data-target");
-        if (!target || !(target in proposalState)) return;
-        if (action === "accept") {
-          proposalState[target] = "accepted";
-        } else if (action === "reject") {
-          proposalState[target] = "rejected";
-        } else if (action === "undo") {
-          proposalState[target] = "open";
-        }
-        renderWorkbench();
-      });
-    });
+  function runAgent() {
+    if (state.agent !== "idle") return;
+    clearArrivalAnimations();
+    state.agent = "running";
+    state.trace = [];
+    renderWorkbench();
 
-    const resetBtn = document.getElementById("wb-reset");
-    if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
-        Object.keys(proposalState).forEach(function (id) {
-          proposalState[id] = "open";
-        });
-        renderWorkbench();
-      });
-    }
-
-    Object.keys(proposalState).forEach(function (id) {
-      const inlineEl = document.querySelector(
-        '.redline[data-proposal="' + id + '"]'
+    const stepDelay = reducedMotion ? 0 : 420;
+    for (let index = 0; index < AGENT_STEPS; index += 1) {
+      agentTimers.push(
+        window.setTimeout(function () {
+          // The redline lands when the server answers doc_patch_section.
+          if (index === 3) {
+            state.proposals.acl = "open";
+            const inline = $('.redline[data-proposal="acl"]');
+            const card = $('[data-card="acl"]');
+            // Animate only when the proof is on screen: a hidden panel would start the
+            // animation late, when the visitor switches back. Drop the classes once played.
+            const arrivals = $("#wb-panel-proof").hidden ? [] : [[inline, "is-new"], [card, "is-arriving"]];
+            arrivals.forEach(function (pair) {
+              const el = pair[0];
+              const cls = pair[1];
+              function done() {
+                el.classList.remove(cls);
+                el.removeEventListener("animationend", done);
+                el.removeEventListener("animationcancel", done);
+              }
+              arrivalCleanups.push(done);
+              el.classList.add(cls);
+              el.addEventListener("animationend", done);
+              el.addEventListener("animationcancel", done);
+            });
+          }
+          state.trace.push(agentStep(index));
+          if (index + 1 === AGENT_STEPS) state.agent = "done";
+          renderWorkbench();
+        }, stepDelay * (index + 1))
       );
-      const cardEl = document.querySelector(
-        '.margin-item[data-card="' + id + '"]'
-      );
-      [inlineEl, cardEl].forEach(function (el) {
-        if (!el) return;
-        el.addEventListener("mouseenter", function () {
-          setLinkedFocus("proposal", id, true);
-        });
-        el.addEventListener("mouseleave", function () {
-          setLinkedFocus("proposal", id, false);
-        });
-        el.addEventListener("focusin", function () {
-          setLinkedFocus("proposal", id, true);
-        });
-        el.addEventListener("focusout", function () {
-          setLinkedFocus("proposal", id, false);
-        });
-      });
-    });
+    }
+  }
 
-    const commentAnchor = document.querySelector(
-      '.comment-anchor[data-comment="db-engine"]'
-    );
-    const commentCard = document.querySelector(
-      '.margin-item[data-comment-card="db-engine"]'
-    );
-    [commentAnchor, commentCard].forEach(function (el) {
-      if (!el) return;
-      el.addEventListener("mouseenter", function () {
-        setLinkedFocus("comment", "db-engine", true);
-      });
-      el.addEventListener("mouseleave", function () {
-        setLinkedFocus("comment", "db-engine", false);
-      });
-      el.addEventListener("focusin", function () {
-        setLinkedFocus("comment", "db-engine", true);
-      });
-      el.addEventListener("focusout", function () {
-        setLinkedFocus("comment", "db-engine", false);
-      });
-    });
-
+  function resetWorkbench() {
+    clearAgentTimers();
+    clearArrivalAnimations();
+    state.proposals = Object.assign({}, INITIAL_PROPOSALS);
+    state.agent = "idle";
+    state.trace = [];
+    state.threadOpen = false;
     renderWorkbench();
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).catch(function () {
-        return fallbackCopy(text);
+  function initLinkedFocus() {
+    const ids = Array.from(
+      new Set(
+        $$("[data-link]").map(function (el) {
+          return el.getAttribute("data-link");
+        })
+      )
+    );
+    ids.forEach(function (id) {
+      const group = $$('[data-link="' + id + '"]');
+      function set(on) {
+        group.forEach(function (el) {
+          el.classList.toggle("is-focused", on);
+        });
+      }
+      group.forEach(function (el) {
+        el.addEventListener("mouseenter", function () {
+          set(true);
+        });
+        el.addEventListener("mouseleave", function () {
+          set(false);
+        });
+        el.addEventListener("focusin", function () {
+          set(true);
+        });
+        el.addEventListener("focusout", function () {
+          set(false);
+        });
       });
-    }
-    return Promise.resolve(fallbackCopy(text));
+    });
   }
+
+  function initWorkbench() {
+    initTabs($('[data-tabs="workbench"]'));
+
+    $$("[data-action]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const target = btn.getAttribute("data-target");
+        const action = btn.getAttribute("data-action");
+        const next = { accept: "accepted", reject: "rejected", undo: "open" }[action];
+        if (!next || !(target in state.proposals) || state.proposals[target] === "absent") return;
+        state.proposals[target] = next;
+        renderWorkbench();
+        // The clicked button is now hidden; move focus to its replacement in the card.
+        const card = $('[data-card="' + target + '"]');
+        $(next === "open" ? ".action-accept" : ".action-undo", card).focus();
+      });
+    });
+
+    // Each button disables itself, so focus moves to the one that just became enabled.
+    $("#run-agent").addEventListener("click", function () {
+      runAgent();
+      $("#wb-reset").focus();
+    });
+    $("#wb-reset").addEventListener("click", function () {
+      resetWorkbench();
+      $("#run-agent").focus();
+    });
+    $("#thread-toggle").addEventListener("click", function () {
+      state.threadOpen = !state.threadOpen;
+      renderWorkbench();
+    });
+
+    initLinkedFocus();
+    renderWorkbench();
+  }
+
+  /* Copy buttons */
 
   function fallbackCopy(text) {
     const area = document.createElement("textarea");
@@ -516,90 +501,58 @@
     area.style.opacity = "0";
     document.body.appendChild(area);
     area.select();
-    try {
-      document.execCommand("copy");
-    } catch (_) {}
-    document.body.removeChild(area);
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
   }
 
-  function flashCopied(button, labelEl) {
-    button.classList.add("is-copied");
-    labelEl.textContent = "Copied";
-    window.clearTimeout(button._copyTimer);
-    button._copyTimer = window.setTimeout(function () {
-      button.classList.remove("is-copied");
-      labelEl.textContent = "Copy";
-    }, 1800);
-  }
-
-  function initMcpTabs() {
-    const codeEl = document.getElementById("mcp-code-content");
-    const captionEl = document.getElementById("mcp-code-caption");
-    const panelEl = document.getElementById("mcp-panel");
-    const copyBtn = document.getElementById("mcp-copy");
-    const copyLabel = document.getElementById("mcp-copy-label");
-    const mcpTabs = document.querySelectorAll("[data-mcp-tab]");
-    if (!codeEl || !captionEl) return;
-
-    function renderMcp() {
-      const entry = MCP_SNIPPETS[activeMcpTab] || MCP_SNIPPETS.http;
-      codeEl.textContent = entry.code;
-      captionEl.textContent = entry.caption;
-
-      mcpTabs.forEach(function (btn) {
-        const selected = btn.getAttribute("data-mcp-tab") === activeMcpTab;
-        btn.classList.toggle("is-active", selected);
-        btn.setAttribute("aria-selected", String(selected));
-        btn.setAttribute("tabindex", selected ? "0" : "-1");
-        if (selected && panelEl && btn.id) {
-          panelEl.setAttribute("aria-labelledby", btn.id);
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(
+        function () {
+          return true;
+        },
+        function () {
+          return fallbackCopy(text);
         }
-      });
+      );
     }
+    return Promise.resolve(fallbackCopy(text));
+  }
 
-    function selectMcpTab(btn) {
-      const tab = btn.getAttribute("data-mcp-tab");
-      if (tab && tab in MCP_SNIPPETS) {
-        activeMcpTab = tab;
-        renderMcp();
-      }
-    }
-
-    mcpTabs.forEach(function (btn) {
+  function initCopyButtons() {
+    $$("[data-copy]").forEach(function (btn) {
+      const root = btn.closest("[data-tabs-root]");
+      const label = $(".copy-label", btn);
       btn.addEventListener("click", function () {
-        selectMcpTab(btn);
-      });
-    });
-    bindTablistKeyboard(mcpTabs, selectMcpTab);
-
-    if (copyBtn && copyLabel) {
-      copyBtn.addEventListener("click", function () {
-        const entry = MCP_SNIPPETS[activeMcpTab] || MCP_SNIPPETS.http;
-        copyText(entry.code).then(function () {
-          flashCopied(copyBtn, copyLabel);
+        const panel = $$('[role="tabpanel"]', root).find(function (p) {
+          return !p.hidden;
+        });
+        const code = $("pre code", panel);
+        copyText(code.textContent).then(function (ok) {
+          btn.classList.toggle("is-copied", ok);
+          label.textContent = ok ? "Copied" : "Press Ctrl+C";
+          if (!ok) {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          window.clearTimeout(btn._copyTimer);
+          btn._copyTimer = window.setTimeout(function () {
+            btn.classList.remove("is-copied");
+            label.textContent = "Copy";
+          }, 1800);
         });
       });
-    }
-
-    renderMcp();
-  }
-
-  function initQuickStartCopy() {
-    const copyBtn = document.getElementById("qs-copy");
-    const copyLabel = document.getElementById("qs-copy-label");
-    const codeEl = document.getElementById("qs-code");
-    if (!copyBtn || !copyLabel || !codeEl) return;
-
-    copyBtn.addEventListener("click", function () {
-      copyText(codeEl.textContent || "").then(function () {
-        flashCopied(copyBtn, copyLabel);
-      });
     });
   }
 
-  initHeaderScroll();
-  initThemeToggle();
+  initHeader();
+  initTheme();
   initWorkbench();
-  initMcpTabs();
-  initQuickStartCopy();
+  initTabs($('[data-tabs="mcp"]'));
+  initTabs($('[data-tabs="install"]'));
+  initCopyButtons();
 })();
