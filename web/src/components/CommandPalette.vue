@@ -71,7 +71,7 @@ const groups = computed(() => {
         run: async () => { await inbox.markRead(); },
       });
     }
-    actions.push({ id: "api-tokens", label: "Manage API & Agent Tokens (MCP)", icon: KeyRound, run: async () => {
+    if (!auth.demo) actions.push({ id: "api-tokens", label: "Manage API & Agent Tokens (MCP)", icon: KeyRound, run: async () => {
       await router.push({ name: "api-tokens" });
     } });
   }

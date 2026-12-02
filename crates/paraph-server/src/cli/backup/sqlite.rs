@@ -88,7 +88,16 @@ fn encode_value(row: &SqliteRow, name: &str, kind: Kind) -> ArchiveResult<Value>
     Ok(value.unwrap_or(Value::Null))
 }
 
-pub(super) async fn ensure_empty(tx: &mut SqliteConnection) -> ArchiveResult<()> {
+pub(super) async fn clear_demo(tx: &mut SqliteConnection) -> ArchiveResult<()> {
+    for table in TABLES.iter().rev() {
+        sqlx::query(&format!("DELETE FROM {}", table.name))
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn ensure_empty(tx: &mut SqliteConnection, hint: &str) -> ArchiveResult<()> {
     for table in TABLES {
         let populated = if table.name == "users" {
             sqlx::query_scalar::<_, bool>(
@@ -109,7 +118,7 @@ pub(super) async fn ensure_empty(tx: &mut SqliteConnection) -> ArchiveResult<()>
                 .await?
         };
         if populated {
-            return Err(super::populated_target(table.name));
+            return Err(super::populated_target(table.name, hint));
         }
     }
     sqlx::query("DELETE FROM users").execute(tx).await?;

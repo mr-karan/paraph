@@ -2,7 +2,7 @@
 import { KeyRound, Lock, Moon, Sun } from "lucide-vue-next";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ApiClientError, loginLocal } from "../api/client";
+import { ApiClientError, enterDemo, loginLocal } from "../api/client";
 import { HTTPS_REQUIRED, isNativeMobile } from "../mobile/native";
 import { signInWithNativeOidc } from "../mobile/navigation";
 import { useAuthStore } from "../stores/auth";
@@ -82,19 +82,19 @@ async function startOidcLogin(): Promise<void> {
   window.location.assign(dest);
 }
 
-async function handleLocalLogin(): Promise<void> {
+async function handleLogin(): Promise<void> {
   if (submitting.value) {
     return;
   }
   const trimmedEmail = email.value.trim();
-  if (trimmedEmail.length === 0 || password.value.length === 0) {
+  if (!auth.demo && (trimmedEmail.length === 0 || password.value.length === 0)) {
     submitError.value = "Email and password are required";
     return;
   }
   submitting.value = true;
   submitError.value = null;
   try {
-    const user = await loginLocal(trimmedEmail, password.value);
+    const user = auth.demo ? await enterDemo() : await loginLocal(trimmedEmail, password.value);
     auth.setAuthenticatedUser(user);
     password.value = "";
     navigateToTarget(nextPath.value);
@@ -171,7 +171,10 @@ onMounted(async () => {
           {{ displayedError }}
         </div>
 
-        <p v-if="oidcRequired && auth.loaded && !auth.oidcEnabled" role="alert">
+        <button v-if="auth.demo" class="btn btn-primary auth-btn-full" data-testid="enter-demo"
+          :disabled="submitting" @click="handleLogin">Enter demo</button>
+
+        <p v-if="!auth.demo && oidcRequired && auth.loaded && !auth.oidcEnabled" role="alert">
           OIDC sign-in is unavailable.
         </p>
 
@@ -199,7 +202,7 @@ onMounted(async () => {
         <form
           v-if="auth.localAuthEnabled && !oidcRequired"
           class="auth-form"
-          @submit.prevent="handleLocalLogin"
+          @submit.prevent="handleLogin"
         >
           <label class="auth-field">
             <span class="auth-label">Email</span>

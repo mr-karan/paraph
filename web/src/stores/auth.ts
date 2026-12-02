@@ -12,6 +12,7 @@ import { useDocSessionStore } from "./session";
 import { useTeamsStore } from "./teams";
 
 export const useAuthStore = defineStore("auth", () => {
+  const demo = ref<AuthMeResponse["demo"]>(null);
   const loaded = ref<boolean>(false);
   const authenticated = ref<boolean>(false);
   const user = ref<UserRecord | null>(null);
@@ -37,6 +38,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   function currentAuthState(): AuthMeResponse {
     return {
+      demo: demo.value,
       authenticated: authenticated.value,
       user: user.value,
       oidcEnabled: oidcEnabled.value,
@@ -47,6 +49,7 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   function applyAuthState(res: AuthMeResponse): void {
+    demo.value = res.demo;
     authenticated.value = res.authenticated;
     if (user.value?.id !== res.user?.id) useTeamsStore().reset();
     user.value = res.user;
@@ -110,7 +113,7 @@ export const useAuthStore = defineStore("auth", () => {
   function resetForServerChange(): void {
     inFlightLoad = null;
     applyAuthState({
-      authenticated: false, user: null, oidcEnabled: false, oidcDisplayName: null,
+      demo: null, authenticated: false, user: null, oidcEnabled: false, oidcDisplayName: null,
       localAuthEnabled: false, devOpenAccess: false,
     });
     loaded.value = false;
@@ -125,6 +128,7 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   return {
+    demo,
     loaded,
     authenticated,
     user,

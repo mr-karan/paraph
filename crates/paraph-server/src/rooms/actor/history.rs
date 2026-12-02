@@ -19,6 +19,7 @@ pub(super) enum HistoryCommand {
     Create {
         label: String,
         created_by: Option<Uuid>,
+        only_changed: bool,
         reply: oneshot::Sender<Result<VersionSummary, ServerError>>,
     },
     Restore {
@@ -110,10 +111,12 @@ impl RoomHub {
         doc_id: Uuid,
         label: String,
         created_by: Option<Uuid>,
+        only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         self.history(doc_id, |reply| HistoryCommand::Create {
             label,
             created_by,
+            only_changed,
             reply,
         })
         .await
@@ -198,9 +201,10 @@ impl DocRoomActor {
             HistoryCommand::Create {
                 label,
                 created_by,
+                only_changed,
                 reply,
             } => {
-                let _ = reply.send(self.create_version(label, created_by).await);
+                let _ = reply.send(self.create_version(label, created_by, only_changed).await);
             }
             HistoryCommand::Restore {
                 version_id,
@@ -243,6 +247,7 @@ impl DocRoomActor {
         &mut self,
         label: String,
         created_by: Option<Uuid>,
+        only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         let content = VersionContent::capture(&self.doc, &self.authors)?;
         let version = NewVersion::capture(
@@ -253,7 +258,10 @@ impl DocRoomActor {
             created_by,
             &content,
         )?;
-        let version = self.store.create_version(self.doc_id, version).await?;
+        let version = self
+            .store
+            .create_version(self.doc_id, version, only_changed)
+            .await?;
         self.sweep_expired_peers().await;
         self.emit_version(&version);
         Ok(version)

@@ -33,6 +33,9 @@ pub struct AuthMeResponse {
     pub oidc_enabled: bool,
     pub local_auth_enabled: bool,
     pub dev_open_access: bool,
+    pub demo_reset_at: Option<i64>,
+    pub demo_remaining_seconds: Option<i64>,
+    pub demo_reset_interval: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,8 +130,13 @@ pub async fn auth_me_handler(
             .oidc
             .as_ref()
             .and_then(|c| c.display_name.clone()),
-        oidc_enabled: state.oidc.is_some(),
-        local_auth_enabled: state.config.auth.local_admin_enabled(),
+        demo_reset_at: state.demo_reset_at,
+        demo_remaining_seconds: state
+            .demo_reset_at
+            .map(|deadline| (deadline - OffsetDateTime::now_utc().unix_timestamp()).max(0)),
+        demo_reset_interval: state.config.demo.reset_interval,
+        oidc_enabled: !state.config.demo.enabled && state.oidc.is_some(),
+        local_auth_enabled: !state.config.demo.enabled && state.config.auth.local_admin_enabled(),
         dev_open_access: state.config.auth.dev_open_access,
     };
 
@@ -664,6 +672,28 @@ pub async fn local_login_handler(
         ));
     };
 
+    login_session(&state, ctx, user, "local").await
+}
+
+pub async fn guest_login_handler(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
+) -> Response {
+    if !state.config.demo.enabled {
+        return error_response(StatusCode::NOT_FOUND, "NOT_FOUND", "Demo mode is disabled.");
+    }
+    match state.store.create_demo_guest().await {
+        Ok(user) => login_session(&state, ctx, user, "guest").await,
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn login_session(
+    state: &AppState,
+    ctx: RequestContext,
+    user: UserRecord,
+    method: &str,
+) -> Response {
     let raw_session = generate_session_token();
     let token_hash = sha256_bytes(&raw_session);
     let ttl_days = state.config.auth.session_ttl_days;
@@ -693,7 +723,7 @@ pub async fn local_login_handler(
         None,
         "auth.login",
         json!({
-            "method": "local",
+            "method": method,
         }),
     )
     .await;

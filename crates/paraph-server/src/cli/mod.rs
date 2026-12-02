@@ -15,6 +15,13 @@ use crate::{Config, DbStore, ServerError};
 
 #[derive(Debug, Subcommand)]
 pub enum ArchiveCommand {
+    /// Populate an empty showcase database
+    SeedDemo {
+        #[arg(long)]
+        reset: bool,
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
     /// Write a portable backup of the database and attachments
     Backup {
         #[arg(long)]
@@ -46,6 +53,10 @@ pub enum ArchiveCommand {
 impl ArchiveCommand {
     pub async fn run(self) -> Result<(), ServerError> {
         match self {
+            Self::SeedDemo { reset, config } => {
+                let (_, store) = connect(config.as_deref()).await?;
+                seed_demo(&store, reset).await?;
+            }
             Self::Backup { out, config } => {
                 let (config, store) = connect(config.as_deref()).await?;
                 archive_result(
@@ -89,6 +100,23 @@ impl ArchiveCommand {
         }
         Ok(())
     }
+}
+
+pub async fn seed_demo(store: &DbStore, reset: bool) -> Result<(), ServerError> {
+    seed_demo_and_lock(store, reset).await?.release().await;
+    Ok(())
+}
+
+pub async fn seed_demo_and_lock(
+    store: &DbStore,
+    reset: bool,
+) -> Result<crate::store::sync::ServeLock, ServerError> {
+    let lock = store.demo_lock().await?;
+    if let Err(err) = backup::install_demo(store, reset).await {
+        lock.release().await;
+        return Err(ServerError::Storage(format!("seed demo: {err}")));
+    }
+    Ok(lock)
 }
 
 async fn connect(config: Option<&Path>) -> Result<(Config, DbStore), ServerError> {

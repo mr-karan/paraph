@@ -149,6 +149,9 @@ impl AppState {
                 emails.push(email);
             }
         }
+        let Some(queue) = &self.deliveries else {
+            return;
+        };
         let job = super::webhooks::Delivery {
             kind: n.kind,
             doc_id: n.doc.id,
@@ -159,7 +162,7 @@ impl AppState {
             excerpt: n.excerpt.chars().take(240).collect(),
             emails,
         };
-        enqueue(&self.deliveries, job, &self.room_hub.metrics);
+        enqueue(queue, job, &self.room_hub.metrics);
     }
 }
 fn enqueue(

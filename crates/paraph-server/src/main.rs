@@ -133,7 +133,6 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
     }
 
     let store = DbStore::connect(&config.db.url).await?;
-    bootstrap_local_admin(&config, &store).await?;
 
     let db_backend = store.backend_name();
     let listen_target = config.server.listen.clone();
@@ -146,6 +145,16 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
         })?;
     let local_addr = listener.local_addr().map_err(ServerError::Serve)?;
 
+    let reset_interval = config
+        .demo
+        .enabled
+        .then(|| std::time::Duration::from_secs(config.demo.reset_interval.into()));
+    let lock = if config.demo.enabled {
+        paraph_server::cli::seed_demo_and_lock(&store, true).await?
+    } else {
+        bootstrap_local_admin(&config, &store).await?;
+        store.serve_lock().await?
+    };
     info!(
         listen_addr = %local_addr,
         public_url = %config.app.public_url,
@@ -157,7 +166,14 @@ async fn run_serve(config_path: Option<&std::path::Path>) -> Result<(), ServerEr
     );
 
     let (app, room_hub) = build_app(config, store);
-    paraph_server::api::serve_until_shutdown(listener, app, room_hub, shutdown_signal()).await?;
+    paraph_server::api::serve_with_lock(listener, app, room_hub, lock, async {
+        if let Some(interval) = reset_interval {
+            tokio::select! { () = shutdown_signal() => {}, () = tokio::time::sleep(interval) => {} }
+        } else {
+            shutdown_signal().await;
+        }
+    })
+    .await?;
     info!("paraph server shut down cleanly");
     Ok(())
 }

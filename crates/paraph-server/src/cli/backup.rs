@@ -21,6 +21,72 @@ use crate::store::links::LinkIndex as _;
 use crate::DbStore;
 use schema::{Table, TABLES};
 
+/// Build the showcase independently, then replace all user data in one transaction.
+pub(super) async fn install_demo(target: &DbStore, reset: bool) -> ArchiveResult<()> {
+    let source = DbStore::connect("sqlite::memory:").await?;
+    source.seed_demo_workspace().await?;
+    let DbStore::Sqlite(source) = source else {
+        unreachable!()
+    };
+    let staging = StagingDir::new(&std::env::temp_dir())?;
+    let mut source_tx = source.write_pool.begin().await?;
+    let epoch = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+    for statement in [
+        "UPDATE docs SET restore_epoch = ?",
+        "UPDATE doc_snapshots SET snapshot_epoch = ?",
+        "UPDATE doc_versions SET snapshot_epoch = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(epoch)
+            .execute(&mut *source_tx)
+            .await?;
+    }
+    for table in TABLES {
+        let mut out = BufWriter::new(staging.create(&table.staging_name())?);
+        sqlite::dump(&mut source_tx, table, &mut out).await?;
+        out.flush()?;
+    }
+    source_tx.commit().await?;
+
+    macro_rules! install {
+        ($tx:ident, $backend:ident) => {{
+            sqlx::query("CREATE TABLE IF NOT EXISTS demo_workspace (marker INTEGER PRIMARY KEY CHECK (marker = 1))")
+                .execute(&mut *$tx).await?;
+            let marked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM demo_workspace WHERE marker = 1)")
+                .fetch_one(&mut *$tx).await?;
+            if marked && !reset {
+                return Err(invalid("demo workspace already exists. Pass --reset to replace it"));
+            }
+            if marked {
+                $backend::clear_demo(&mut $tx).await?;
+            } else {
+                $backend::ensure_empty(&mut $tx, "demo mode refuses to reset an unmarked, populated database").await?;
+                sqlx::query("INSERT INTO demo_workspace(marker) VALUES (1)").execute(&mut *$tx).await?;
+            }
+            for table in TABLES {
+                $backend::restore(&mut $tx, table, restore_rows(&staging, table.name)?).await?;
+            }
+        }};
+    }
+    match target {
+        DbStore::Sqlite(db) => {
+            let mut tx = db.write_pool.begin_with("BEGIN IMMEDIATE").await?;
+            install!(tx, sqlite);
+            tx.commit().await?;
+            if reset {
+                sqlx::query("VACUUM").execute(&db.write_pool).await?;
+            }
+        }
+        DbStore::Postgres(db) => {
+            let mut tx = db.pool.begin().await?;
+            install!(tx, postgres);
+            postgres::restart_sequences(&mut tx).await?;
+            tx.commit().await?;
+        }
+    }
+    Ok(())
+}
+
 const FORMAT_VERSION: u32 = 6;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -368,7 +434,8 @@ impl VerifiedBackup {
         match store {
             DbStore::Sqlite(store) => {
                 let mut tx = store.write_pool.begin_with("BEGIN IMMEDIATE").await?;
-                sqlite::ensure_empty(&mut tx).await?;
+                sqlite::ensure_empty(&mut tx, "Set db.url to a fresh database and rerun restore")
+                    .await?;
                 for table in TABLES {
                     sqlite::restore(&mut tx, table, self.rows(table)?).await?;
                 }
@@ -380,7 +447,8 @@ impl VerifiedBackup {
             }
             DbStore::Postgres(store) => {
                 let mut tx = store.pool.begin().await?;
-                postgres::ensure_empty(&mut tx).await?;
+                postgres::ensure_empty(&mut tx, "Set db.url to a fresh database and rerun restore")
+                    .await?;
                 for table in TABLES {
                     postgres::restore(&mut tx, table, self.rows(table)?).await?;
                 }
@@ -541,8 +609,8 @@ fn hash_copy(input: &mut impl Read, output: &mut impl Write) -> io::Result<Strin
     }
 }
 
-fn populated_target(table: &str) -> Box<dyn std::error::Error + Send + Sync> {
-    invalid(format!("target database contains data in {table}. Set db.url to a fresh database and rerun restore"))
+fn populated_target(table: &str, hint: &str) -> Box<dyn std::error::Error + Send + Sync> {
+    invalid(format!("target database contains data in {table}. {hint}"))
 }
 
 fn invalid(message: impl Into<String>) -> Box<dyn std::error::Error + Send + Sync> {

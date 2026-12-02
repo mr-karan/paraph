@@ -100,3 +100,10 @@ password = ""
 from = ""
 # starttls, smtps, or none
 tls_mode = "starttls"
+
+[demo]
+enabled = false
+# Seconds between reseeds. Enabling demo mode replaces the configured database at startup.
+reset_interval = 3600
+max_database_bytes = 268435456
+max_doc_bytes = 1048576

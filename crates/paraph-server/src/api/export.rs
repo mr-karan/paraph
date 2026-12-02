@@ -83,18 +83,22 @@ pub(super) async fn download(
                 Format::Critic => "critic",
                 Format::Zip => "zip",
             };
-            record_audit(
-                &state.store,
-                actor,
-                link,
-                anon,
-                ctx.ip_addr,
-                ctx.user_agent,
-                Some(id),
-                "doc.exported",
-                json!({ "format": format }),
-            )
-            .await;
+            // A public demo serves exports to anonymous guests; an audit row per GET would let
+            // one client grow the database past the demo's storage budget.
+            if !state.config.demo.enabled {
+                record_audit(
+                    &state.store,
+                    actor,
+                    link,
+                    anon,
+                    ctx.ip_addr,
+                    ctx.user_agent,
+                    Some(id),
+                    "doc.exported",
+                    json!({ "format": format }),
+                )
+                .await;
+            }
             response
         }
         Err(DownloadError::Server(err)) => server_error_to_response(err),
@@ -143,7 +147,11 @@ pub(super) async fn import_markdown(
         Ok(body) => body,
         Err(err) => {
             return if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                markdown_too_large("The JSON request for a Markdown revision must be at most 4 MiB")
+                markdown_too_large(if state.config.demo.enabled {
+                    "The demo import request must be at most 128 KiB"
+                } else {
+                    "The JSON request for a Markdown revision must be at most 4 MiB"
+                })
             } else {
                 error_response(err.status(), "INVALID_MARKDOWN_IMPORT", err.body_text())
             };

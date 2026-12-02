@@ -107,6 +107,17 @@ impl Caller {
         }
     }
 
+    async fn require_mutable_folder(&self, state: &AppState, id: Uuid) -> Result<(), ServerError> {
+        let folder = self.folder(state, id).await?;
+        if state.config.demo.enabled && folder.owner_id != Some(self.user.id) {
+            return Err(ServerError::Forbidden {
+                code: "DEMO_RESTRICTED",
+                message: "Demo guests can only change folders they created.".into(),
+            });
+        }
+        Ok(())
+    }
+
     /// Loads a folder, hiding folders outside the caller's reach as missing.
     async fn folder(&self, state: &AppState, id: Uuid) -> Result<FolderRecord, ServerError> {
         match state.store.folder(id).await? {
@@ -227,7 +238,7 @@ async fn update(
 ) -> Result<impl IntoResponse, HistoryApiError> {
     let caller = Caller::new(&state, &ctx, true).await?;
     let body = payload(body)?;
-    caller.folder(&state, id).await?;
+    caller.require_mutable_folder(&state, id).await?;
     if let Some(Some(parent)) = body.parent_id {
         caller.folder(&state, parent).await?;
     }
@@ -245,7 +256,7 @@ async fn remove(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, HistoryApiError> {
     let caller = Caller::new(&state, &ctx, true).await?;
-    caller.folder(&state, id).await?;
+    caller.require_mutable_folder(&state, id).await?;
     state.store.delete_folder(id).await?;
     audit(&state, &ctx, caller.user.id, "folder.deleted", id).await;
     Ok(Json(ApiEnvelope {

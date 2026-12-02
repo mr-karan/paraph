@@ -48,6 +48,7 @@ impl PgStore {
         &self,
         doc_id: Uuid,
         version: NewVersion,
+        only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         let mut tx = self
             .pool
@@ -55,9 +56,12 @@ impl PgStore {
             .await
             .map_err(history_error("begin create version"))?;
         Self::lock_history_doc(&mut tx, doc_id).await?;
-        let created = Self::insert_version(&mut tx, doc_id, version, false)
+        let created = Self::insert_version(&mut tx, doc_id, version, only_changed)
             .await?
-            .ok_or_else(|| ServerError::Storage("version insert returned no row".into()))?;
+            .ok_or_else(|| ServerError::Conflict {
+                code: "VERSION_UNCHANGED",
+                message: "Document unchanged since the last version.".into(),
+            })?;
         tx.commit()
             .await
             .map_err(history_error("commit create version"))?;

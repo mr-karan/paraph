@@ -34,6 +34,7 @@ static PG_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/postg
 
 #[derive(Clone)]
 pub struct PgStore {
+    pub(crate) demo_history_limits: bool,
     pub(crate) pool: PgPool,
 }
 
@@ -52,7 +53,10 @@ impl PgStore {
 
         Self::migrate(&pool).await?;
 
-        let store = Self { pool };
+        let store = Self {
+            pool,
+            demo_history_limits: false,
+        };
         store.seed_default_owner().await?;
         Ok(store)
     }
@@ -72,7 +76,10 @@ impl PgStore {
             .connect_with(options)
             .await
             .map_err(|e| connect_error(e.to_string()))?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            demo_history_limits: false,
+        })
     }
 
     /// Runs migrations, then indexes existing documents' links once. The index and its marker
@@ -2239,7 +2246,14 @@ impl PgStore {
         let created = match version {
             Some(CompactionVersion::Auto(version)) => {
                 // The docs UPDATE holds the same writer lock as version creation.
-                Self::insert_version(&mut tx, input.doc_id, version, true).await?
+                let recent = self.demo_history_limits && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM doc_versions WHERE doc_id = $1 AND kind = 'auto' AND created_at > now() - interval '10 minutes')"
+                ).bind(input.doc_id).fetch_one(&mut *tx).await.map_err(history_error("check automatic version interval"))?;
+                if recent {
+                    None
+                } else {
+                    Self::insert_version(&mut tx, input.doc_id, version, true).await?
+                }
             }
             Some(CompactionVersion::Restore { version, audit }) => {
                 sqlx::query("UPDATE docs SET restore_epoch = restore_epoch + 1 WHERE id = $1")

@@ -363,10 +363,11 @@ impl DbStore {
         &self,
         doc_id: Uuid,
         version: NewVersion,
+        only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         match self {
-            Self::Sqlite(s) => s.create_version(doc_id, version).await,
-            Self::Postgres(s) => s.create_version(doc_id, version).await,
+            Self::Sqlite(s) => s.create_version(doc_id, version, only_changed).await,
+            Self::Postgres(s) => s.create_version(doc_id, version, only_changed).await,
         }
     }
 

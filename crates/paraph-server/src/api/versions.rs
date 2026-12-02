@@ -143,7 +143,12 @@ async fn create(
     }
     let data = state
         .room_hub
-        .create_version(doc_id, label.to_owned(), access.user.map(|user| user.id))
+        .create_version(
+            doc_id,
+            label.to_owned(),
+            access.user.map(|user| user.id),
+            state.config.demo.enabled,
+        )
         .await?;
     Ok((StatusCode::CREATED, Json(ApiEnvelope { data })))
 }

@@ -60,6 +60,7 @@ export interface UserRecord {
 }
 
 export interface AuthMeResponse {
+  demo: { resetAt: number; remainingSeconds: number; interval: number } | null;
   authenticated: boolean;
   user: UserRecord | null;
   oidcEnabled: boolean;
@@ -366,6 +367,7 @@ export function parseApiError(raw: unknown, status: number): ApiClientError {
       typeof errObj["message"] === "string" && errObj["message"].length > 0
         ? errObj["message"]
         : `Request failed with status ${status}`;
+    if (code === "DEMO_FULL") window.dispatchEvent(new Event("paraph:demo-full"));
     return new ApiClientError(status, code, message);
   }
   return new ApiClientError(
@@ -515,6 +517,11 @@ export function parseAuthMeResponse(raw: unknown): AuthMeResponse {
   }
   const userRaw = raw["user"];
   return {
+    demo: raw["demoRemainingSeconds"] == null ? null : {
+      resetAt: expectNumber(raw, "demoResetAt", "auth/me"),
+      remainingSeconds: expectNumber(raw, "demoRemainingSeconds", "auth/me"),
+      interval: expectNumber(raw, "demoResetInterval", "auth/me"),
+    },
     authenticated: expectBoolean(raw, "authenticated", "auth/me"),
     user: userRaw === null ? null : parseUserRecord(userRaw),
     oidcEnabled: expectBoolean(raw, "oidcEnabled", "auth/me"),
@@ -1117,12 +1124,16 @@ export async function restoreDoc(id: string): Promise<DocRecord> {
   );
 }
 
-export async function fetchAuthMe(): Promise<AuthMeResponse> {
+export async function fetchAuthMe(signal?: AbortSignal): Promise<AuthMeResponse> {
   return requestEnvelope(
     "/api/v1/auth/me",
-    { method: "GET" },
+    { method: "GET", signal, cache: "no-store" },
     parseAuthMeResponse,
   );
+}
+
+export function enterDemo(): Promise<UserRecord> {
+  return requestEnvelope("/api/v1/auth/guest", { method: "POST" }, parseLocalLoginResponse);
 }
 
 export async function loginLocal(
@@ -2033,6 +2044,12 @@ export class DocCollabClient {
       }
       this.ws = null;
       if (this.destroyed) {
+        return;
+      }
+      if (ev.code === 4507) {
+        window.dispatchEvent(new Event("paraph:demo-full"));
+        this.options.callbacks.onWriteRejected?.(ev.reason);
+        this.options.callbacks.onStatusChange("offline");
         return;
       }
       if (ev.code === WS_CLOSE_ACCESS_REVOKED || this.accessRevoked) {

@@ -762,7 +762,7 @@ onBeforeUnmount(() => {
 
       <div class="header-right">
         <RouterLink v-if="auth.user?.isInstanceAdmin" to="/admin" class="btn btn-ghost" data-testid="link-admin-console">Admin</RouterLink>
-        <RouterLink v-if="auth.authenticated || auth.devOpenAccess" :to="{ name: 'api-tokens' }" class="btn btn-ghost" data-testid="link-api-tokens">API &amp; MCP</RouterLink>
+        <RouterLink v-if="!auth.demo && (auth.authenticated || auth.devOpenAccess)" :to="{ name: 'api-tokens' }" class="btn btn-ghost" data-testid="link-api-tokens">API &amp; MCP</RouterLink>
         <button
           v-if="palette.available"
           type="button"

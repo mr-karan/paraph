@@ -10,6 +10,7 @@ use crate::error::ServerError;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub demo: DemoConfig,
     pub app: AppConfig,
     pub server: ServerConfig,
     pub db: DbConfig,
@@ -27,6 +28,27 @@ pub struct Config {
 pub struct WebhookConfig {
     pub allow_private_ips: bool,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DemoConfig {
+    pub max_database_bytes: u64,
+    pub enabled: bool,
+    /// Reset interval in seconds.
+    pub reset_interval: u32,
+    pub max_doc_bytes: usize,
+}
+
+impl Default for DemoConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            reset_interval: 3600,
+            max_database_bytes: 256 * 1024 * 1024,
+            max_doc_bytes: 1024 * 1024,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsMode {
@@ -400,6 +422,30 @@ impl Config {
             };
             let normalized = rest.to_ascii_lowercase();
             match normalized.as_str() {
+                "demo__enabled" => {
+                    self.demo.enabled = parse_bool_env("PARAPH__DEMO__ENABLED", &val)?
+                }
+                "demo__max_database_bytes" => {
+                    self.demo.max_database_bytes =
+                        val.parse().map_err(|_| ServerError::ConfigInvalid {
+                            field: "demo.max_database_bytes",
+                            message: "expected integer byte count".into(),
+                        })?;
+                }
+                "demo__max_doc_bytes" => {
+                    self.demo.max_doc_bytes =
+                        val.parse().map_err(|_| ServerError::ConfigInvalid {
+                            field: "demo.max_doc_bytes",
+                            message: "expected integer byte count".into(),
+                        })?;
+                }
+                "demo__reset_interval" => {
+                    self.demo.reset_interval =
+                        val.parse().map_err(|_| ServerError::ConfigInvalid {
+                            field: "demo.reset_interval",
+                            message: "expected a positive number of seconds".into(),
+                        })?
+                }
                 "app__public_url" => {
                     self.app.public_url = val;
                 }
@@ -601,6 +647,20 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ServerError> {
+        if self.demo.enabled && self.demo.max_doc_bytes < 16384 {
+            return Err(ServerError::ConfigInvalid {
+                field: "demo.max_doc_bytes",
+                message: "must be at least 16384 bytes".into(),
+            });
+        }
+        if self.demo.reset_interval == 0 || (self.demo.enabled && self.auth.dev_open_access) {
+            return Err(ServerError::ConfigInvalid {
+                field: "demo",
+                message:
+                    "use a positive reset_interval and disable dev_open_access for a public demo"
+                        .into(),
+            });
+        }
         if self.smtp.enabled
             && (self.smtp.host.trim().is_empty()
                 || self.smtp.port == 0
@@ -761,7 +821,11 @@ impl Config {
     /// configured unless loopback-only `dev_open_access = true` is explicitly enabled.
     pub fn validate_for_serve(&self) -> Result<(), ServerError> {
         self.validate()?;
-        if !self.auth.dev_open_access && self.oidc.is_none() && !self.auth.local_admin_enabled() {
+        if !self.demo.enabled
+            && !self.auth.dev_open_access
+            && self.oidc.is_none()
+            && !self.auth.local_admin_enabled()
+        {
             return Err(ServerError::ConfigInvalid {
                 field: "auth",
                 message: "no authentication method is configured; configure OIDC via PARAPH__OIDC__* (issuer_url, client_id), configure break-glass local admin via PARAPH__AUTH__LOCAL_ADMIN_EMAIL and PARAPH__AUTH__LOCAL_ADMIN_PASSWORD, or for loopback-only local development set PARAPH__AUTH__DEV_OPEN_ACCESS=true".to_owned(),

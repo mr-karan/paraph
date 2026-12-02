@@ -1,3 +1,4 @@
+import { useAuthStore } from "./auth";
 import type { WasmDocSummary } from "loro-prosemirror/wasm";
 import type { DocRole, EditorInteractionMode } from "loro-prosemirror";
 import { defineStore } from "pinia";
@@ -129,7 +130,7 @@ export const useDocSessionStore = defineStore("docSession", () => {
       role.value === "owner",
   );
 
-  const canManageSharing = computed(() => role.value === "owner");
+  const canManageSharing = computed(() => role.value === "owner" && !useAuthStore().demo);
 
   function setTheme(next: "light" | "dark"): void {
     theme.value = next;

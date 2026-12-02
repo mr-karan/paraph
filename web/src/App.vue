@@ -3,6 +3,49 @@ import { RouterView, useRoute } from "vue-router";
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
 import { usePaletteStore } from "./stores/palette";
 import { chunkLoadFailure, defineLazyTool } from "./utils/chunk-load";
+import { useAuthStore } from "./stores/auth";
+
+import { fetchAuthMe } from "./api/client";
+
+const auth = useAuthStore();
+const minutes = ref(0);
+const demoFull = ref(false);
+function showDemoFull() { demoFull.value = true; }
+onMounted(() => window.addEventListener("paraph:demo-full", showDemoFull));
+onBeforeUnmount(() => window.removeEventListener("paraph:demo-full", showDemoFull));
+watch(() => auth.demo, (demo, _, onCleanup) => {
+  if (!demo) return;
+  const deadline = performance.now() + demo.remainingSeconds * 1000;
+  let active = true;
+  let timer: number;
+  let retryMs = 500;
+  const tick = async () => {
+    const remaining = deadline - performance.now();
+    minutes.value = Math.max(0, Math.ceil(remaining / 60000));
+    if (remaining > 0) {
+      timer = window.setTimeout(tick, Math.min(1000, remaining));
+      return;
+    }
+    try {
+      const next = (await fetchAuthMe(AbortSignal.timeout(5000))).demo;
+      if (active && next && next.resetAt !== demo.resetAt && next.remainingSeconds > 0) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      // The supervisor may still be restarting the server.
+    }
+    if (active) {
+      timer = window.setTimeout(tick, retryMs);
+      retryMs = Math.min(5000, retryMs * 2);
+    }
+  };
+  void tick();
+  onCleanup(() => {
+    active = false;
+    window.clearTimeout(timer);
+  });
+}, { immediate: true });
 
 const palette = usePaletteStore();
 const route = useRoute();
@@ -46,6 +89,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcut));
 </script>
 
 <template>
+  <aside v-if="auth.demo" class="demo-banner">
+    <strong v-if="demoFull" role="status">Storage full. Editing resumes after reset. </strong>
+    Public demo · {{ auth.demo.interval === 3600 ? "Hourly reset" : "Next reset" }} in {{ minutes }} min ·
+    <a href="https://paraph.page">Paraph</a>
+  </aside>
   <RouterView />
   <CommandPalette v-if="paletteRequested" />
   <TemplatePickerDialog v-if="palette.templatePicker"
@@ -59,3 +107,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", shortcut));
     <button type="button" class="btn btn-sm" @click="chunkLoadFailure = null">Dismiss</button>
   </div>
 </template>
+
+<style>
+#app:has(.demo-banner) { display: flex; flex-direction: column; }
+#app:has(.demo-banner) > .paraph-shell { flex: 1; min-height: 0; }
+.demo-banner { padding: 3px 12px; text-align: center; background: var(--bg-page); color: var(--ink-secondary); border-bottom: 1px solid var(--border-subtle); font-size: 12px; }
+.demo-banner a { color: inherit; }
+@media print { .demo-banner { display: none; } }
+</style>

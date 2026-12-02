@@ -20,6 +20,7 @@ macro_rules! database {
 pub(crate) mod approvals;
 pub(crate) mod attachments;
 pub mod comments;
+mod demo;
 pub(crate) mod folders;
 pub(crate) mod links;
 pub(crate) mod notifications;

@@ -152,6 +152,13 @@ pub struct RoomHub {
 }
 
 impl RoomHub {
+    pub(crate) fn enable_demo_history_limits(&mut self) {
+        match &mut self.store {
+            DbStore::Sqlite(db) => db.demo_history_limits = true,
+            DbStore::Postgres(db) => db.demo_history_limits = true,
+        }
+    }
+
     pub(crate) fn store(&self) -> &DbStore {
         &self.store
     }

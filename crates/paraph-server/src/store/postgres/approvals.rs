@@ -44,7 +44,7 @@ impl PgStore {
         doc_id: Uuid,
         actor_id: Uuid,
         write: ApprovalWrite,
-        audit: NewAuditLog,
+        mut audit: NewAuditLog,
         document: &ReviewDocument<'_>,
     ) -> Result<ApprovalState, ServerError> {
         let mut tx = self
@@ -107,10 +107,30 @@ impl PgStore {
                     ReviewDecision::Approved => "approved",
                     ReviewDecision::ChangesRequested => "changes_requested",
                 };
-                let version_id = version.as_ref().map(|version| version.id);
+                let mut version_id = version.as_ref().map(|version| version.id);
                 let hash = version.as_ref().map(|version| version.frontiers_hash);
                 if let Some(version) = version {
-                    Self::insert_version(&mut tx, doc_id, *version, false).await?;
+                    let previous = if self.demo_history_limits {
+                        sqlx::query_scalar::<_, Uuid>(
+                            "SELECT id FROM (SELECT id, frontiers FROM doc_versions
+                             WHERE doc_id = $1 AND created_by = $2 AND kind = 'approval'
+                             ORDER BY version_num DESC LIMIT 1) AS latest WHERE frontiers = $3",
+                        )
+                        .bind(doc_id)
+                        .bind(actor_id)
+                        .bind(&version.frontiers)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(history_error("find matching reviewer version"))?
+                    } else {
+                        None
+                    };
+                    if let Some(id) = previous {
+                        audit.metadata["versionId"] = serde_json::json!(id);
+                        version_id = Some(id);
+                    } else {
+                        Self::insert_version(&mut tx, doc_id, *version, false).await?;
+                    }
                 }
                 let updated = sqlx::query(
                     "UPDATE doc_approvals SET status = $1, version_id = $2, frontiers_hash = $3,

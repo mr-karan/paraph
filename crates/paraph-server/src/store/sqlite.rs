@@ -40,6 +40,7 @@ static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/s
 
 #[derive(Clone)]
 pub struct SqliteStore {
+    pub(crate) demo_history_limits: bool,
     pub(crate) write_pool: SqlitePool,
     pub(crate) read_pool: SqlitePool,
     /// Advisory lock file shared by `paraph serve` and `paraph git-sync`; `None` in memory.
@@ -105,6 +106,7 @@ impl SqliteStore {
         }
 
         let store = Self {
+            demo_history_limits: false,
             write_pool,
             read_pool,
             // Resolved after connecting, when the file exists, so every alias shares one lock.
@@ -148,6 +150,7 @@ impl SqliteStore {
             .await
             .map_err(|e| connect_error(e.to_string()))?;
         Ok(Self {
+            demo_history_limits: false,
             write_pool: pool.clone(),
             read_pool: pool,
             lock_path: None,
@@ -2377,7 +2380,14 @@ impl SqliteStore {
         let created = match version {
             Some(CompactionVersion::Auto(version)) => {
                 // The docs UPDATE holds the same writer lock as version creation.
-                Self::insert_version(&mut tx, input.doc_id, version, true).await?
+                let recent = self.demo_history_limits && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM doc_versions WHERE doc_id = $1 AND kind = 'auto' AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes'))"
+                ).bind(input.doc_id.to_string()).fetch_one(&mut *tx).await.map_err(history_error("check automatic version interval"))?;
+                if recent {
+                    None
+                } else {
+                    Self::insert_version(&mut tx, input.doc_id, version, true).await?
+                }
             }
             Some(CompactionVersion::Restore { version, audit }) => {
                 sqlx::query("UPDATE docs SET restore_epoch = restore_epoch + 1 WHERE id = ?1")

@@ -151,6 +151,10 @@ impl DbStore {
         self.lock(false).await.map(|holder| ServeLock { holder })
     }
 
+    pub(crate) async fn demo_lock(&self) -> Result<ServeLock, ServerError> {
+        self.lock(true).await.map(|holder| ServeLock { holder })
+    }
+
     pub(crate) async fn sync_lock(&self) -> Result<SyncLock, ServerError> {
         self.lock(true).await.map(|holder| SyncLock { holder })
     }

@@ -85,6 +85,8 @@ router.beforeEach(async (to) => {
     }
   }
 
+  if (authStore.demo && (to.name === "admin" || to.name === "api-tokens")) return { name: "home" };
+
   if (
     (to.name === "home" || to.name === "admin" || to.name === "api-tokens") &&
     !authStore.devOpenAccess &&

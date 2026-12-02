@@ -4,6 +4,7 @@ mod assets;
 mod attachments;
 mod auth;
 mod comments;
+mod demo;
 mod export;
 mod folders;
 mod notifications;
@@ -35,14 +36,14 @@ use uuid::Uuid;
 
 use crate::auth::cookies::CookiePolicy;
 use crate::auth::oidc::OidcRuntime;
-use crate::auth::rate_limit::RateLimiter;
+use crate::auth::rate_limit::{DemoQuota, RateLimiter};
 use crate::auth::{
     extract_request_context, resolve_doc_access_with_mode, DocAccessMode, EffectiveDocAccess,
     RequestContext,
 };
 use crate::config::{Config, IpCidr};
 use crate::error::ServerError;
-use crate::rooms::protocol::DocEvent;
+use crate::rooms::protocol::{DocEvent, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1};
 use crate::rooms::{PeerIdentity, RoomHub};
 use crate::store::{
     role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocMetaChanges, DocRecord,
@@ -58,6 +59,8 @@ const OIDC_LOGIN_RATE_LIMIT_MAX_ATTEMPTS: usize = 30;
 
 #[derive(Clone)]
 pub struct AppState {
+    demo_size: Arc<tokio::sync::Mutex<Option<(tokio::time::Instant, bool)>>>,
+    demo_reset_at: Option<i64>,
     pub config: Arc<Config>,
     pub trusted_proxies: Arc<Vec<IpCidr>>,
     pub store: DbStore,
@@ -66,8 +69,14 @@ pub struct AppState {
     pub cookie_policy: CookiePolicy,
     pub oidc: Option<OidcRuntime>,
     notifications: notifications::Broadcast,
-    deliveries: tokio::sync::mpsc::Sender<webhooks::Delivery>,
+    deliveries: Option<tokio::sync::mpsc::Sender<webhooks::Delivery>>,
     zip_exports: Arc<tokio::sync::Semaphore>,
+    guest_signins: Arc<crate::auth::rate_limit::GuestSignins>,
+    guest_folders: Arc<DemoQuota>,
+    guest_comments: Arc<DemoQuota>,
+    guest_docs: Arc<DemoQuota>,
+    guest_imports: Arc<DemoQuota>,
+    guest_versions: Arc<DemoQuota>,
     pub local_login_ip_limiter: Arc<RateLimiter>,
     pub local_login_email_limiter: Arc<RateLimiter>,
     pub link_unlock_ip_limiter: Arc<RateLimiter>,
@@ -177,9 +186,18 @@ pub async fn serve_until_shutdown(
     hub: RoomHub,
     signal: impl std::future::Future<Output = ()>,
 ) -> Result<(), ServerError> {
+    let lock = hub.store().serve_lock().await?;
+    serve_with_lock(listener, app, hub, lock, signal).await
+}
+
+pub async fn serve_with_lock(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    hub: RoomHub,
+    serve_lock: crate::store::sync::ServeLock,
+    signal: impl std::future::Future<Output = ()>,
+) -> Result<(), ServerError> {
     use std::future::IntoFuture;
-    // Held until shutdown so `paraph git-sync` cannot write underneath live rooms.
-    let serve_lock = hub.store().serve_lock().await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(
         listener,
@@ -208,22 +226,32 @@ pub async fn serve_until_shutdown(
         }
     };
     hub.shutdown_all().await;
+    // Hold the lock until git-sync can write without racing live rooms.
     serve_lock.release().await;
     result.map_err(ServerError::Serve)
 }
 
-pub fn build_app(config: Config, store: DbStore) -> (Router, RoomHub) {
+pub fn build_app(mut config: Config, store: DbStore) -> (Router, RoomHub) {
+    if config.demo.enabled {
+        config.server.max_doc_bytes = config.server.max_doc_bytes.min(config.demo.max_doc_bytes);
+    }
     let room_hub = RoomHub::with_idle_timeout(
         store.clone(),
         config.server.max_doc_bytes,
         Duration::from_secs(config.server.idle_unload_secs),
         config.crdt.clone(),
     );
-    let router = build_app_with_hub(config, store, room_hub.clone());
-    (router, room_hub)
+    configured_app(config, store, room_hub)
 }
 
 pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> Router {
+    configured_app(config, store, room_hub).0
+}
+
+fn configured_app(config: Config, store: DbStore, mut room_hub: RoomHub) -> (Router, RoomHub) {
+    if config.demo.enabled {
+        room_hub.enable_demo_history_limits();
+    }
     assets::initialize();
     let csp_header = build_csp_header(&config.app.public_url);
     let cookie_policy = CookiePolicy::from_public_url(&config.app.public_url);
@@ -237,14 +265,24 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
         OidcRuntime::new(oidc_cfg.clone(), &config.app.public_url)
             .expect("OIDC HTTP client initialization must succeed")
     });
-    let deliveries = webhooks::worker(&config, &store, &room_hub);
+    let deliveries = (!config.demo.enabled).then(|| webhooks::worker(&config, &store, &room_hub));
     let state = AppState {
+        demo_size: Arc::default(),
+        demo_reset_at: config.demo.enabled.then(|| {
+            time::OffsetDateTime::now_utc().unix_timestamp() + i64::from(config.demo.reset_interval)
+        }),
         notifications: tokio::sync::broadcast::channel(256).0,
         deliveries,
+        guest_folders: Arc::new(DemoQuota::new(16, 128, 0)),
+        guest_comments: Arc::new(DemoQuota::new(32, 512, 64)),
+        guest_docs: Arc::new(DemoQuota::new(8, 64, 0)),
+        guest_imports: Arc::new(DemoQuota::new(5, 64, 0)),
+        guest_versions: Arc::new(DemoQuota::new(8, 128, 16)),
+        guest_signins: Arc::default(),
         config: Arc::new(config),
         trusted_proxies,
         store,
-        room_hub,
+        room_hub: room_hub.clone(),
         csp_header,
         cookie_policy,
         oidc,
@@ -278,7 +316,8 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
 
     let rest = rest_routes(&state);
     let mcp = crate::mcp::routes(rest.clone().with_state(state.clone()));
-    rest.merge(mcp)
+    let app = rest
+        .merge(mcp)
         .route("/metrics", get(metrics_handler))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(
@@ -289,13 +328,15 @@ pub fn build_app_with_hub(config: Config, store: DbStore, room_hub: RoomHub) -> 
             state.clone(),
             response_middleware,
         ))
-        .with_state(state)
+        .with_state(state);
+    (app, room_hub)
 }
 
 fn rest_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/v1/health", get(health_handler))
+        .route("/api/v1/auth/guest", post(auth::guest_login_handler))
         // Auth routes
         .route("/api/v1/auth/me", get(auth::auth_me_handler))
         .route("/api/v1/auth/oidc/login", get(auth::oidc_login_handler))
@@ -372,7 +413,13 @@ fn rest_routes(state: &AppState) -> Router<AppState> {
         .route("/api/v1/docs/{id}/export", get(export::download))
         .route(
             "/api/v1/docs/{id}/import-markdown",
-            post(export::import_markdown).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+            post(export::import_markdown).layer(DefaultBodyLimit::max(
+                if state.config.demo.enabled {
+                    128 * 1024
+                } else {
+                    4 * 1024 * 1024
+                },
+            )),
         )
         .route("/api/v1/docs/{id_or_slug}/ws", get(doc_ws_handler))
 }
@@ -588,12 +635,127 @@ fn bearer_challenge(mut response: Response) -> Response {
     response
 }
 
+fn demo_allowed(req: &Request) -> bool {
+    let method = req.method().as_str();
+    let Some(route) = req.extensions().get::<axum::extract::MatchedPath>() else {
+        let path = req.uri().path();
+        return matches!(method, "GET" | "HEAD")
+            && (matches!(path, "/" | "/login" | "/favicon.ico" | "/index.html")
+                || ["/assets/", "/fonts/", "/d/"]
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix)));
+    };
+    if route.as_str() == "/healthz" {
+        return matches!(method, "GET" | "HEAD");
+    }
+    let Some(path) = route.as_str().strip_prefix("/api/v1/") else {
+        return false;
+    };
+    matches!(
+        (method, path),
+        (
+            "GET" | "HEAD",
+            "health"
+                | "auth/me"
+                | "users"
+                | "docs"
+                | "docs/{id_or_slug}"
+                | "docs/{id_or_slug}/ws"
+                | "docs/{id}/members"
+                | "docs/{id}/audit-logs"
+                | "docs/{id}/export"
+                | "docs/{id}/backlinks"
+                | "docs/{id}/teams"
+                | "teams"
+                | "teams/{id}"
+                | "templates"
+                | "folders"
+                | "docs/{id}/comments"
+                | "docs/{id}/mentions"
+                | "docs/{id}/versions"
+                | "docs/{id}/versions/{ver_id}"
+                | "docs/{id}/versions/{ver_id}/diff"
+                | "docs/{id}/approvals"
+                | "docs/{id}/approvals/diff"
+                | "notifications"
+                | "notifications/unread-count"
+                | "notifications/stream"
+        ) | (
+            "POST",
+            "auth/guest"
+                | "folders"
+                | "auth/logout"
+                | "docs"
+                | "docs/{id}/restore"
+                | "docs/{id}/import-markdown"
+                | "docs/{id}/review-request"
+                | "docs/{id}/approvals"
+                | "docs/{id}/comments"
+                | "docs/{id}/comments/{comment_id}/messages"
+                | "docs/{id}/comments/{comment_id}/resolve"
+                | "docs/{id}/comments/{comment_id}/reopen"
+                | "docs/{id}/versions"
+                | "docs/{id}/versions/{ver_id}/restore"
+                | "notifications/{id}/read"
+                | "notifications/read-all"
+        ) | (
+            "PATCH",
+            "folders/{id}"
+                | "docs/{id_or_slug}"
+                | "docs/{id}/comments/{comment_id}/messages/{message_id}"
+                | "docs/{id}/comments/{comment_id}/anchor"
+        ) | (
+            "DELETE",
+            "folders/{id}"
+                | "docs/{id_or_slug}"
+                | "docs/{id}/comments/{comment_id}/messages/{message_id}"
+        )
+    )
+}
+
+const DEMO_FULL_MESSAGE: &str = "Demo storage is full. Editing resumes after the reset.";
+
+impl AppState {
+    async fn demo_full(&self) -> Result<bool, ServerError> {
+        let mut sample = self.demo_size.lock().await;
+        if let Some((at, full)) = *sample {
+            if full || at.elapsed() < Duration::from_secs(2) {
+                return Ok(full);
+            }
+        }
+        let full = self.store.database_bytes().await? >= self.config.demo.max_database_bytes;
+        *sample = Some((tokio::time::Instant::now(), full));
+        Ok(full)
+    }
+}
+
 async fn request_context_middleware(
     State(state): State<AppState>,
     mut req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path();
+    let is_mcp = path == "/mcp";
+    if state.config.demo.enabled && !demo_allowed(&req) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "DEMO_RESTRICTED",
+            "This action is disabled in the public demo.",
+        );
+    }
+    if state.config.demo.enabled && !req.method().is_safe() {
+        match state.demo_full().await {
+            Ok(true) => {
+                return error_response(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    "DEMO_FULL",
+                    DEMO_FULL_MESSAGE,
+                )
+            }
+            Err(err) => return server_error_to_response(err),
+            Ok(false) => {}
+        }
+    }
     let needs_context = (path.starts_with("/api/")
         && (path != "/api/v1/health" || req.headers().contains_key(header::AUTHORIZATION)))
         || path.starts_with("/s/")
@@ -602,7 +764,7 @@ async fn request_context_middleware(
         return next.run(req).await;
     }
 
-    if path == "/mcp" && !validate_ws_origin(req.headers(), &state.config) {
+    if is_mcp && !validate_ws_origin(req.headers(), &state.config) {
         return error_response(
             StatusCode::FORBIDDEN,
             "INVALID_ORIGIN",
@@ -614,7 +776,7 @@ async fn request_context_middleware(
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0);
 
-    let ctx = match extract_request_context(
+    let mut ctx = match extract_request_context(
         req.headers(),
         peer_addr,
         &state.trusted_proxies,
@@ -625,13 +787,25 @@ async fn request_context_middleware(
     .await
     {
         Ok(ctx) => ctx,
-        Err(err) if path == "/mcp" && matches!(err, ServerError::Unauthorized { .. }) => {
+        Err(err) if is_mcp && matches!(err, ServerError::Unauthorized { .. }) => {
             return bearer_challenge(server_error_to_response(err))
         }
         Err(err) => return server_error_to_response(err),
     };
 
-    if path == "/mcp"
+    let reservation = if state.config.demo.enabled && !req.method().is_safe() {
+        match demo::reserve(&state, &mut req, &ctx).await {
+            Ok(permit) => permit,
+            Err((status, code, message)) => return error_response(status, code, message),
+        }
+    } else {
+        None
+    };
+    if state.config.demo.enabled {
+        ctx.ip_addr = None;
+        ctx.user_agent = None;
+    }
+    if is_mcp
         && req.method() == axum::http::Method::POST
         && ctx.api_token.is_none()
         && !state.config.auth.dev_open_access
@@ -649,8 +823,30 @@ async fn request_context_middleware(
     };
 
     req.extensions_mut().insert(ctx);
-    let mut res = next.run(req).await;
-
+    let mut res = if let Some(permit) = reservation {
+        // The room may commit after a client disconnects. Finish accounting with the handler.
+        match tokio::spawn(async move {
+            let response = next.run(req).await;
+            if !response.status().is_success() {
+                permit.refund();
+            }
+            response
+        })
+        .await
+        {
+            Ok(response) => response,
+            Err(err) => {
+                tracing::error!(%err, "demo write handler failed");
+                error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL_ERROR",
+                    "Demo write failed.",
+                )
+            }
+        }
+    } else {
+        next.run(req).await
+    };
     if let Some(raw_token) = slide_raw_token {
         let cookie_name = state.cookie_policy.session_cookie_name();
         let prefix = format!("{cookie_name}=");
@@ -1324,16 +1520,17 @@ async fn doc_ws_handler(
         .max_frame_size(max_frame)
         .on_upgrade(move |socket| async move {
             let _lifetime = lifetime;
-            run_peer_ws_loop(socket, room_hub, canonical_doc_id, identity).await;
+            run_peer_ws_loop(socket, state, canonical_doc_id, identity).await;
         })
 }
 
 async fn run_peer_ws_loop(
     mut socket: WebSocket,
-    room_hub: RoomHub,
+    state: AppState,
     doc_id: Uuid,
     identity: PeerIdentity,
 ) {
+    let room_hub = &state.room_hub;
     let _active = crate::metrics::Active::new(&room_hub.metrics.peers);
     room_hub
         .metrics
@@ -1410,6 +1607,21 @@ async fn run_peer_ws_loop(
                     Some(Ok(Message::Binary(bytes))) => {
                         last_activity = tokio::time::Instant::now();
                         idle_sleep.as_mut().reset(last_activity + WS_IDLE_TIMEOUT);
+                        // Only sync requests and ephemeral presence are read-only.
+                        if state.config.demo.enabled && !matches!(bytes.as_ref(), [MSG_SYNC, SYNC_STEP_1, ..] | [MSG_EPHEMERAL, 0, ..]) {
+                            let close = match state.demo_full().await {
+                                Ok(false) => None,
+                                Ok(true) => Some((4507, "DEMO_FULL: Demo storage is full until reset.")),
+                                Err(err) => {
+                                    tracing::error!(%err, "cannot check demo storage");
+                                    Some((1011, "Cannot verify demo storage capacity"))
+                                }
+                            };
+                            if let Some((code, reason)) = close {
+                                let _ = socket.send(Message::Close(Some(CloseFrame {code, reason: reason.into()}))).await;
+                                break;
+                            }
+                        }
                         room.handle_inbound(conn_id, bytes.to_vec()).await;
                     }
                     Some(Ok(Message::Ping(payload))) => {

@@ -231,7 +231,7 @@ const sourceComments = computed(() => {
 });
 const imageUpload = {
   docId: () => session.docUuid,
-  canUpload: () => Boolean(session.docUuid && !markdown.value && sourceMode.value === "edit"),
+  canUpload: () => Boolean(!auth.demo && session.docUuid && !markdown.value && sourceMode.value === "edit"),
   onError: (error: unknown) => showOperationError("Could not insert image", error),
 };
 let collabClient: DocCollabClient | null = null;

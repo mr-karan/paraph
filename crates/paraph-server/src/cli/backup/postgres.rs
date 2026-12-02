@@ -63,7 +63,20 @@ pub(super) async fn dump(
     Ok(count)
 }
 
-pub(super) async fn ensure_empty(tx: &mut PgConnection) -> ArchiveResult<()> {
+pub(super) async fn clear_demo(tx: &mut PgConnection) -> ArchiveResult<()> {
+    // TRUNCATE releases relation files at commit, so reset also restores the byte budget.
+    let tables = TABLES
+        .iter()
+        .map(|table| table.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    sqlx::query(&format!("TRUNCATE {tables}"))
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn ensure_empty(tx: &mut PgConnection, hint: &str) -> ArchiveResult<()> {
     let tables = TABLES.iter().map(|t| t.name).collect::<Vec<_>>().join(", ");
     sqlx::query(&format!("LOCK TABLE {tables} IN SHARE ROW EXCLUSIVE MODE"))
         .execute(&mut *tx)
@@ -88,7 +101,7 @@ pub(super) async fn ensure_empty(tx: &mut PgConnection) -> ArchiveResult<()> {
                 .await?
         };
         if populated {
-            return Err(super::populated_target(table.name));
+            return Err(super::populated_target(table.name, hint));
         }
     }
     sqlx::query("DELETE FROM users").execute(tx).await?;
