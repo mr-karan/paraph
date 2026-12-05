@@ -696,6 +696,38 @@ async fn exercise(db_url: &str) {
     let list = request(addr, "GET", &comments, &viewer_jar, None, 200).await;
     assert_eq!(list["comments"], json!([reopened["comment"]]));
 
+    // A thread belongs to one document. Another document's path cannot reach it, even for a
+    // user who owns both documents.
+    let other = store
+        .create_doc(CreateDocInput {
+            owner_id: Some(owner.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let foreign = format!("/api/v1/docs/{}/comments/{comment_id}", other.id);
+    let foreign_message = format!("{foreign}/messages/{owner_reply_id}");
+    let wrong_doc = json!({ "bodyMd": "Wrong document" });
+    for (method, path, payload) in [
+        (
+            "POST",
+            format!("{foreign}/messages"),
+            Some(wrong_doc.clone()),
+        ),
+        ("POST", format!("{foreign}/resolve"), None),
+        ("POST", format!("{foreign}/reopen"), None),
+        ("PATCH", format!("{foreign}/anchor"), Some(anchor.clone())),
+        ("PATCH", foreign_message.clone(), Some(wrong_doc)),
+        ("DELETE", foreign_message, None),
+    ] {
+        let error = request(addr, method, &path, &owner_jar, payload, 404).await;
+        assert_eq!(error["code"], "COMMENT_NOT_FOUND", "{method} {path}");
+    }
+    assert_eq!(
+        request(addr, "GET", &comments, &viewer_jar, None, 200).await,
+        list
+    );
+
     request(addr, "DELETE", &doc_path, &owner_jar, None, 200).await;
     for path in [&comments, &reply_path, &resolve, &reopen] {
         let error = request(

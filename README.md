@@ -122,7 +122,7 @@ Every setting in [`config.sample.toml`](config.sample.toml) can be overridden wi
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the dev shell, `just check` and the codebase layout. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the dev shell, `just check` and the contribution guidelines. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
