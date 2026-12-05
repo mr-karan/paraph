@@ -752,7 +752,7 @@ function normalizeNodeContent(node: Node): (Node | Node[])[] {
     }
   });
 
-  // Match init_empty_doc & docs/spec.md §4.3: every empty textblock owns an initial empty LoroText.
+  // Match init_empty_doc: every empty textblock owns an initial empty LoroText.
   if (node.isTextblock && res.length === 0) {
     res.push([]);
   }

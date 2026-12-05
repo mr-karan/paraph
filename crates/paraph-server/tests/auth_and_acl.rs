@@ -2290,6 +2290,32 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
             .is_none());
     }
 
+    // 15. A session stops authenticating at its expiry: the socket it opened is closed with
+    //     4401 and its cookie no longer reaches the API.
+    {
+        let token = generate_session_token();
+        store
+            .create_session(
+                &sha256_bytes(&token),
+                alice_id,
+                None,
+                None,
+                OffsetDateTime::now_utc() + TimeDuration::seconds(2),
+            )
+            .await
+            .unwrap();
+        let mut expiring_jar = CookieJar::default();
+        expiring_jar.absorb_set_cookies(&[format!("__Host-paraph_session={token}")]);
+        let (mut expiring_ws, _, _) = handshake_ws_auth(addr, &doc_slug, &expiring_jar).await;
+        assert_eq!(wait_for_revoked_close(&mut expiring_ws).await, 4401);
+        assert_eq!(
+            http_req(addr, "GET", "/api/v1/docs", Some(&mut expiring_jar), None)
+                .await
+                .status,
+            401
+        );
+    }
+
     hub.shutdown_all().await;
 }
 
