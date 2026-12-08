@@ -643,16 +643,12 @@ async function runConcurrent500Edits(alice, bob, server, slug, sentinel) {
   );
   assertAll500TokensPresent(converged.text, sentinel);
 
-  // Wait for rolling 200-op compaction (at ops 200 & 400) AND final snapshot compaction
-  // covering all 500+ edits + durable FTS persistence before SIGKILL.
+  // A WAL entry can contain multiple editor transactions. Check the content
+  // saved by compaction before killing the server.
   await pollUntil(
     "rolling compaction + settled compacted snapshot + FTS persistence",
     async () => {
       if (server.compactions.length < 3) {
-        return false;
-      }
-      const latestCompaction = server.compactions[server.compactions.length - 1];
-      if (!latestCompaction || latestCompaction.lastSeq < 500) {
         return false;
       }
       const query = encodeURIComponent(`A250 B250 ${sentinel}`);
@@ -662,7 +658,15 @@ async function runConcurrent500Edits(alice, bob, server, slug, sentinel) {
       }
       const body = await res.json();
       const items = body?.data?.items ?? [];
-      return items.some((doc) => doc.slug === slug);
+      const doc = items.find((item) => item.slug === slug);
+      if (!doc) return false;
+      const versionsUrl = `${server.baseUrl}/api/v1/docs/${doc.id}/versions`;
+      const versions = await (await fetch(versionsUrl)).json();
+      const latest = versions.data.find((version) => version.kind === "auto");
+      if (!latest) return false;
+      const detail = await (await fetch(`${versionsUrl}/${latest.id}`)).json();
+      assertAll500TokensPresent(detail.data.markdown, sentinel);
+      return true;
     },
     20_000,
     100,

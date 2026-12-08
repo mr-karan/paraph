@@ -50,3 +50,12 @@ export function authorSlotFromId(authorId: string): string {
   }
   return `a${(hash % 8) + 1}`;
 }
+
+export function ownerActorKey(key: string): string {
+  const token = key.indexOf("/token:");
+  return key.startsWith("user:") && token !== -1 ? key.slice(0, token) : key;
+}
+
+export function isAgentActor(key: string): boolean {
+  return ownerActorKey(key) !== key;
+}

@@ -766,6 +766,7 @@ async fn exercise(db_url: &str) {
             .mutate_comment(
                 doc.id,
                 &paraph_server::store::comments::CommentActor {
+                    token_id: None,
                     user_id: Some(owner.id),
                     link_id: None,
                     anon_id: None,

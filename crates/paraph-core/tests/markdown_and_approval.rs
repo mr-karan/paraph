@@ -65,6 +65,351 @@ fn suggest_meta(id: &str) -> loro::LoroValue {
 }
 
 #[test]
+fn markdown_suggestions_track_whole_words_and_phrases() {
+    for (before, after, deleted, inserted) in [
+        (
+            "Hold the digest until every route has reported its overnight count.",
+            "Hold the digest until the night supervisor confirms the final route count.",
+            vec!["every route has reported its overnight"],
+            vec!["the night supervisor confirms the final route"],
+        ),
+        (
+            "A late route.",
+            "A later route.",
+            vec!["late"],
+            vec!["later"],
+        ),
+        (
+            "Routes close.",
+            "Routes close. Send one digest.",
+            vec![],
+            vec![" Send one digest."],
+        ),
+        ("Ready, dispatch.", "Ready; dispatch.", vec![","], vec![";"]),
+        (
+            "north—intercontinental—east",
+            "north:intercontinental:east",
+            vec!["—", "—"],
+            vec![":", ":"],
+        ),
+        ("到站，发车。", "到港，发车。", vec!["站"], vec!["港"]),
+        (
+            "Driver 👩🏽‍🚒 ready.",
+            "Driver 👩🏽‍🔧 ready.",
+            vec!["👩🏽‍🚒"],
+            vec!["👩🏽‍🔧"],
+        ),
+        (
+            "red depot east",
+            "tan depot west",
+            vec!["red", "east"],
+            vec!["tan", "west"],
+        ),
+    ] {
+        let doc = document(before);
+        apply_raw_markdown_edit(
+            &doc,
+            after,
+            WriteMode::AsSuggestion {
+                sug_id: "change".into(),
+                now_ms: 1,
+            },
+            &actor(Role::Suggest),
+        )
+        .unwrap();
+        let rich = text_at(&doc, 0, 0).get_richtext_value().to_json_value();
+        let marked = |key: &str| -> Vec<&str> {
+            rich.as_array()
+                .unwrap()
+                .iter()
+                .filter(|run| !run["attributes"][key].is_null())
+                .map(|run| run["insert"].as_str().unwrap())
+                .collect()
+        };
+        assert_eq!(marked("suggestionDelete:change"), deleted, "{before}");
+        assert_eq!(marked("suggestionInsert:change"), inserted, "{after}");
+        assert_eq!(markdown(&doc), before);
+        paraph_core::accept_suggestion(&doc, "change").unwrap();
+        assert_eq!(markdown(&doc), after);
+    }
+}
+
+fn assert_edit_round_trip(before: &str, after: &str) {
+    let doc = document(before);
+    let proposed = doc.fork();
+    apply_raw_markdown_edit(
+        &proposed,
+        after,
+        WriteMode::AsSuggestion {
+            sug_id: "change".into(),
+            now_ms: 1,
+        },
+        &actor(Role::Suggest),
+    )
+    .unwrap();
+    let rejected = proposed.fork();
+    paraph_core::reject_suggestion(&rejected, "change").unwrap();
+    assert_eq!(
+        text_at(&rejected, 0, 0).to_string(),
+        before,
+        "reject {before:?} → {after:?}"
+    );
+    paraph_core::accept_suggestion(&proposed, "change").unwrap();
+    assert_eq!(
+        text_at(&proposed, 0, 0).to_string(),
+        after,
+        "accept {before:?} → {after:?}"
+    );
+    edit(&doc, after);
+    assert_eq!(
+        text_at(&doc, 0, 0).to_string(),
+        after,
+        "direct {before:?} → {after:?}"
+    );
+}
+
+#[test]
+fn shifted_insert_and_delete_ranges_round_trip() {
+    for (before, after) in [
+        ("👩🏽‍🚒is", "is , is . 本"),
+        (
+            "passingilfailss本passing,failingnotpassing",
+            "passing il fail    ss passing , 本 not",
+        ),
+        ("can't is x x 👩🏽‍🚒 the ,", "pass a x 👩🏽‍🚒 the ,"),
+        ("The test is passing", "The build is failing"),
+    ] {
+        assert_edit_round_trip(before, after);
+        let diff = diff_prosemirror_versions(
+            &baseline(&document(before)),
+            &baseline(&document(after)),
+            &[],
+        )
+        .unwrap();
+        for (omit, expected) in [(DiffOp::Insert, before), (DiffOp::Delete, after)] {
+            let side: String = diff[0]
+                .segments
+                .iter()
+                .filter(|s| s.op != omit)
+                .map(|s| s.text.as_str())
+                .collect();
+            assert_eq!(side, expected);
+        }
+    }
+}
+
+#[test]
+fn code_and_link_replacements_resolve_with_the_original_format() {
+    for (before, after) in [
+        ("Use `first` here.", "Use `last` here."),
+        (
+            "See [first](https://example.org).",
+            "See [last](https://example.org).",
+        ),
+    ] {
+        let doc = document(before);
+        apply_raw_markdown_edit(
+            &doc,
+            after,
+            WriteMode::AsSuggestion {
+                sug_id: "change".into(),
+                now_ms: 1,
+            },
+            &actor(Role::Suggest),
+        )
+        .unwrap();
+        let rejected = doc.fork();
+        paraph_core::reject_suggestion(&rejected, "change").unwrap();
+        assert_eq!(markdown(&rejected), before);
+        paraph_core::accept_suggestion(&doc, "change").unwrap();
+        assert_eq!(markdown(&doc), after);
+    }
+}
+
+const MAYA: &str = "user:maya";
+const CLAUDE: &str = "user:alex/token:claude";
+
+fn assert_pending_edit_merges(before: &str, edits: [(&str, &str); 2], expected: &str) {
+    let doc = document(before);
+    for (id, (key, source)) in ["first", "second"].into_iter().zip(edits) {
+        apply_raw_markdown_edit(
+            &doc,
+            source,
+            WriteMode::AsSuggestion {
+                sug_id: id.into(),
+                now_ms: 1,
+            },
+            &VerifiedActor {
+                actor_key: key.into(),
+                display_name: id.into(),
+                role: Role::Suggest,
+            },
+        )
+        .unwrap();
+    }
+    for order in [["first", "second"], ["second", "first"]] {
+        let merged = doc.fork();
+        for id in order {
+            paraph_core::accept_suggestion(&merged, id).unwrap();
+        }
+        assert_eq!(
+            text_at(&merged, 0, 0).to_string(),
+            expected,
+            "{before:?}, {edits:?}, {order:?}"
+        );
+    }
+}
+
+#[test]
+fn folding_keeps_pending_insertions_on_either_side_of_an_equal_word() {
+    for (before, rewrite) in [
+        ("The test is passing", "The build is failing"),
+        ("The build is failing", "The test is passing"),
+    ] {
+        for insertion in [" very is ", " is very "] {
+            assert_pending_edit_merges(
+                before,
+                [
+                    (MAYA, &before.replace(" is ", insertion)),
+                    (CLAUDE, rewrite),
+                ],
+                &rewrite.replace(" is ", insertion),
+            );
+        }
+    }
+}
+
+// The folded rewrite stores one deletion followed by one insertion. It has no
+// shared glyph for "is" on which to anchor a subsequent insertion on both sides
+// of the rewrite. The later text inherits the deletion and disappears on accept.
+#[test]
+#[ignore = "inserting into an already folded replacement needs an anchor in both versions"]
+fn insertion_submitted_after_a_folded_rewrite_survives_acceptance() {
+    for insertion in [" very is ", " is very "] {
+        assert_pending_edit_merges(
+            "The test is passing",
+            [
+                (CLAUDE, "The build is failing"),
+                (MAYA, &"The test is passing".replace(" is ", insertion)),
+            ],
+            &"The build is failing".replace(" is ", insertion),
+        );
+    }
+}
+
+#[test]
+fn seeded_word_edits_round_trip() {
+    const TOKENS: &[&str] = &[
+        "is",
+        "fail",
+        "passing",
+        "can't",
+        "the",
+        "x",
+        "本",
+        "夜",
+        "👩🏽‍🚒",
+        "🚚",
+        ",",
+        ".",
+        " ",
+        "   ",
+    ];
+    let mut state = 0x6c6f726fu64;
+    let mut pick = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let mut checked = 0;
+    while checked < 3000 {
+        let mut phrase = || {
+            let count = 2 + pick(9);
+            (0..count)
+                .map(|_| TOKENS[pick(TOKENS.len())])
+                .collect::<String>()
+        };
+        let before = phrase();
+        let after = phrase();
+        let (before, after) = (before.trim(), after.trim());
+        if !before.is_empty() && !after.is_empty() && before != after {
+            assert_edit_round_trip(before, after);
+            // Keep the shared word and its delimiters unique, so both flanks can
+            // contain arbitrary whitespace and still have one expected merge.
+            if checked % 5 == 0 {
+                let (pending, middle) = match pick(3) {
+                    0 => ("train/🚚/of/depot", "🚚/of"),
+                    1 => ("train/of/🚚/depot", "of/🚚"),
+                    _ => ("train/depot", ""),
+                };
+                let expected = if middle.is_empty() {
+                    format!("{before}/{after}")
+                } else {
+                    format!("{before}/{middle}/{after}")
+                };
+                assert_pending_edit_merges(
+                    "train/of/depot",
+                    [(MAYA, pending), (CLAUDE, &format!("{before}/of/{after}"))],
+                    &expected,
+                );
+            }
+            checked += 1;
+        }
+    }
+}
+
+#[test]
+fn folded_replacement_preserves_another_authors_pending_word() {
+    for mark in ["suggestionDelete:maya", "suggestionFormat:maya:bold"] {
+        let doc = document("The test is passing");
+        let text = text_at(&doc, 0, 0);
+        let mut meta = suggest_meta("maya").to_json_value();
+        if mark.starts_with("suggestionFormat:") {
+            meta["markType"] = json!("bold");
+            meta["op"] = json!("add");
+        }
+        text.mark(9..11, mark, loro::LoroValue::from_json(&meta.to_string()))
+            .unwrap();
+        doc.commit();
+        let stats = apply_raw_markdown_edit(
+            &doc,
+            "The build is failing",
+            WriteMode::AsSuggestion {
+                sug_id: "agent".into(),
+                now_ms: 2,
+            },
+            &actor(Role::Suggest),
+        )
+        .unwrap();
+        assert!(stats.superseded_suggestion_ids.is_empty());
+        paraph_core::accept_suggestion(&doc, "agent").unwrap();
+        assert_eq!(markdown(&doc), "The build is failing");
+        let open = paraph_core::extract_open_suggestions(&doc).unwrap();
+        assert_eq!(
+            open.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["maya"]
+        );
+        let runs = text.get_richtext_value().to_json_value();
+        let marked = runs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|run| !run["attributes"][mark].is_null())
+            .map(|run| run["insert"].as_str().unwrap())
+            .collect::<String>();
+        assert_eq!(marked, "is");
+        paraph_core::accept_suggestion(&doc, "maya").unwrap();
+        let expected = if mark.starts_with("suggestionFormat:") {
+            "The build **is** failing"
+        } else {
+            "The build  failing"
+        };
+        assert_eq!(markdown(&doc), expected);
+    }
+}
+
+#[test]
 fn raw_edit_preserves_exact_anchors_and_pending_suggestions() {
     use loro::cursor::Side;
 

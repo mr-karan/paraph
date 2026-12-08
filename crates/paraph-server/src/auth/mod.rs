@@ -34,7 +34,61 @@ pub struct RequestContext {
     pub user_agent: Option<String>,
 }
 
+pub(crate) fn token_actor_key(
+    owner: impl std::fmt::Display,
+    token: impl std::fmt::Display,
+) -> String {
+    format!("user:{owner}/token:{token}")
+}
+
+// Match the editor's authorSlotFromId for a token that has no live presence.
+pub(crate) fn token_color_index(key: &str) -> i16 {
+    let hash = key.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(u32::from(byte))
+    });
+    (hash % 8) as i16
+}
+
+pub(crate) fn actor_token_id(key: &str) -> Option<Uuid> {
+    key.strip_prefix("user:")?
+        .split_once("/token:")?
+        .1
+        .parse()
+        .ok()
+}
+
+pub(crate) fn user_actor(
+    user: &UserRecord,
+    token: Option<(Uuid, &str)>,
+    role: Role,
+) -> paraph_core::VerifiedActor {
+    let (actor_key, display_name) = match token {
+        Some((id, name)) => (
+            token_actor_key(user.id, id),
+            format!("{name} · via {}", user.display_name),
+        ),
+        None => (format!("user:{}", user.id), user.display_name.clone()),
+    };
+    paraph_core::VerifiedActor {
+        actor_key,
+        display_name,
+        role,
+    }
+}
+
 impl RequestContext {
+    pub(crate) fn token_id(&self) -> Option<Uuid> {
+        self.api_token.as_ref().map(|token| token.id)
+    }
+
+    pub(crate) fn user_actor(&self, user: &UserRecord, role: Role) -> paraph_core::VerifiedActor {
+        user_actor(
+            user,
+            self.api_token.as_ref().map(|t| (t.id, t.name.as_str())),
+            role,
+        )
+    }
+
     pub fn has_oidc_session(&self) -> bool {
         self.session_user
             .as_ref()
@@ -318,6 +372,12 @@ pub(crate) async fn resolve_doc_access_with_mode(
                 }
                 None => (None, None, None),
             };
+            let actor = ctx.user_actor(user, role);
+            let color_index = if ctx.api_token.is_some() {
+                token_color_index(&actor.actor_key)
+            } else {
+                user.color_index.rem_euclid(8)
+            } as u8;
             return Ok(Some(EffectiveDocAccess {
                 role,
                 user: Some(user.clone()),
@@ -325,10 +385,10 @@ pub(crate) async fn resolve_doc_access_with_mode(
                 grant_token_hash,
                 link_expires_at,
                 anon_id: None,
-                actor_key: format!("user:{}", user.id),
-                display_name: user.display_name.clone(),
-                avatar_url: user.avatar_url.clone(),
-                color_index: (user.color_index.rem_euclid(8)) as u8,
+                actor_key: actor.actor_key,
+                display_name: actor.display_name,
+                avatar_url: user.avatar_url.clone().filter(|_| ctx.api_token.is_none()),
+                color_index,
                 dev_open_access: false,
             }));
         }

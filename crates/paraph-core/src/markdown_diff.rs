@@ -1,4 +1,5 @@
 mod parse;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -10,7 +11,7 @@ use loro::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use similar::{capture_diff_slices_deadline, Algorithm, DiffOp, DiffTag};
+use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
 
 use crate::schema::{block_source_digest, json_to_loro_value, read_node_name, source_group_digest};
 use crate::{
@@ -190,7 +191,9 @@ pub(crate) enum Match {
     Insert(usize),
 }
 
-pub(crate) fn bounded_diff<T: Eq + Ord + std::hash::Hash>(old: &[T], new: &[T]) -> Vec<DiffOp> {
+pub(crate) type DiffRanges = (DiffTag, Range<usize>, Range<usize>);
+
+pub(crate) fn bounded_diff<T: Eq + Ord + std::hash::Hash>(old: &[T], new: &[T]) -> Vec<DiffRanges> {
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let suffix = old[prefix..]
         .iter()
@@ -202,28 +205,35 @@ pub(crate) fn bounded_diff<T: Eq + Ord + std::hash::Hash>(old: &[T], new: &[T]) 
     let new_len = new.len() - prefix - suffix;
     if old_len.saturating_mul(new_len) <= 1_000_000 {
         let deadline = Some(similar::Instant::now() + std::time::Duration::from_millis(50));
-        return capture_diff_slices_deadline(Algorithm::Myers, old, new, deadline);
+        // Myers can report a stale index on the empty side of an insertion or deletion.
+        // The operation lengths give contiguous ranges on both sides of the edit.
+        let (mut old_cursor, mut new_cursor) = (0, 0);
+        return capture_diff_slices_deadline(Algorithm::Myers, old, new, deadline)
+            .into_iter()
+            .map(|op| {
+                let (tag, from, to) = op.as_tag_tuple();
+                let before = old_cursor..old_cursor + from.len();
+                let after = new_cursor..new_cursor + to.len();
+                (old_cursor, new_cursor) = (before.end, after.end);
+                (tag, before, after)
+            })
+            .collect();
     }
     let mut ops = Vec::with_capacity(3);
     if prefix > 0 {
-        ops.push(DiffOp::Equal {
-            old_index: 0,
-            new_index: 0,
-            len: prefix,
-        });
+        ops.push((DiffTag::Equal, 0..prefix, 0..prefix));
     }
-    ops.push(DiffOp::Replace {
-        old_index: prefix,
-        old_len,
-        new_index: prefix,
-        new_len,
-    });
+    ops.push((
+        DiffTag::Replace,
+        prefix..old.len() - suffix,
+        prefix..new.len() - suffix,
+    ));
     if suffix > 0 {
-        ops.push(DiffOp::Equal {
-            old_index: prefix + old_len,
-            new_index: prefix + new_len,
-            len: suffix,
-        });
+        ops.push((
+            DiffTag::Equal,
+            old.len() - suffix..old.len(),
+            new.len() - suffix..new.len(),
+        ));
     }
     ops
 }
@@ -246,16 +256,14 @@ pub(crate) fn match_sequence(
     let old_ids: Vec<_> = old.iter().map(&mut intern_key).collect();
     let new_ids: Vec<_> = new.iter().map(&mut intern_key).collect();
     let mut matches = Vec::new();
-    for op in bounded_diff(&old_ids, &new_ids) {
-        let (tag, before, after) = op.as_tag_tuple();
+    for (tag, before, after) in bounded_diff(&old_ids, &new_ids) {
         if tag == DiffTag::Equal {
             matches.extend(before.zip(after).map(|(i, j)| Match::Equal(i, j)));
             continue;
         }
         let old_kinds: Vec<_> = old[before.clone()].iter().map(&key).collect();
         let new_kinds: Vec<_> = new[after.clone()].iter().map(&key).collect();
-        for pair in bounded_diff(&old_kinds, &new_kinds) {
-            let (tag, from, to) = pair.as_tag_tuple();
+        for (tag, from, to) in bounded_diff(&old_kinds, &new_kinds) {
             let from = from.start + before.start..from.end + before.start;
             let to = to.start + after.start..to.end + after.start;
             if tag == DiffTag::Equal {
@@ -552,12 +560,13 @@ fn collect_suggestion_ids(map: &LoroMap, ids: &mut BTreeSet<String>) {
     }
 }
 
-struct Editor {
+struct Editor<'a> {
+    anchored_texts: &'a BTreeSet<String>,
     meta: Option<Value>,
     superseded: BTreeSet<String>,
 }
 
-impl Editor {
+impl Editor<'_> {
     fn id(&self) -> Option<&str> {
         self.meta.as_ref().and_then(|meta| meta["id"].as_str())
     }
@@ -789,6 +798,17 @@ pub fn apply_raw_markdown_edit(
     mode: WriteMode,
     actor: &VerifiedActor,
 ) -> Result<MarkdownDiffStats, CoreError> {
+    apply_raw_markdown_edit_with_anchors(doc, new_markdown, mode, actor, &BTreeSet::new())
+}
+
+/// Preserve equal glyphs in text containers referenced by external comment cursors.
+pub fn apply_raw_markdown_edit_with_anchors(
+    doc: &LoroDoc,
+    new_markdown: &str,
+    mode: WriteMode,
+    actor: &VerifiedActor,
+    anchored_texts: &BTreeSet<String>,
+) -> Result<MarkdownDiffStats, CoreError> {
     let meta = match mode {
         WriteMode::DirectEdit if actor.role.can_edit() => None,
         WriteMode::AsSuggestion { sug_id, now_ms } if actor.role.can_suggest() => {
@@ -823,6 +843,7 @@ pub fn apply_raw_markdown_edit(
         return Err(loro::LoroError::EditWhenDetached.into());
     }
     let mut editor = Editor {
+        anchored_texts,
         meta,
         superseded: BTreeSet::new(),
     };
@@ -839,6 +860,7 @@ pub fn apply_raw_markdown_edit(
             &target,
             &sources,
             &mut Editor {
+                anchored_texts,
                 meta: editor.meta.clone(),
                 superseded: BTreeSet::new(),
             },
@@ -895,10 +917,7 @@ fn match_projected_blocks(
         .collect();
     let anchors = bounded_diff(&old_sources, &new_sources)
         .into_iter()
-        .filter_map(|op| {
-            let (tag, old, new) = op.as_tag_tuple();
-            (tag == DiffTag::Equal).then(|| old.zip(new))
-        })
+        .filter_map(|(tag, old, new)| (tag == DiffTag::Equal).then(|| old.zip(new)))
         .flatten()
         .map(|(i, j)| (i, j, true))
         .chain(std::iter::once((visible.len(), target.len(), false)));
@@ -959,7 +978,7 @@ fn apply_edit(
     doc: &LoroDoc,
     target: &[Value],
     sources: &[Option<&str>],
-    editor: &mut Editor,
+    editor: &mut Editor<'_>,
 ) -> Result<MarkdownDiffStats, CoreError> {
     let root = doc.get_map(ROOT_DOC_KEY);
     let children = child_list(&root).expect("validated document has a block list");
@@ -978,7 +997,7 @@ fn apply_edit(
 type MarkPatch = BTreeMap<String, Option<Value>>;
 type MarkSpans = BTreeMap<(usize, String), Vec<(Range<usize>, Option<Value>)>>;
 
-impl Editor {
+impl Editor<'_> {
     fn mark_patch(&mut self, old: &Marks, new: &Marks) -> MarkPatch {
         let mut patch = MarkPatch::new();
         for key in old.keys().chain(new.keys()) {
@@ -1014,22 +1033,52 @@ impl Editor {
 
     fn edit_text(&mut self, texts: &[LoroText], desired: &[Glyph]) -> Result<(), CoreError> {
         let snapshots: Vec<_> = texts.iter().map(live_glyphs).collect();
-        let old: Vec<_> = snapshots
-            .iter()
-            .enumerate()
-            .flat_map(|(run, glyphs)| {
-                glyphs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, glyph)| baseline_visible(&glyph.marks))
-                    .map(move |(pos, glyph)| ((run, pos), glyph))
-            })
-            .collect();
-        let old_chars: Vec<_> = old.iter().map(|(_, glyph)| glyph.text).collect();
-        let new_chars: Vec<_> = desired.iter().map(|glyph| glyph.text).collect();
-
-        for op in bounded_diff(&old_chars, &new_chars).into_iter().rev() {
-            let (tag, before, after) = op.as_tag_tuple();
+        let mut old = Vec::new();
+        let mut insertion_gaps = Vec::new();
+        let mut hidden = false;
+        for (run, glyphs) in snapshots.iter().enumerate() {
+            for (pos, glyph) in glyphs.iter().enumerate() {
+                if !baseline_visible(&glyph.marks) {
+                    hidden = true;
+                    continue;
+                }
+                if hidden && !old.is_empty() {
+                    insertion_gaps.push(old.len());
+                }
+                hidden = false;
+                old.push(((run, pos), glyph));
+            }
+        }
+        let old_chars = old.iter().map(|(_, glyph)| glyph.text);
+        let new_chars = desired.iter().map(|glyph| glyph.text);
+        let ops = if self.meta.is_some() {
+            let anchored: Vec<_> = texts
+                .iter()
+                .map(|text| {
+                    !self.anchored_texts.is_empty()
+                        && self.anchored_texts.contains(&text.id().to_string())
+                })
+                .collect();
+            let pinned: Vec<_> = old
+                .iter()
+                .map(|((run, _), glyph)| {
+                    anchored[*run] || glyph.marks.keys().any(|key| suggestion_id(key).is_some())
+                })
+                .collect();
+            words::diff(
+                &old_chars.collect::<String>(),
+                &new_chars.collect::<String>(),
+                &pinned,
+                &insertion_gaps,
+            )
+        } else {
+            // Direct edits preserve CRDT character identities for cursors and pending marks.
+            bounded_diff(
+                &old_chars.collect::<Vec<_>>(),
+                &new_chars.collect::<Vec<_>>(),
+            )
+        };
+        for (tag, before, after) in ops.into_iter().rev() {
             if tag == DiffTag::Equal {
                 let patches = before.zip(after).map(|(i, j)| {
                     let (position, glyph) = old[i];

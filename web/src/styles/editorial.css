@@ -2416,6 +2416,10 @@ body,
   white-space: nowrap;
 }
 
+.m-author > :is(.avatar, .agent-badge, .m-time) {
+  flex-shrink: 0;
+}
+
 .m-time {
   color: var(--ink-tertiary);
   white-space: nowrap;

@@ -1,7 +1,10 @@
 use super::*;
-use paraph_core::{apply_raw_markdown_edit, extract_open_suggestions, project_markdown, WriteMode};
+use paraph_core::{
+    apply_raw_markdown_edit_with_anchors, extract_open_suggestions, project_markdown, WriteMode,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 pub(crate) enum AgentAction {
     Read(MarkdownExportMode),
@@ -43,6 +46,25 @@ impl RoomHub {
 fn hash(doc: &LoroDoc) -> String {
     crate::auth::tokens::hex_encode(&Sha256::digest(doc.oplog_frontiers().encode()))
 }
+fn apply_agent_markdown_edit(
+    staged: &LoroDoc,
+    markdown: &str,
+    mode: WriteMode,
+    actor: &VerifiedActor,
+    anchors: &BTreeSet<String>,
+) -> Result<Option<String>, ServerError> {
+    let candidate = match &mode {
+        WriteMode::AsSuggestion { sug_id, .. } => Some(sug_id.clone()),
+        WriteMode::DirectEdit => None,
+    };
+    apply_raw_markdown_edit_with_anchors(staged, markdown, mode, actor, anchors)?;
+    let Some(id) = candidate else { return Ok(None) };
+    Ok(extract_open_suggestions(staged)?
+        .iter()
+        .any(|mark| mark.id == id)
+        .then_some(id))
+}
+
 fn ambiguous() -> ServerError {
     ServerError::Conflict {
         code: "PATCH_TARGET_CONFLICT",
@@ -141,14 +163,12 @@ impl DocRoomActor {
                 let markdown = edit.apply(&self.doc)?;
                 let staged = self.doc.fork();
                 configure_loro_styles(&staged);
-                let candidate = match &mode {
-                    WriteMode::AsSuggestion { sug_id, .. } => Some(sug_id.clone()),
-                    WriteMode::DirectEdit => None,
-                };
-                let diff = apply_raw_markdown_edit(&staged, &markdown, mode, &request.actor)?;
-                if diff.blocks_inserted + diff.blocks_modified + diff.blocks_deleted > 0 {
-                    suggestion_id = candidate;
-                }
+                let anchors = self
+                    .store
+                    .markdown_comment_anchors(self.doc_id, &mode)
+                    .await?;
+                suggestion_id =
+                    apply_agent_markdown_edit(&staged, &markdown, mode, &request.actor, &anchors)?;
                 staged
             }
             AgentAction::Resolve(action) => {
@@ -188,6 +208,8 @@ impl DocRoomActor {
             project_markdown_and_summary(&staged, MarkdownExportMode::AcceptedBaseline)?;
         let count = summary.open_suggestion_count as i32;
         let batch = PendingWalUpdate {
+            actor_name: crate::auth::actor_token_id(&request.actor.actor_key)
+                .map(|_| request.actor.display_name.clone()),
             actor_user_id: request.user_id,
             actor_link_id: None,
             actor_key: request.actor.actor_key.clone(),
@@ -225,5 +247,70 @@ impl DocRoomActor {
             response["suggestionId"] = json!(id);
         }
         Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paraph_core::apply_raw_markdown_edit;
+
+    #[test]
+    fn token_markdown_edit_preserves_pending_owner_insert_and_reports_its_own_id() {
+        let doc = LoroDoc::new();
+        paraph_core::init_empty_doc(&doc).unwrap();
+        let owner = VerifiedActor {
+            actor_key: "user:maya".into(),
+            display_name: "Maya".into(),
+            role: Role::Edit,
+        };
+        apply_raw_markdown_edit(&doc, "Next dispatch", WriteMode::DirectEdit, &owner).unwrap();
+        apply_raw_markdown_edit(
+            &doc,
+            "Next depot dispatch",
+            WriteMode::AsSuggestion {
+                sug_id: "original".into(),
+                now_ms: 1,
+            },
+            &owner,
+        )
+        .unwrap();
+
+        let staged = doc.fork();
+        let token = VerifiedActor {
+            actor_key: "user:maya/token:claude".into(),
+            display_name: "Claude · via Maya".into(),
+            role: Role::Suggest,
+        };
+        let propose = |markdown: &str, id: &str| {
+            apply_agent_markdown_edit(
+                &staged,
+                markdown,
+                WriteMode::AsSuggestion {
+                    sug_id: id.into(),
+                    now_ms: 2,
+                },
+                &token,
+                &BTreeSet::new(),
+            )
+            .unwrap()
+        };
+
+        // Leaving "depot" out of the source leaves the owner's pending insertion alone.
+        assert_eq!(propose("Next dispatch\n\n", "no-change"), None);
+        assert_eq!(staged.oplog_vv(), doc.oplog_vv());
+        assert_eq!(
+            propose("Next express dispatch", "express").as_deref(),
+            Some("express")
+        );
+        assert_ne!(staged.oplog_vv(), doc.oplog_vv());
+
+        let open = extract_open_suggestions(&staged).unwrap();
+        assert_eq!(open.len(), 2);
+        for (id, author) in [("original", &owner), ("express", &token)] {
+            assert!(open
+                .iter()
+                .any(|s| s.id == id && s.author_id == author.actor_key));
+        }
     }
 }

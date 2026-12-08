@@ -261,11 +261,10 @@ pub async fn upsert_doc_member_handler(
                 state.room_hub.notify_acl_change(doc.id).await;
                 record_audit(
                     &state.store,
+                    &ctx,
                     Some(actor_uid),
                     None,
                     None,
-                    ctx.ip_addr,
-                    ctx.user_agent,
                     Some(doc.id),
                     "acl.member_upsert",
                     json!({
@@ -334,11 +333,10 @@ pub async fn update_doc_member_handler(
             state.room_hub.notify_acl_change(doc.id).await;
             record_audit(
                 &state.store,
+                &ctx,
                 access.user.as_ref().map(|u| u.id),
                 None,
                 None,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(doc.id),
                 "acl.member_role_updated",
                 json!({
@@ -389,11 +387,10 @@ pub async fn remove_doc_member_handler(
             state.room_hub.notify_acl_change(doc.id).await;
             record_audit(
                 &state.store,
+                &ctx,
                 access.user.as_ref().map(|u| u.id),
                 None,
                 None,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(doc.id),
                 "acl.member_removed",
                 json!({ "targetUserId": target_user_id }),
@@ -574,11 +571,10 @@ pub async fn create_share_link_handler(
 
     record_audit(
         &state.store,
+        &ctx,
         Some(created_by),
         Some(record.id),
         None,
-        ctx.ip_addr,
-        ctx.user_agent,
         Some(doc.id),
         "share_link.create",
         json!({
@@ -644,11 +640,10 @@ pub async fn revoke_share_link_handler(
             state.room_hub.notify_acl_change(doc.id).await;
             record_audit(
                 &state.store,
+                &ctx,
                 access.user.as_ref().map(|u| u.id),
                 Some(link_id),
                 None,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(doc.id),
                 "share_link.revoke",
                 json!({ "linkId": link_id }),
@@ -802,7 +797,7 @@ fn format_audit_log_response(page: AuditLogPage, format: Option<&str>) -> Respon
         }
         Some("csv") => {
             let mut out = String::from(
-                "id,occurred_at,actor_user_id,actor_email,actor_display_name,actor_link_id,actor_anon_id,ip_addr,user_agent,doc_id,action,metadata\r\n",
+                "id,occurred_at,actor_user_id,actor_token_id,actor_email,actor_display_name,actor_link_id,actor_anon_id,ip_addr,user_agent,doc_id,action,metadata\r\n",
             );
             for item in &page.items {
                 append_audit_csv_row(&mut out, item);
@@ -835,14 +830,16 @@ fn format_audit_log_response(page: AuditLogPage, format: Option<&str>) -> Respon
 fn append_audit_csv_row(out: &mut String, item: &AuditLogEntry) {
     let meta_json = serde_json::to_string(&item.metadata).unwrap_or_else(|_| "{}".to_owned());
     let actor_user = item.actor_user_id.map(|u| u.to_string());
+    let actor_token = item.actor_token_id.map(|u| u.to_string());
     let actor_link = item.actor_link_id.map(|u| u.to_string());
     let doc_id = item.doc_id.map(|u| u.to_string());
 
     let id_str = item.id.to_string();
-    let cols: [(&str, bool); 12] = [
+    let cols: [(&str, bool); 13] = [
         (&id_str, false),
         (&item.occurred_at, true),
         (actor_user.as_deref().unwrap_or(""), true),
+        (actor_token.as_deref().unwrap_or(""), true),
         (item.actor_email.as_deref().unwrap_or(""), true),
         (item.actor_display_name.as_deref().unwrap_or(""), true),
         (actor_link.as_deref().unwrap_or(""), true),

@@ -24,7 +24,11 @@ const slots = computed(() => {
     for (const author of version.authorsSummary) colors.set(author.actorKey, author.colorIndex);
   }
   for (const member of approvals.members) colors.set(`user:${member.userId}`, member.colorIndex);
-  for (const reviewer of approvals.reviewers) colors.set(`user:${reviewer.reviewerId}`, reviewer.colorIndex);
+  for (const reviewer of approvals.reviewers) {
+    const owner = `user:${reviewer.reviewerId}`;
+    const key = reviewer.decidedByTokenId ? `${owner}/token:${reviewer.decidedByTokenId}` : owner;
+    colors.set(key, reviewer.colorIndex);
+  }
   for (const [actorId, index] of suggestions.authorColors) colors.set(actorId, index);
   return colors;
 });

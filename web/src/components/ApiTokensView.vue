@@ -266,7 +266,7 @@ const setupSnippets = computed(() => {
                       <option v-for="role in roleOptions" :key="role.value" :value="role.value">{{ role.label }}</option>
                     </select>
                   </label>
-                  <p id="token-role-hint" class="token-field-hint">Suggest forces AI agents to propose redlines and prevents direct edits to document text.</p>
+                  <p id="token-role-hint" class="token-field-hint">With Suggest, an agent's changes arrive as suggestions. It cannot edit the text directly.</p>
                   <label class="admin-field">
                     Scope
                     <select v-model="scopeType" class="role-select">

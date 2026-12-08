@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AuthorAvatar from "./AuthorAvatar.vue";
+import AgentBadge from "./AgentBadge.vue";
 import { hapticSuccess } from "../mobile/native";
 import { Check, Pencil, Trash2 } from "lucide-vue-next";
 import { computed, ref } from "vue";
@@ -9,7 +11,7 @@ import {
 import { useAuthStore } from "../stores/auth";
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
 import { useDocSessionStore } from "../stores/session";
-import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
+import { formatRelativeTime, ownerActorKey, slotClass } from "../utils/presentation";
 import CommentBody from "./CommentBody.vue";
 import CommentComposer from "./CommentComposer.vue";
 
@@ -38,7 +40,7 @@ const canModerate = computed(() => session.canManageSharing || auth.user?.isInst
 
 function owns(message: CommentMessage) {
   if (message.authorUserId) {
-    return session.actorKey === `user:${message.authorUserId}`;
+    return ownerActorKey(session.actorKey) === `user:${message.authorUserId}`;
   }
   return message.authorAnonId && session.actorKey.startsWith("link:") &&
     session.actorKey.slice(session.actorKey.lastIndexOf(":") + 1) === message.authorAnonId;
@@ -115,10 +117,9 @@ function changeStatus() {
         <div class="comment-message" :class="{ 'comment-reply': index > 0 }">
           <div class="m-card-head">
             <div class="m-author">
-              <span :class="['avatar avatar-sm', authorClass(message)]" aria-hidden="true">
-                {{ initialsFor(message.displayName) }}
-              </span>
+              <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="authorClass(message)" :name="message.displayName" :agent="!!message.authorTokenId" />
               <strong class="m-author-name" :title="message.displayName">{{ message.displayName }}</strong>
+              <AgentBadge v-if="message.authorTokenId" />
               <time class="m-time" :datetime="message.createdAt">· {{ formatRelativeTime(message.createdAt) }}</time>
             </div>
             <button

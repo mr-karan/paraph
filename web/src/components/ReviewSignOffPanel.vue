@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AuthorAvatar from "./AuthorAvatar.vue";
+import AgentBadge from "./AgentBadge.vue";
 import { AlertTriangle, Check, ShieldCheck, X } from "lucide-vue-next";
 import { DialogClose, DialogContent, DialogDescription, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, onMounted, ref, watch } from "vue";
@@ -92,12 +94,12 @@ onMounted(() => {
     <DialogPortal>
       <DialogContent class="signoff-panel" data-testid="review-sign-off-panel">
         <header class="signoff-header">
-          <DialogTitle><ShieldCheck :size="17" /> Review &amp; sign-off</DialogTitle>
+          <DialogTitle><ShieldCheck :size="17" /> Review and approvals</DialogTitle>
           <DialogClose as-child>
             <button class="btn btn-ghost btn-icon" type="button" aria-label="Close review"><X :size="16" /></button>
           </DialogClose>
         </header>
-        <DialogDescription class="sr-only">Manage reviewers and view sign-off decisions.</DialogDescription>
+        <DialogDescription class="sr-only">Manage reviewers and view review decisions.</DialogDescription>
 
         <div class="signoff-body">
           <div class="signoff-status">
@@ -118,7 +120,7 @@ onMounted(() => {
           <AuthorDiff v-if="approvals.diff" :blocks="approvals.diff" />
 
           <form v-if="isReviewer && canDecide" class="signoff-card" @submit.prevent="decide('approved')">
-            <label for="signoff-note">Your sign-off</label>
+            <label for="signoff-note">Your review</label>
             <textarea id="signoff-note" v-model="note" class="text-input signoff-note" maxlength="2000" placeholder="Optional note" />
             <div class="signoff-actions">
               <button class="btn signoff-request-changes" type="button" :disabled="approvals.saving" @click="decide('changes_requested')">
@@ -137,13 +139,13 @@ onMounted(() => {
             <div v-for="reviewer in approvals.reviewers" :key="reviewer.id" class="signoff-reviewer">
               <div class="signoff-row">
                 <span class="signoff-person">
-                  <span :class="['avatar', 'avatar-sm', slotClass(reviewer.colorIndex)]">{{ initialsFor(reviewer.reviewerName) }}</span>
-                  <strong>{{ reviewer.reviewerName }}</strong>
+                  <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="slotClass(reviewer.colorIndex)" :name="reviewer.reviewerName" :agent="!!reviewer.decidedByTokenId" />
+                  <strong>{{ reviewer.reviewerName }}</strong> <AgentBadge v-if="reviewer.decidedByTokenId" />
                 </span>
                 <span class="badge" :class="statuses[reviewer.status].style">{{ statuses[reviewer.status].label }}</span>
               </div>
               <div class="signoff-meta history-muted">
-                <span v-if="reviewer.versionId">Signed <code :title="reviewer.versionId">{{ versionReference(reviewer.versionId) }}</code> · </span>
+                <span v-if="reviewer.versionId">Approved <code :title="reviewer.versionId">{{ versionReference(reviewer.versionId) }}</code> · </span>
                 <time :datetime="reviewer.decidedAt ?? reviewer.requestedAt" :title="reviewer.decidedAt ?? reviewer.requestedAt">
                   {{ formatRelativeTime(reviewer.decidedAt ?? reviewer.requestedAt) }}
                 </time>

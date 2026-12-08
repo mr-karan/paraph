@@ -23,7 +23,8 @@ impl PgStore {
     ) -> Result<Vec<ReviewerAttestation>, ServerError> {
         sqlx::query_as(
             "SELECT CAST(a.id AS TEXT) AS id, CAST(a.reviewer_id AS TEXT) AS reviewer_id,
-                    u.display_name AS reviewer_name, u.color_index,
+                    COALESCE(a.decided_by_agent_name, u.display_name) AS reviewer_name, u.color_index,
+                    CAST(a.decided_by_token_id AS TEXT) AS decided_by_token_id,
                     CAST(a.requested_by AS TEXT) AS requested_by, a.status,
                     CAST(a.version_id AS TEXT) AS version_id, a.note,
                     to_char(a.requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS requested_at, to_char(a.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS decided_at
@@ -74,7 +75,7 @@ impl PgStore {
                      )
                      ON CONFLICT (doc_id, reviewer_id) DO UPDATE SET
                          requested_by = excluded.requested_by, requested_at = excluded.requested_at,
-                         status = 'pending', decided_at = NULL, version_id = NULL,
+                         status = 'pending', decided_by_token_id = NULL, decided_by_agent_name = NULL, decided_at = NULL, version_id = NULL,
                          frontiers_hash = NULL, note = NULL",
                 )
                 .bind(doc_id)
@@ -134,7 +135,9 @@ impl PgStore {
                 }
                 let updated = sqlx::query(
                     "UPDATE doc_approvals SET status = $1, version_id = $2, frontiers_hash = $3,
-                            note = $4, decided_at = now()
+                            note = $4, decided_by_token_id = $7,
+                            decided_by_agent_name = (SELECT t.name || ' · via ' || u.display_name FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = $7),
+                            decided_at = now()
                      WHERE doc_id = $5 AND reviewer_id = $6",
                 )
                 .bind(status)
@@ -143,6 +146,7 @@ impl PgStore {
                 .bind(note)
                 .bind(doc_id)
                 .bind(actor_id)
+                .bind(audit.actor_token_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(history_error("submit approval"))?;

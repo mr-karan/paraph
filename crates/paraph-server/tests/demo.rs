@@ -135,17 +135,63 @@ async fn exercise(url: &str) {
     assert_eq!(threads.comments[0].messages.len(), 2);
     assert!(threads.comments[0].start_cursor.is_some());
     assert_eq!(threads.comments[0].messages[0].mentions.len(), 1);
-    for slug in ["queue-rfc", "field-notes"] {
-        assert_eq!(
-            store
-                .get_doc_by_slug(slug)
-                .await
-                .unwrap()
-                .unwrap()
-                .open_suggestions_count,
-            1
-        );
+    let reply = &threads.comments[0].messages[1];
+    assert_eq!(reply.display_name, "Cursor · via Priya Nair");
+    assert!(reply.author_token_id.is_some());
+    assert!(reply.body_md.contains("@[River Street dispatch](team:"));
+    assert_eq!(reply.mentions.len(), 5);
+    let replica = loro::LoroDoc::new();
+    replica.import(&room.snapshot_blob).unwrap();
+    let marks = paraph_core::extract_open_suggestions(&replica).unwrap();
+    assert_eq!(marks.len(), 3);
+    assert_eq!(rfc.open_suggestions_count, 3);
+    for (name, kind) in [
+        ("Priya Nair", paraph_core::SuggestionKind::Insert),
+        (
+            "Claude · via Maya Ferreira",
+            paraph_core::SuggestionKind::Replace,
+        ),
+        (
+            "Cursor · via Priya Nair",
+            paraph_core::SuggestionKind::Insert,
+        ),
+    ] {
+        let mark = marks.iter().find(|mark| mark.author_name == name).unwrap();
+        assert_eq!(mark.kind, kind);
+        if name.starts_with("Claude") {
+            let thread = &threads.comments[0];
+            assert_eq!(thread.suggestion_id.as_deref(), Some(mark.id.as_str()));
+            assert_eq!(thread.messages[0].display_name, name);
+            assert!(thread.messages[0].author_token_id.is_some());
+        }
+        if name.starts_with("Cursor") {
+            assert_eq!(
+                mark.author_id,
+                format!(
+                    "user:{}/token:{}",
+                    reply.author_user_id.unwrap(),
+                    reply.author_token_id.unwrap()
+                )
+            );
+        }
     }
+    let notes = store.get_doc_by_slug("field-notes").await.unwrap().unwrap();
+    assert_eq!(notes.open_suggestions_count, 1);
+    let runbook = store
+        .get_doc_by_slug("dispatch-runbook")
+        .await
+        .unwrap()
+        .unwrap();
+    let current = http_req(
+        addr,
+        "GET",
+        &format!("/api/v1/docs/{}/approvals", runbook.id),
+        Some(&mut jar),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(current["data"]["reviewStatus"], "approved");
     let launch = store.get_doc_by_slug("launch-plan").await.unwrap().unwrap();
     let review = http_req(
         addr,
@@ -306,7 +352,7 @@ async fn exercise(url: &str) {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|v| v["kind"] == "approval")
+            .filter(|v| v["kind"] == "approval" && v["createdBy"] == user["id"])
             .count(),
         1
     );

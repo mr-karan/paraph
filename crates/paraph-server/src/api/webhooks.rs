@@ -303,11 +303,10 @@ async fn audit(
     let user = require_authenticated_user(c, &s.config, &s.store).await?;
     record_audit(
         &s.store,
+        c,
         Some(user.id),
         None,
         None,
-        c.ip_addr.clone(),
-        c.user_agent.clone(),
         None,
         action,
         json!({"webhookId":key}),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AgentBadge from "./AgentBadge.vue";
 import { isNativeMobile, nativeShare, shareApiDownload } from "../mobile/native";
 import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
@@ -1113,7 +1114,7 @@ onBeforeUnmount(() => {
                       <td>
                         <code class="audit-action-code">{{ entry.action }}</code>
                       </td>
-                      <td>{{ formatAuditActor(entry) }}</td>
+                      <td>{{ formatAuditActor(entry) }} <AgentBadge v-if="entry.actorTokenId" /></td>
                       <td class="audit-details-cell">
                         {{ formatAuditDetails(entry) }}
                       </td>

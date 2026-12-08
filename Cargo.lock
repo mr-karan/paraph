@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "paraph-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "loro",
  "pulldown-cmark",
@@ -2260,12 +2260,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "similar",
+ "unicode-segmentation",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "paraph-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3983,6 +3984,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "untrusted"

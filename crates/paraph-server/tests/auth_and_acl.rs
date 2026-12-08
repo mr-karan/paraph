@@ -2002,7 +2002,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         .starts_with("text/csv"));
     let csv_text = doc_csv.text();
     assert!(csv_text.starts_with(
-        "id,occurred_at,actor_user_id,actor_email,actor_display_name,actor_link_id,actor_anon_id,ip_addr,user_agent,doc_id,action,metadata"
+        "id,occurred_at,actor_user_id,actor_token_id,actor_email,actor_display_name,actor_link_id,actor_anon_id,ip_addr,user_agent,doc_id,action,metadata"
     ));
     assert!(csv_text.contains("sync.auth_violation"));
     assert!(

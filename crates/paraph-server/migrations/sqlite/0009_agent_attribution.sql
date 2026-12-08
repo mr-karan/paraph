@@ -1,0 +1,9 @@
+ALTER TABLE comment_messages ADD COLUMN author_token_id TEXT;
+ALTER TABLE doc_updates ADD COLUMN actor_name TEXT;
+ALTER TABLE audit_logs ADD COLUMN actor_token_id TEXT;
+ALTER TABLE audit_logs ADD COLUMN actor_agent_name TEXT;
+ALTER TABLE doc_versions ADD COLUMN created_by_token_id TEXT;
+ALTER TABLE doc_versions ADD COLUMN created_by_agent_name TEXT;
+ALTER TABLE doc_approvals ADD COLUMN decided_by_token_id TEXT;
+ALTER TABLE doc_approvals ADD COLUMN decided_by_agent_name TEXT;
+ALTER TABLE notifications ADD COLUMN actor_token_id TEXT;

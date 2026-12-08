@@ -7,16 +7,12 @@ use loro::{Container, ValueOrContainer};
 use paraph_core::{apply_raw_markdown_edit, VerifiedActor, WriteMode, CHILDREN_KEY, ROOT_DOC_KEY};
 
 const TEAM: &str = "river-street";
-const PEOPLE: [&str; 9] = [
-    "Alice Park",
-    "Bob Chen",
+const PEOPLE: [&str; 5] = [
     "Maya Ferreira",
-    "Alex Rivera",
     "Priya Nair",
     "Samir Okafor",
     "Elena Rostova",
     "Jonas Lind",
-    "editorial-bot",
 ];
 
 struct Document {
@@ -48,11 +44,7 @@ const DOCUMENTS: [Document; 5] = [
 ];
 
 fn actor(user: &UserRecord, role: Role) -> VerifiedActor {
-    VerifiedActor {
-        actor_key: format!("user:{}", user.id),
-        display_name: user.display_name.clone(),
-        role,
-    }
+    crate::auth::user_actor(user, None, role)
 }
 
 impl DbStore {
@@ -122,7 +114,8 @@ impl DbStore {
         for (i, name) in PEOPLE.iter().enumerate() {
             people.push(self.demo_user(name, (i % 8) as i16, false).await?);
         }
-        let owner = &people[2];
+        let owner = &people[0];
+        let reviewer = &people[1];
         let team = self
             .save_team(
                 owner.id,
@@ -134,7 +127,7 @@ impl DbStore {
                 },
             )
             .await?;
-        for person in &people[..8] {
+        for person in &people {
             self.change_membership(team, TeamChange::Add(person.id, "member"))
                 .await?;
         }
@@ -168,10 +161,9 @@ impl DbStore {
                 WriteMode::DirectEdit,
                 &actor(owner, Role::Edit),
             )?;
-            let mut suggestions = 0;
             match spec.slug {
                 "launch-plan" => {
-                    self.seed_approval(doc.id, &content, owner, &people[4])
+                    self.seed_approval(doc.id, &content, owner, reviewer, "Tuesday pilot")
                         .await?;
                     apply_raw_markdown_edit(
                         &content,
@@ -188,32 +180,94 @@ impl DbStore {
                     self.set_review_status(doc.id, ReviewStatus::ApprovedOutdated)
                         .await?;
                 }
-                "queue-rfc" | "field-notes" => {
-                    let writer = if spec.slug == "queue-rfc" {
-                        &people[4]
-                    } else {
-                        &people[8]
+                "queue-rfc" => {
+                    let claude = self.demo_token(owner, doc.id, "Claude").await?;
+                    let cursor = self.demo_token(reviewer, doc.id, "Cursor").await?;
+                    let cursor_actor =
+                        crate::auth::user_actor(reviewer, Some((cursor, "Cursor")), Role::Suggest);
+                    let claude_actor =
+                        crate::auth::user_actor(owner, Some((claude, "Claude")), Role::Suggest);
+                    let claude_suggestion = seed_suggestion(
+                        &content,
+                        &spec.body.replace(
+                            "every route has reported its overnight count",
+                            "the night supervisor confirms the final route count",
+                        ),
+                        &claude_actor,
+                    )?;
+                    seed_suggestion(
+                        &content,
+                        &spec.body.replace(
+                            "Record missing routes",
+                            "Record missing routes and their last check-in",
+                        ),
+                        &actor(reviewer, Role::Suggest),
+                    )?;
+                    let acceptance = spec.body.replace(
+                        "Send exactly one digest per depot.",
+                        "Send exactly one digest per depot. Check the dispatch log for a second send after each late arrival.",
+                    );
+                    seed_suggestion(&content, &acceptance, &cursor_actor)?;
+                    let author = CommentActor {
+                        token_id: Some(claude),
+                        display_name: &claude_actor.display_name,
+                        ..comment_actor(owner)
                     };
-                    if spec.slug == "field-notes" {
-                        self.upsert_doc_member(doc.id, writer.id, Role::Suggest, owner.id)
-                            .await?;
-                    }
-                    self.seed_thread(doc.id, &content, &people[2], &people[4])
-                        .await?;
+                    let explanation = format!(
+                        "Dispatch needs one person to call the count final. @[{}](user:{}), can the night supervisor confirm it at handover?",
+                        reviewer.display_name, reviewer.id
+                    );
+                    let reply = CommentActor {
+                        token_id: Some(cursor),
+                        display_name: &cursor_actor.display_name,
+                        ..comment_actor(reviewer)
+                    };
+                    let confirmation = format!(
+                        "@[River Street dispatch](team:{team}) confirmed the supervisor records the final count in the handover book."
+                    );
+                    self.seed_thread(
+                        doc.id,
+                        &content,
+                        Some(claude_suggestion),
+                        (author, explanation),
+                        (reply, confirmation),
+                    )
+                    .await?;
+                }
+                "field-notes" => {
+                    self.seed_thread(
+                        doc.id,
+                        &content,
+                        None,
+                        (
+                            comment_actor(owner),
+                            format!(
+                                "@[{}](user:{}) did the night supervisor confirm this?",
+                                reviewer.display_name, reviewer.id
+                            ),
+                        ),
+                        (
+                            comment_actor(reviewer),
+                            "Yes. We checked the cutoff against the handover book on Friday."
+                                .into(),
+                        ),
+                    )
+                    .await?;
                     let revision = format!(
                         "{}\n\nRecord the route number beside each late count.",
                         spec.body.trim_end()
                     );
-                    apply_raw_markdown_edit(
+                    seed_suggestion(&content, &revision, &actor(reviewer, Role::Suggest))?;
+                }
+                "dispatch-runbook" => {
+                    self.seed_approval(
+                        doc.id,
                         &content,
-                        &revision,
-                        WriteMode::AsSuggestion {
-                            sug_id: Uuid::now_v7().to_string(),
-                            now_ms: OffsetDateTime::now_utc().unix_timestamp() * 1000,
-                        },
-                        &actor(writer, Role::Suggest),
-                    )?;
-                    suggestions = 1;
+                        owner,
+                        &people[2],
+                        "Dispatch recovery checklist",
+                    )
+                    .await?;
                 }
                 _ => {}
             }
@@ -230,7 +284,9 @@ impl DbStore {
                 content_md: Some(
                     project_markdown(&content, MarkdownExportMode::AcceptedBaseline)?.markdown,
                 ),
-                open_suggestions_count: Some(suggestions),
+                open_suggestions_count: Some(
+                    paraph_core::extract_open_suggestions(&content)?.len() as i32,
+                ),
             })
             .await?;
             ids.push(doc.id);
@@ -241,12 +297,41 @@ impl DbStore {
         Ok(())
     }
 
+    async fn demo_token(
+        &self,
+        owner: &UserRecord,
+        doc: Uuid,
+        name: &str,
+    ) -> Result<Uuid, ServerError> {
+        let raw = crate::auth::tokens::generate_api_token();
+        let record = self
+            .insert_token(
+                owner.id,
+                &tokens::CreateToken {
+                    name: name.into(),
+                    role_ceiling: Role::Suggest,
+                    scope_type: Some("doc".into()),
+                    scope_doc_id: Some(doc),
+                    scope_team_id: None,
+                    expires_in_days: None,
+                    allow_admin: false,
+                },
+                &raw,
+            )
+            .await?;
+        record
+            .id
+            .parse()
+            .map_err(|e: uuid::Error| ServerError::Storage(e.to_string()))
+    }
+
     async fn seed_approval(
         &self,
         id: Uuid,
         doc: &LoroDoc,
         owner: &UserRecord,
         reviewer: &UserRecord,
+        label: &str,
     ) -> Result<(), ServerError> {
         let current = ReviewDocument {
             doc,
@@ -255,6 +340,7 @@ impl DbStore {
             previous_status: ReviewStatus::Draft,
         };
         let audit = |user, action: &str| NewAuditLog {
+            actor_token_id: None,
             actor_user_id: Some(user),
             actor_link_id: None,
             actor_anon_id: None,
@@ -264,12 +350,8 @@ impl DbStore {
             action: action.into(),
             metadata: serde_json::json!({}),
         };
-        self.create_version(
-            id,
-            version(doc, owner, VersionKind::Manual, "Tuesday pilot")?,
-            false,
-        )
-        .await?;
+        self.create_version(id, version(doc, owner, VersionKind::Manual, label)?, false)
+            .await?;
         self.write_approval(
             id,
             owner.id,
@@ -285,7 +367,7 @@ impl DbStore {
             reviewer.id,
             ApprovalWrite::Submit {
                 decision: ReviewDecision::Approved,
-                note: Some("Confirmed the Tuesday roster with dispatch.".into()),
+                note: Some("Checked the handover steps with dispatch.".into()),
                 version: Some(Box::new(version(
                     doc,
                     reviewer,
@@ -304,8 +386,9 @@ impl DbStore {
         &self,
         id: Uuid,
         doc: &LoroDoc,
-        author: &UserRecord,
-        reviewer: &UserRecord,
+        suggestion_id: Option<String>,
+        (author, body): (CommentActor<'_>, String),
+        (reply, reply_body): (CommentActor<'_>, String),
     ) -> Result<(), ServerError> {
         let missing = || ServerError::Storage("missing demo paragraph".into());
         let list = |node: loro::LoroMap| match node.get(CHILDREN_KEY) {
@@ -339,27 +422,22 @@ impl DbStore {
         let thread = self
             .mutate_comment(
                 id,
-                &comment_actor(author),
+                &author,
                 CommentMutation::Create(Box::new(NewComment {
-                    suggestion_id: None,
+                    suggestion_id,
                     start: anchor(0)?,
                     end: anchor(quote.chars().count())?,
                     quoted_text: quote,
-                    body: CommentBody::parse(format!(
-                        "@[{}](user:{}) did the night supervisor confirm this?",
-                        reviewer.display_name, reviewer.id
-                    ))?,
+                    body: CommentBody::parse(body)?,
                 })),
             )
             .await?;
         self.mutate_comment(
             id,
-            &comment_actor(reviewer),
+            &reply,
             CommentMutation::Reply {
                 comment_id: thread.comment.id,
-                body: CommentBody::parse(
-                    "Yes. We checked the cutoff against the handover book on Friday.".into(),
-                )?,
+                body: CommentBody::parse(reply_body)?,
             },
         )
         .await?;
@@ -367,8 +445,27 @@ impl DbStore {
     }
 }
 
+fn seed_suggestion(
+    doc: &LoroDoc,
+    revision: &str,
+    actor: &VerifiedActor,
+) -> Result<String, ServerError> {
+    let sug_id = Uuid::now_v7().to_string();
+    apply_raw_markdown_edit(
+        doc,
+        revision,
+        WriteMode::AsSuggestion {
+            sug_id: sug_id.clone(),
+            now_ms: (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64,
+        },
+        actor,
+    )?;
+    Ok(sug_id)
+}
+
 fn comment_actor(user: &UserRecord) -> CommentActor<'_> {
     CommentActor {
+        token_id: None,
         user_id: Some(user.id),
         link_id: None,
         anon_id: None,
@@ -389,6 +486,7 @@ fn version(
         kind,
         Some(label.into()),
         Some(user.id),
+        None,
         &VersionContent::capture(doc, &Default::default())?,
     )
 }

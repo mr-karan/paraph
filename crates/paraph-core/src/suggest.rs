@@ -20,7 +20,7 @@ use serde_json::Value as JsonValue;
 use crate::error::{CoreError, SuggestViolation};
 use crate::schema::{
     block_groups, block_op, block_source_digest, block_suggestion, configure_loro_styles,
-    is_safe_link_href, json_to_loro_value, previous_block_state, read_node_name,
+    is_safe_link_href, json_to_loro_value, owner_actor_key, previous_block_state, read_node_name,
     validate_doc_schema, BlockOp, BlockReplacement, VerifiedActor, ALLOWED_CONTENT_MARKS,
     ATTRIBUTES_KEY, CHILDREN_KEY, MAX_SCHEMA_DEPTH, NODE_NAME_KEY, ROOT_DOC_KEY,
     SUGGESTION_BLOCK_KEY,
@@ -365,6 +365,10 @@ fn char_attrs_snapshot(text: &LoroText) -> Vec<BTreeMap<String, LoroValue>> {
     chars
 }
 
+fn owned_mark(meta: &LoroValue, actor_key: &str) -> bool {
+    extract_str_field(meta, "authorId").map(owner_actor_key) == Some(owner_actor_key(actor_key))
+}
+
 /// Finds the innermost `suggestionInsert:<id>` owned by a different author on a character.
 /// When nested insertions exist (`S1` -> `S2`), prefers the childmost suggestion (one not
 /// referenced as `parentId` by another `suggestionInsert` on the same character).
@@ -454,7 +458,7 @@ fn own_deletable_insertion_info(
         if let Some(id) = k.strip_prefix("suggestionInsert:") {
             let parent = extract_parent_id(v).ok().flatten();
             all_inserts.insert(id.to_owned(), parent.clone());
-            if extract_str_field(v, "authorId") == Some(actor_key) {
+            if owned_mark(v, actor_key) {
                 own_inserts.push((id.to_owned(), parent));
             }
         }
@@ -483,7 +487,7 @@ fn own_deletable_insertion_info(
         if !k.starts_with("suggestion") {
             continue;
         }
-        let is_own = extract_str_field(v, "authorId") == Some(actor_key);
+        let is_own = owned_mark(v, actor_key);
         if is_own {
             continue;
         }
@@ -885,7 +889,13 @@ pub fn build_suggest_text_edit(
         Vec::with_capacity(delete_range.len());
     let mut all_own = true;
     for idx in delete_range.clone() {
-        let info = own_deletable_insertion_info(&chars[idx], &actor.actor_key);
+        let info = own_deletable_insertion_info(&chars[idx], &actor.actor_key).filter(|(id, _)| {
+            insert_char_len == 0
+                || chars[idx]
+                    .get(&format!("suggestionInsert:{id}"))
+                    .and_then(|mark| extract_str_field(mark, "authorId"))
+                    == Some(actor.actor_key.as_str())
+        });
         if info.is_none() {
             all_own = false;
         }
@@ -1248,8 +1258,7 @@ fn withdraw_in_node(
                 {
                     if let Some(ValueOrContainer::Value(val)) = attrs.get("suggestionBlock") {
                         if extract_str_field(&val, "id") == Some(sug_id) {
-                            if extract_str_field(&val, "authorId") != Some(actor.actor_key.as_str())
-                            {
+                            if !owned_mark(&val, &actor.actor_key) {
                                 return Err(CoreError::PermissionDenied(format!(
                                     "cannot withdraw suggestionBlock '{sug_id}' owned by another author"
                                 )));
@@ -1299,7 +1308,7 @@ fn withdraw_in_text(
 
     for (idx, attrs) in chars.iter().enumerate() {
         if let Some(val) = attrs.get(&ins_key) {
-            if extract_str_field(val, "authorId") != Some(actor.actor_key.as_str()) {
+            if !owned_mark(val, &actor.actor_key) {
                 return Err(CoreError::PermissionDenied(format!(
                     "cannot withdraw suggestionInsert '{sug_id}' owned by another author"
                 )));
@@ -1330,7 +1339,7 @@ fn withdraw_in_text(
     for (idx, attrs) in post_chars.iter().enumerate() {
         for (k, v) in attrs {
             if k == &del_key || k.starts_with(&fmt_prefix) {
-                if extract_str_field(v, "authorId") != Some(actor.actor_key.as_str()) {
+                if !owned_mark(v, &actor.actor_key) {
                     return Err(CoreError::PermissionDenied(format!(
                         "cannot withdraw suggestion mark '{k}' owned by another author"
                     )));
@@ -1516,8 +1525,7 @@ fn node_is_own_inserted_block(node_map: &LoroMap, actor_key: &str) -> bool {
     let Some(ValueOrContainer::Value(val)) = attrs.get("suggestionBlock") else {
         return false;
     };
-    matches!(extract_str_field(&val, "op"), Some("insert" | "split"))
-        && extract_str_field(&val, "authorId") == Some(actor_key)
+    matches!(extract_str_field(&val, "op"), Some("insert" | "split")) && owned_mark(&val, actor_key)
 }
 
 fn subtree_is_deletable_by(node_map: &LoroMap, actor_key: &str, depth: usize) -> bool {
@@ -1526,8 +1534,7 @@ fn subtree_is_deletable_by(node_map: &LoroMap, actor_key: &str, depth: usize) ->
     }
     if let Some(ValueOrContainer::Container(Container::Map(attrs))) = node_map.get(ATTRIBUTES_KEY) {
         if let Some(ValueOrContainer::Value(val)) = attrs.get("suggestionBlock") {
-            if is_active_mark_value(&val) && extract_str_field(&val, "authorId") != Some(actor_key)
-            {
+            if is_active_mark_value(&val) && !owned_mark(&val, actor_key) {
                 return false;
             }
         }
@@ -1984,9 +1991,12 @@ fn validate_captured_diffs(
         }
     }
 
-    if let Some(id) =
-        crate::resolution::foreign_suggestion_id(baseline_doc, &touched_ids, &actor.actor_key)
-    {
+    if let Some(id) = crate::resolution::foreign_suggestion_id(
+        baseline_doc,
+        shadow,
+        &touched_ids,
+        &actor.actor_key,
+    ) {
         return Err(SuggestViolation::SpoofedAttribution(format!(
             "suggestion '{id}' already belongs to another author"
         )));
@@ -2164,7 +2174,7 @@ fn validate_retained_char_attr_diff(
                 key.strip_prefix("suggestionFormat:")
                     .and_then(|r| r.split_once(':').map(|(id, _)| id))
             }) {
-                if extract_str_field(ov, "authorId") != Some(actor.actor_key.as_str()) {
+                if !owned_mark(ov, &actor.actor_key) {
                     return Err(SuggestViolation::UnauthorizedMarkChange(format!(
                         "Suggest actor '{}' cannot remove another author's mark '{key}'",
                         actor.actor_key
@@ -2894,7 +2904,7 @@ fn validate_existing_attrs_diff(
                     let Some(old_val) = old_sb else {
                         continue;
                     };
-                    if extract_str_field(&old_val, "authorId") != Some(actor.actor_key.as_str()) {
+                    if !owned_mark(&old_val, &actor.actor_key) {
                         return Err(SuggestViolation::UnauthorizedBlockMutation(format!(
                             "Suggest actor '{}' cannot remove another author's suggestionBlock",
                             actor.actor_key

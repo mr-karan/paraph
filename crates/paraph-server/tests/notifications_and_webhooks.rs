@@ -280,7 +280,7 @@ async fn exercise(url: &str) {
                 .collect::<Vec<_>>(),
             kinds
         );
-        assert_eq!(items[0].as_object().unwrap().len(), 11);
+        assert_eq!(items[0]["actorTokenId"], mcp_token["data"]["token"]["id"]);
     }
     assert_eq!(
         api(&s, inbox, Method::GET, &outsider_cookie, Value::Null, 200).await["data"]["total"],

@@ -540,6 +540,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
             doc_b.id,
             0,
             &[PendingWalUpdate {
+                actor_name: None,
                 actor_user_id: None,
                 actor_link_id: None,
                 actor_key: "session:test".to_owned(),

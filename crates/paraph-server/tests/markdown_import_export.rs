@@ -121,7 +121,7 @@ async fn exercise(db_url: &str) {
         "A Markdown revision must be at most 2 MiB"
     );
 
-    let baseline = "🐈 The anchor stays\n\nThe original paragraph.\n";
+    let baseline = "🐈 Documented anchor persisted\n\nThe original paragraph.\n";
     let response = http_req(
         addr,
         "POST",
@@ -134,8 +134,8 @@ async fn exercise(db_url: &str) {
     apply_next_update(&mut peer, &live).await;
     let anchored = paragraph(&live, 0);
     let edited = paragraph(&live, 1);
-    let start = anchored.get_cursor(6, Side::Right).unwrap();
-    let end = anchored.get_cursor(11, Side::Left).unwrap();
+    let start = anchored.get_cursor(13, Side::Right).unwrap();
+    let end = anchored.get_cursor(18, Side::Left).unwrap();
     let start_cursor = base64(&start.encode());
     let end_cursor = base64(&end.encode());
     let body = format!(
@@ -161,7 +161,7 @@ async fn exercise(db_url: &str) {
         .unwrap()
         .to_owned();
 
-    let revised = "🐈 The anchor stays\n\nThe revised paragraph.\n";
+    let revised = "🐈 Documented anchor persisted\n\nThe revised paragraph.\n";
     let response = http_req(
         addr,
         "POST",
@@ -189,7 +189,7 @@ async fn exercise(db_url: &str) {
     assert_eq!(anchored.slice(start_pos, end_pos).unwrap(), "anchor");
     assert_eq!(markdown(&live).trim(), revised.trim());
 
-    let proposed = "🐈 The anchor stays\n\nThe revised paragraph!\n";
+    let proposed = "🐈 Recovered anchor survived\n\nThe revised paragraph!\n";
     let response = http_req(
         addr,
         "POST",
@@ -208,9 +208,23 @@ async fn exercise(db_url: &str) {
     )
     .await;
     assert_status(&response, 200);
-    assert_eq!(response.json()["data"]["blocksModified"], 1);
+    assert_eq!(response.json()["data"]["blocksModified"], 2);
     apply_next_update(&mut peer, &live).await;
     assert_eq!(markdown(&live).trim(), revised.trim());
+
+    // Accept on a replica to check the actual CRDT targets of the stored comment cursors.
+    let accepted = live.fork();
+    paraph_core::accept_all_suggestions(&accepted).unwrap();
+    assert_eq!(markdown(&accepted).trim(), proposed.trim());
+    let first = accepted.get_cursor_pos(&start).unwrap();
+    let last = accepted.get_cursor_pos(&end).unwrap();
+    assert!(first.update.is_none() && last.update.is_none());
+    assert_eq!(
+        paragraph(&accepted, 0)
+            .slice(first.current.pos, last.current.pos + 1)
+            .unwrap(),
+        "anchor"
+    );
 
     let critic_path = format!("{path}/export?format=critic");
     let response = http_req(addr, "GET", &critic_path, Some(&mut owner), None).await;

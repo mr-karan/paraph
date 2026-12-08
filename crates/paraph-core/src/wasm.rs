@@ -10,7 +10,7 @@ use crate::approval::{check_approval_staleness, diff_prosemirror_versions, Autho
 use crate::markdown::{
     project_markdown, project_markdown_with_comments, MarkdownExportMode, ResolvedCommentSpan,
 };
-use crate::markdown_diff::{apply_raw_markdown_edit, WriteMode};
+use crate::markdown_diff::{apply_raw_markdown_edit_with_anchors, WriteMode};
 use crate::schema::{
     export_prosemirror_json, init_empty_doc, summarize_doc, validate_doc_schema, VerifiedActor,
     ViewProjection,
@@ -535,11 +535,15 @@ impl LoroDoc {
         new_markdown: &str,
         mode_json: &str,
         actor_json: &str,
+        anchored_texts: Option<Vec<String>>,
     ) -> Result<JsValue, JsValue> {
         let mode: WriteMode = serde_json::from_str(mode_json).map_err(js_error)?;
         let actor: VerifiedActor = serde_json::from_str(actor_json).map_err(js_error)?;
+        let anchors = anchored_texts.unwrap_or_default().into_iter().collect();
         let stats = self
-            .with_events(|doc| apply_raw_markdown_edit(doc, new_markdown, mode, &actor))
+            .with_events(|doc| {
+                apply_raw_markdown_edit_with_anchors(doc, new_markdown, mode, &actor, &anchors)
+            })
             .map_err(js_error)?;
         let json = serde_json::to_string(&stats).map_err(js_error)?;
         Ok(parse_json(&json))

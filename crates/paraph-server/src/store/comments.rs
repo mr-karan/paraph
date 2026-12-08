@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::pin::Pin;
 
 use argon2::password_hash::Encoding;
@@ -88,6 +88,7 @@ fn serialize_user_id<S: serde::Serializer>(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentMessage {
+    pub author_token_id: Option<Uuid>,
     pub id: Uuid,
     pub author_user_id: Option<Uuid>,
     pub author_anon_id: Option<String>,
@@ -117,6 +118,7 @@ pub struct CommentData {
 }
 
 pub struct CommentActor<'a> {
+    pub token_id: Option<Uuid>,
     pub user_id: Option<Uuid>,
     pub link_id: Option<Uuid>,
     pub anon_id: Option<&'a str>,
@@ -128,6 +130,53 @@ pub struct CommentBody {
     pub(super) markdown: String,
     pub(super) mention_ids: Vec<Uuid>,
     pub(super) team_ids: Vec<Uuid>,
+}
+
+/// A mention after its opening `@[`, followed by the rest of the comment text.
+struct Mention<'a> {
+    label: &'a str,
+    kind: &'a str,
+    id: Uuid,
+    rest: &'a str,
+}
+
+impl<'a> Mention<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let (label, target) = text.split_once("](")?;
+        if label.is_empty() || label.contains([']', '\n', '\r']) {
+            return None;
+        }
+        let (destination, rest) = target.split_once(')')?;
+        let (kind, raw_id) = destination.split_once(':')?;
+        if !kind.eq_ignore_ascii_case("user") && !kind.eq_ignore_ascii_case("team") {
+            return None;
+        }
+        let id = raw_id.parse::<Uuid>().ok()?;
+        raw_id
+            .eq_ignore_ascii_case(id.hyphenated().encode_lower(&mut Uuid::encode_buffer()))
+            .then_some(Self {
+                label,
+                kind,
+                id,
+                rest,
+            })
+    }
+}
+
+pub(crate) fn comment_mention_labels(markdown: &str) -> String {
+    let mut parts = markdown.split("@[");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        text.push('@');
+        if let Some(mention) = Mention::parse(part) {
+            text.push_str(mention.label);
+            text.push_str(mention.rest);
+        } else {
+            text.push('[');
+            text.push_str(part);
+        }
+    }
+    text
 }
 
 impl CommentBody {
@@ -144,23 +193,14 @@ impl CommentBody {
             markdown
                 .split("@[")
                 .skip(1)
-                .filter_map(|token| {
-                    let (name, destination) = token.split_once(kind)?;
-                    if name.is_empty() || name.contains([']', '\n', '\r']) {
-                        return None;
-                    }
-                    let (id, _) = destination.split_once(')')?;
-                    let parsed = id.parse::<Uuid>().ok()?;
-                    id.eq_ignore_ascii_case(
-                        parsed.hyphenated().encode_lower(&mut Uuid::encode_buffer()),
-                    )
-                    .then_some(parsed)
-                })
+                .filter_map(Mention::parse)
+                .filter(|mention| mention.kind == kind)
+                .map(|mention| mention.id)
                 .filter(|id| seen.insert(*id))
                 .collect()
         };
-        let mention_ids = parse_ids("](user:");
-        let team_ids = parse_ids("](team:");
+        let mention_ids = parse_ids("user");
+        let team_ids = parse_ids("team");
         Ok(Self {
             team_ids,
             markdown: markdown.to_owned(),
@@ -285,6 +325,7 @@ impl AnchorAuditContext {
         actor: &CommentActor<'_>,
     ) -> NewAuditLog {
         NewAuditLog {
+            actor_token_id: actor.token_id,
             actor_user_id: actor.user_id,
             actor_link_id: actor.link_id,
             actor_anon_id: actor.anon_id.map(str::to_owned),
@@ -303,6 +344,40 @@ pub struct CommentChange {
 }
 
 impl DbStore {
+    /// Read only the containers needed to preserve comment cursor identities during a suggestion.
+    pub(crate) async fn markdown_comment_anchors(
+        &self,
+        doc_id: Uuid,
+        mode: &paraph_core::WriteMode,
+    ) -> Result<BTreeSet<String>, ServerError> {
+        if matches!(mode, paraph_core::WriteMode::DirectEdit) {
+            return Ok(BTreeSet::new());
+        }
+        const SQL: &str = "SELECT DISTINCT start_container_id, end_container_id FROM comments
+                           WHERE doc_id = $1 AND NOT anchor_orphaned
+                             AND (start_cursor IS NOT NULL OR end_cursor IS NOT NULL)";
+        let rows: Vec<(Option<String>, Option<String>)> = match self {
+            Self::Postgres(store) => {
+                sqlx::query_as(SQL)
+                    .bind(doc_id)
+                    .fetch_all(&store.pool)
+                    .await
+            }
+            Self::Sqlite(store) => {
+                sqlx::query_as(SQL)
+                    .bind(doc_id.to_string())
+                    .fetch_all(&store.read_pool)
+                    .await
+            }
+        }
+        .map_err(db_error)?;
+        Ok(rows
+            .into_iter()
+            .flat_map(|(start, end)| [start, end])
+            .flatten()
+            .collect())
+    }
+
     pub async fn list_comments(
         &self,
         doc_id: Uuid,
@@ -429,6 +504,7 @@ pub(super) struct CommentRow {
     created_at: OffsetDateTime,
     resolved_at: Option<OffsetDateTime>,
     message_id: Text<Uuid>,
+    author_token_id: Option<Text<Uuid>>,
     author_user_id: Option<Text<Uuid>>,
     author_anon_id: Option<String>,
     author_name: String,
@@ -478,12 +554,18 @@ pub(super) fn group_threads(rows: Vec<CommentRow>) -> Result<Vec<CommentThread>,
     for row in rows {
         let message = CommentMessage {
             id: row.message_id.0,
+            author_token_id: row.author_token_id.map(Text::into_inner),
             author_user_id: row.author_user_id.map(Text::into_inner),
             author_anon_id: row.author_anon_id,
             author_name: row.author_name,
             display_name: row.display_name,
             avatar_url: row.avatar_url,
-            color_index: row.color_index,
+            color_index: match (row.author_user_id, row.author_token_id) {
+                (Some(owner), Some(token)) => Some(crate::auth::token_color_index(
+                    &crate::auth::token_actor_key(owner.0, token.0),
+                )),
+                _ => row.color_index,
+            },
             body_md: row.body_md,
             mentions: row.mentions.0,
             created_at: row.message_created_at,

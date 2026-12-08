@@ -1178,6 +1178,7 @@ impl DocRoomActor {
     ) {
         self.metrics.violations.fetch_add(1, Ordering::Relaxed);
         let entry = NewAuditLog {
+            actor_token_id: crate::auth::actor_token_id(&identity.actor_key),
             actor_user_id: identity.user_id,
             actor_link_id: identity.link_id,
             actor_anon_id: identity.anon_id.clone(),
@@ -1506,6 +1507,10 @@ impl DocRoomActor {
 
         self.pending_wal_bytes = self.pending_wal_bytes.saturating_add(loro_bytes.len());
         self.pending_wal.push(PendingWalUpdate {
+            actor_name: peer_identity
+                .api_token_hash
+                .as_ref()
+                .map(|_| peer_identity.display_name.clone()),
             actor_user_id: peer_identity.user_id,
             actor_link_id: peer_identity.link_id,
             actor_key: actor_key_for_wal,
@@ -1664,6 +1669,7 @@ impl DocRoomActor {
                 &self.doc,
                 self.snapshot_epoch,
                 VersionKind::Auto,
+                None,
                 None,
                 None,
                 &content,

@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use loro::ExportMode;
 use paraph_core::{
-    apply_raw_markdown_edit, extract_open_suggestions, project_markdown_and_summary, CoreError,
-    MarkdownExportMode, Role, VerifiedActor, WriteMode,
+    apply_raw_markdown_edit_with_anchors, extract_open_suggestions, project_markdown_and_summary,
+    CoreError, MarkdownExportMode, Role, VerifiedActor, WriteMode,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1554,7 +1554,8 @@ pub async fn apply_markdown(
             return Ok(());
         }
     }
-    apply_raw_markdown_edit(&doc, markdown, mode, actor)?;
+    let anchors = store.markdown_comment_anchors(id, &mode).await?;
+    apply_raw_markdown_edit_with_anchors(&doc, markdown, mode, actor, &anchors)?;
     doc.commit();
     let (projected, summary) =
         project_markdown_and_summary(&doc, MarkdownExportMode::AcceptedBaseline)?;

@@ -6,6 +6,11 @@ export interface MentionToken {
 
 const mentionPattern = /@\[([^\]\r\n]+)\]\((user|team):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi;
 
+export function commentBodyPreview(body: string): string {
+  const text = body.replace(mentionPattern, "@$1");
+  return Array.from(text).slice(0, 160).join("");
+}
+
 export function commentMentions(body: string): MentionToken[] {
   const mentions = new Map<string, MentionToken>();
   for (const [, name, rawKind, rawId] of body.matchAll(mentionPattern)) {

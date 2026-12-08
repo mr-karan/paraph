@@ -125,7 +125,7 @@ export const useApprovalsStore = defineStore("approvals", () => {
     } catch (err) {
       if (token !== generation) return false;
       if (err instanceof ApiClientError && err.code === "REVIEW_NOT_REQUESTED") {
-        error.value = "You can sign off once an editor requests your review.";
+        error.value = "You can submit a decision once an editor requests your review.";
       } else if (err instanceof ApiClientError && err.code === "INVALID_REVIEWER") {
         error.value = "Each reviewer needs comment access or higher. Check the reviewer list and try again.";
         void loadMembers(docId);

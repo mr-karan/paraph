@@ -48,6 +48,7 @@ pub(crate) struct Reviewer {
     id: String,
     pub(crate) reviewer_id: String,
     reviewer_name: String,
+    decided_by_token_id: Option<String>,
     color_index: i16,
     pub(crate) requested_by: String,
     status: String,
@@ -139,7 +140,18 @@ impl ReviewDocument<'_> {
         };
         Ok(ApprovalState {
             report: ApprovalReport {
-                reviewers: rows.into_iter().map(|row| row.reviewer).collect(),
+                reviewers: rows
+                    .into_iter()
+                    .map(|row| {
+                        let mut reviewer = row.reviewer;
+                        if let Some(id) = &reviewer.decided_by_token_id {
+                            reviewer.color_index = crate::auth::token_color_index(
+                                &crate::auth::token_actor_key(&reviewer.reviewer_id, id),
+                            );
+                        }
+                        reviewer
+                    })
+                    .collect(),
                 review_status: status.as_str().to_owned(),
                 freshness,
             },

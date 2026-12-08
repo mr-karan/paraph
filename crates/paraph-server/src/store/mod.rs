@@ -386,6 +386,7 @@ pub struct PeerRoleEvaluation {
 
 #[derive(Debug, Clone)]
 pub struct NewAuditLog {
+    pub actor_token_id: Option<Uuid>,
     pub actor_user_id: Option<Uuid>,
     pub actor_link_id: Option<Uuid>,
     pub actor_anon_id: Option<String>,
@@ -399,6 +400,7 @@ pub struct NewAuditLog {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditLogEntry {
+    pub actor_token_id: Option<Uuid>,
     pub id: i64,
     pub occurred_at: String,
     pub actor_user_id: Option<Uuid>,
@@ -462,6 +464,7 @@ pub struct LoadedRoomState {
 
 #[derive(Debug, Clone)]
 pub struct PendingWalUpdate {
+    pub actor_name: Option<String>,
     pub actor_user_id: Option<Uuid>,
     pub actor_link_id: Option<Uuid>,
     pub actor_key: String,

@@ -63,6 +63,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
     tar.finish()?;
     store
         .insert_audit_log(NewAuditLog {
+            actor_token_id: None,
             actor_user_id: None,
             actor_link_id: None,
             actor_anon_id: None,
@@ -111,14 +112,14 @@ async fn review_metadata(store: &DbStore, id: Uuid) -> ArchiveResult<(ReviewRows
                 "SELECT json_object('id', id, 'doc_id', doc_id, 'version_num', version_num,
                     'label', label, 'kind', kind, 'snapshot_epoch', snapshot_epoch,
                     'frontiers_hash', lower(hex(frontiers_hash)), 'authors_summary', json(authors_summary),
-                    'created_by', created_by, 'created_at', created_at)
+                    'created_by', created_by, 'created_by_token_id', created_by_token_id, 'created_by_agent_name', created_by_agent_name, 'created_at', created_at)
                  FROM doc_versions WHERE doc_id = ?1 ORDER BY version_num",
             ).bind(&id).fetch_all(&store.read_pool).await?;
             let approvals = sqlx::query_scalar(
                 "SELECT json_object('id', id, 'doc_id', doc_id, 'reviewer_id', reviewer_id,
                     'requested_by', requested_by, 'status', status, 'version_id', version_id,
                     'frontiers_hash', CASE WHEN frontiers_hash IS NOT NULL THEN lower(hex(frontiers_hash)) END,
-                    'note', note, 'requested_at', requested_at, 'decided_at', decided_at)
+                    'decided_by_token_id', decided_by_token_id, 'decided_by_agent_name', decided_by_agent_name, 'note', note, 'requested_at', requested_at, 'decided_at', decided_at)
                  FROM doc_approvals WHERE doc_id = ?1 ORDER BY id",
             ).bind(&id).fetch_all(&store.read_pool).await?;
             (versions, approvals)

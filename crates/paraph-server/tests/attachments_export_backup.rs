@@ -457,6 +457,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
             doc.id,
             state.snapshot_epoch,
             &[PendingWalUpdate {
+                actor_name: None,
                 actor_user_id: Some(owner),
                 actor_link_id: None,
                 actor_key: format!("user:{owner}"),
@@ -587,7 +588,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     assert_eq!(fs::read(&backup).unwrap(), original);
     let members = read_tar(&backup);
     let manifest: Value = serde_json::from_slice(&members["manifest.json"]).unwrap();
-    assert_eq!(manifest["format_version"], 6);
+    assert_eq!(manifest["format_version"], 7);
     let folder_rows: Vec<Value> = members["tables/folders.ndjson"]
         .split(|&b| b == b'\n')
         .filter(|line| !line.is_empty())
@@ -1101,6 +1102,7 @@ async fn verify_restored(url: &str, doc_id: Uuid, tail: &[u8]) {
     let previous_id = audit.items.iter().map(|entry| entry.id).max().unwrap();
     let id = store
         .insert_audit_log(NewAuditLog {
+            actor_token_id: None,
             actor_user_id: None,
             actor_link_id: None,
             actor_anon_id: None,
@@ -1118,6 +1120,7 @@ async fn verify_restored(url: &str, doc_id: Uuid, tail: &[u8]) {
             doc_id,
             loaded.snapshot_epoch,
             &[PendingWalUpdate {
+                actor_name: None,
                 actor_user_id: None,
                 actor_link_id: None,
                 actor_key: "test:restored".into(),

@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use loro::{LoroDoc, VersionVector};
 use paraph_core::{
-    apply_raw_markdown_edit, project_markdown, CoreError, MarkdownDiffStats, MarkdownExportMode,
-    Role, VerifiedActor, WriteMode,
+    apply_raw_markdown_edit_with_anchors, project_markdown, CoreError, MarkdownDiffStats,
+    MarkdownExportMode, Role, VerifiedActor, WriteMode,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -88,11 +88,10 @@ pub(super) async fn download(
             if !state.config.demo.enabled {
                 record_audit(
                     &state.store,
+                    &ctx,
                     actor,
                     link,
                     anon,
-                    ctx.ip_addr,
-                    ctx.user_agent,
                     Some(id),
                     "doc.exported",
                     json!({ "format": format }),
@@ -188,6 +187,11 @@ pub(super) async fn import_markdown(
         role: identity.role,
     };
 
+    let anchors = match state.store.markdown_comment_anchors(id, &mode).await {
+        Ok(anchors) => anchors,
+        Err(err) => return server_error_to_response(err),
+    };
+
     // Finish the peer cleanup and audit if the HTTP caller disconnects during the import.
     let result = tokio::spawn(async move {
         let (room, mut peer) = match tokio::time::timeout(
@@ -204,7 +208,15 @@ pub(super) async fn import_markdown(
         let mut submitted = None;
         let result = tokio::time::timeout(
             ROOM_TIMEOUT,
-            import_into_room(&room, &mut peer, body.markdown, mode, actor, &mut submitted),
+            import_into_room(
+                &room,
+                &mut peer,
+                body.markdown,
+                mode,
+                actor,
+                anchors,
+                &mut submitted,
+            ),
         )
         .await;
         let conn_id = peer.conn_id;
@@ -233,11 +245,10 @@ pub(super) async fn import_markdown(
         if let Some(metadata) = metadata {
             record_audit(
                 &state.store,
+                &ctx,
                 identity.user_id,
                 identity.link_id,
                 identity.anon_id,
-                identity.ip_addr,
-                identity.user_agent,
                 Some(id),
                 "doc.imported_markdown",
                 metadata,
@@ -310,6 +321,7 @@ async fn import_into_room(
     markdown: String,
     mode: WriteMode,
     actor: VerifiedActor,
+    anchors: std::collections::BTreeSet<String>,
     submitted: &mut Option<MarkdownDiffStats>,
 ) -> Result<MarkdownDiffStats, ImportError> {
     request_snapshot(room, peer.conn_id).await;
@@ -321,11 +333,10 @@ async fn import_into_room(
         let (send, mut updates) = mpsc::unbounded_channel();
         let subscription =
             doc.subscribe_local_update(Box::new(move |bytes| send.send(bytes.clone()).is_ok()));
-        let stats = apply_raw_markdown_edit(&doc, &markdown, mode, &actor).map_err(|err| {
-            ServerError::InvalidInput {
-                code: "INVALID_MARKDOWN_REVISION",
-                message: err.to_string(),
-            }
+        let edit = apply_raw_markdown_edit_with_anchors(&doc, &markdown, mode, &actor, &anchors);
+        let stats = edit.map_err(|err| ServerError::InvalidInput {
+            code: "INVALID_MARKDOWN_REVISION",
+            message: err.to_string(),
         })?;
         doc.commit();
         drop(subscription);

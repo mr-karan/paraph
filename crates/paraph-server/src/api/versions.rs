@@ -97,6 +97,7 @@ pub(super) fn audit_entry(
     metadata: Value,
 ) -> NewAuditLog {
     NewAuditLog {
+        actor_token_id: ctx.token_id(),
         actor_user_id: access.user.as_ref().map(|user| user.id),
         actor_link_id: access.link_id,
         actor_anon_id: access.anon_id.clone(),
@@ -147,6 +148,7 @@ async fn create(
             doc_id,
             label.to_owned(),
             access.user.map(|user| user.id),
+            ctx.token_id(),
             state.config.demo.enabled,
         )
         .await?;

@@ -217,6 +217,7 @@ pub(crate) struct NewVersion {
     pub(crate) kind: VersionKind,
     pub(crate) label: Option<String>,
     pub(crate) created_by: Option<Uuid>,
+    pub(crate) created_by_token_id: Option<Uuid>,
     pub(crate) snapshot_epoch: i64,
     pub(crate) version_vector: Vec<u8>,
     pub(crate) frontiers: Vec<u8>,
@@ -233,6 +234,7 @@ impl NewVersion {
         kind: VersionKind,
         label: Option<String>,
         created_by: Option<Uuid>,
+        created_by_token_id: Option<Uuid>,
         content: &VersionContent,
     ) -> Result<Self, ServerError> {
         let frontiers = doc.oplog_frontiers().encode();
@@ -241,6 +243,7 @@ impl NewVersion {
             kind,
             label,
             created_by,
+            created_by_token_id,
             snapshot_epoch: snapshot_epoch as i64,
             version_vector: doc.oplog_vv().encode(),
             frontiers_hash: compute_frontiers_attestation_hash(&frontiers, &content.pm_json),
@@ -262,6 +265,8 @@ pub(crate) struct VersionSummary {
     snapshot_epoch: i64,
     pub(crate) authors_summary: Json<Vec<BlockAuthor>>,
     created_by: Option<String>,
+    created_by_token_id: Option<String>,
+    created_by_agent_name: Option<String>,
     created_at: String,
 }
 
@@ -352,6 +357,18 @@ impl DbStore {
         else {
             return Ok(None);
         };
+        if let (Some(token_id), Some(name)) = (
+            &version.summary.created_by_token_id,
+            &version.summary.created_by_agent_name,
+        ) {
+            let actor_key = crate::auth::token_actor_key(id, token_id);
+            let color_index = crate::auth::token_color_index(&actor_key) as u8;
+            return Ok(Some(VersionAuthor {
+                actor_key,
+                name: name.clone(),
+                color_index,
+            }));
+        }
         Ok(self.get_user_by_id(id).await?.map(|user| VersionAuthor {
             actor_key: format!("user:{id}"),
             name: user.display_name,

@@ -32,6 +32,7 @@ pub struct ApiTokenRecord {
 
 #[derive(Debug, Clone)]
 pub struct AuthenticatedApiToken {
+    pub name: String,
     pub id: Uuid,
     pub hash: Vec<u8>,
     pub expires_at: Option<OffsetDateTime>,
@@ -141,6 +142,7 @@ impl DbStore {
     ) -> Result<Option<(Uuid, AuthenticatedApiToken)>, ServerError> {
         #[derive(FromRow)]
         struct TokenRow {
+            name: String,
             id: String,
             user_id: String,
             role_ceiling: String,
@@ -152,7 +154,7 @@ impl DbStore {
         }
         let row: Option<TokenRow> = database!(self, read_pool, |pool, _id, now| {
             sqlx::query_as(
-                "SELECT CAST(id AS TEXT) id, CAST(user_id AS TEXT) user_id, role_ceiling,
+                "SELECT CAST(id AS TEXT) id, CAST(user_id AS TEXT) user_id, name, role_ceiling,
                      CAST(scope_team_id AS TEXT) team_id, CAST(scope_doc_id AS TEXT) doc_id,
                      allow_admin, expires_at, last_used_at
                  FROM api_tokens WHERE token_hash=$1 AND revoked_at IS NULL
@@ -184,6 +186,7 @@ impl DbStore {
             uuid(&row.user_id)?,
             AuthenticatedApiToken {
                 id: uuid(&row.id)?,
+                name: row.name,
                 hash: hash.to_vec(),
                 expires_at: row.expires_at,
                 role_ceiling: super::parse_db_role(&row.role_ceiling)?,

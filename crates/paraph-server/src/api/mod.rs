@@ -494,21 +494,21 @@ pub(crate) fn server_error_to_response(err: ServerError) -> Response {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_audit(
     store: &DbStore,
+    ctx: &RequestContext,
     actor_user_id: Option<Uuid>,
     actor_link_id: Option<Uuid>,
     actor_anon_id: Option<String>,
-    ip_addr: Option<String>,
-    user_agent: Option<String>,
     doc_id: Option<Uuid>,
     action: &str,
     metadata: JsonValue,
 ) {
     let entry = NewAuditLog {
+        actor_token_id: ctx.token_id(),
         actor_user_id,
         actor_link_id,
         actor_anon_id,
-        ip_addr,
-        user_agent,
+        ip_addr: ctx.ip_addr.clone(),
+        user_agent: ctx.user_agent.clone(),
         doc_id,
         action: action.to_owned(),
         metadata,
@@ -1100,14 +1100,12 @@ async fn create_doc_handler(
         owner_id: Some(user.id),
     };
 
-    let actor = paraph_core::VerifiedActor {
-        actor_key: format!("user:{}", user.id),
-        display_name: user.display_name.clone(),
-        role: ctx
-            .api_token
+    let actor = ctx.user_actor(
+        &user,
+        ctx.api_token
             .as_ref()
             .map_or(Role::Owner, |t| t.role_ceiling),
-    };
+    );
     let snapshot = match crate::store::build_initial_doc_snapshot(
         req.markdown.as_deref().map(|text| (text, actor)),
         state.config.server.max_doc_bytes,
@@ -1136,11 +1134,10 @@ async fn create_doc_handler(
             }
             record_audit(
                 &state.store,
+                &ctx,
                 Some(user.id),
                 None,
                 None,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(doc.id),
                 "doc.create",
                 metadata,
@@ -1273,11 +1270,10 @@ async fn record_trash_audit(
     let action = if trashed { "doc.trash" } else { "doc.restore" };
     record_audit(
         &state.store,
+        ctx,
         access.user.as_ref().map(|u| u.id),
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         Some(doc.id),
         action,
         json!({"slug":doc.slug}),

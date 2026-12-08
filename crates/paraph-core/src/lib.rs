@@ -19,7 +19,8 @@ pub use markdown::{
     LineBadgeKind, MarkdownExportMode, ProjectedMarkdown, ResolvedCommentSpan,
 };
 pub use markdown_diff::{
-    apply_raw_markdown_edit, parse_markdown_to_blocks, MarkdownDiffStats, WriteMode,
+    apply_raw_markdown_edit, apply_raw_markdown_edit_with_anchors, parse_markdown_to_blocks,
+    MarkdownDiffStats, WriteMode,
 };
 pub use resolution::{
     accept_all_suggestions, accept_suggestion, extract_open_suggestions, reject_all_suggestions,

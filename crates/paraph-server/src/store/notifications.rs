@@ -41,6 +41,7 @@ pub(crate) struct Notification {
     pub doc_slug: String,
     pub doc_title: String,
     pub actor_name: String,
+    pub actor_token_id: Option<String>,
     pub target_type: String,
     pub target_id: String,
     pub excerpt: String,
@@ -53,6 +54,7 @@ pub(crate) struct Notice<'a> {
     pub doc: &'a DocRecord,
     pub actor: Option<Uuid>,
     pub actor_name: &'a str,
+    pub actor_token_id: Option<Uuid>,
     pub kind: Kind,
     pub target: String,
     pub excerpt: &'a str,
@@ -74,7 +76,7 @@ pub(super) fn db_error(source: sqlx::Error) -> ServerError {
 }
 macro_rules! fields {
     () => {
-        "CAST(id AS TEXT) id,kind,CAST(doc_id AS TEXT) doc_id,doc_slug,doc_title,actor_name,target_type,target_id,excerpt,read_at,created_at"
+        "CAST(id AS TEXT) id,kind,CAST(doc_id AS TEXT) doc_id,doc_slug,doc_title,actor_name,CAST(actor_token_id AS TEXT) AS actor_token_id,target_type,target_id,excerpt,read_at,created_at"
     };
 }
 impl DbStore {
@@ -85,7 +87,7 @@ impl DbStore {
     ) -> Result<Vec<Recipient>, ServerError> {
         let recipients: Vec<_> = users
             .into_iter()
-            .filter(|user| Some(*user) != n.actor || n.kind == Kind::AgentSuggestion)
+            .filter(|user| Some(*user) != n.actor || n.actor_token_id.is_some())
             .map(|user| (user, Uuid::now_v7()))
             .collect();
         if recipients.is_empty() {
@@ -96,11 +98,11 @@ impl DbStore {
             Self::Sqlite(_) => "SELECT value->>0 AS recipient, value->>1 AS notice FROM json_each($1)",
         };
         let insert=format!("WITH candidates AS ({candidates})
-            INSERT INTO notifications (id,user_id,kind,doc_id,doc_slug,doc_title,actor_user_id,actor_name,target_type,target_id,excerpt,created_at)
-            SELECT notice,recipient,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 FROM candidates
-            WHERE recipient=$12 OR EXISTS(SELECT 1 FROM effective_doc_members WHERE doc_id=$3 AND user_id=recipient)");
+            INSERT INTO notifications (id,user_id,kind,doc_id,doc_slug,doc_title,actor_user_id,actor_name,target_type,target_id,excerpt,created_at,actor_token_id)
+            SELECT notice,recipient,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM candidates
+            WHERE recipient=$13 OR EXISTS(SELECT 1 FROM effective_doc_members WHERE doc_id=$3 AND user_id=recipient)");
         let select=format!("SELECT CAST(n.id AS TEXT) id, CAST(n.user_id AS TEXT) AS recipient_id, u.email, n.kind,
-            CAST(n.doc_id AS TEXT) doc_id,n.doc_slug,n.doc_title,n.actor_name,n.target_type,n.target_id,n.excerpt,n.read_at,n.created_at,
+            CAST(n.doc_id AS TEXT) doc_id,n.doc_slug,n.doc_title,n.actor_name,CAST(n.actor_token_id AS TEXT) AS actor_token_id,n.target_type,n.target_id,n.excerpt,n.read_at,n.created_at,
             (SELECT COUNT(*) FROM notifications counts WHERE counts.user_id=n.user_id AND counts.read_at IS NULL) AS unread
             FROM notifications n JOIN users u ON u.id=n.user_id WHERE n.id IN (SELECT notice FROM ({candidates}) candidate_ids)");
         let excerpt: String = n.excerpt.chars().take(240).collect();
@@ -118,6 +120,7 @@ impl DbStore {
                 .bind(&n.target)
                 .bind(excerpt)
                 .bind(now())
+                .bind(n.actor_token_id.map(id))
                 .bind(id(n.doc.owner_id))
                 .execute(&mut *tx)
                 .await

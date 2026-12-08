@@ -174,11 +174,10 @@ async fn audit(
 ) {
     record_audit(
         &state.store,
+        ctx,
         Some(user),
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         doc,
         action,
         json!({"templateId":id}),

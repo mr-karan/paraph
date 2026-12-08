@@ -30,11 +30,15 @@ async function replaceSource(session, markdown) {
   await type(session, markdown);
 }
 
-async function addComment(session, phrase, body) {
+async function addComment(session, phrase, body, { sendAnyway = false } = {}) {
   await selectText(session, phrase);
   await press(session, "m", "KeyM", 3);
   await session.setInputValue('[data-testid="comment-input"]', body);
   await session.clickSelector('[data-card-id="draft"] button[type="submit"]');
+  if (sendAnyway) {
+    await session.waitForSelector('[data-testid="mention-acl-prompt"] > button:not(:disabled)');
+    await clickButton(session, '[data-testid="mention-acl-prompt"]', "Send anyway");
+  }
   await waitFor(session, `comment on ${phrase}`, `[...document.querySelectorAll("[data-comment-id]")].some(
     el => el.textContent === ${JSON.stringify(phrase)} && el.dataset.commentId !== "draft")`);
 }
@@ -111,13 +115,18 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   const reader = await login("Casey");
   const outsider = await login("Riley");
   const paragraphs = ["Para 1 🐈 anchor phraze", "Para 2 draft text", "Para 3 baseline"];
-  const body = `${"The reviewer asked to preserve the phrase. ".repeat(5)}Review complete.`;
+  const prefix = "Please keep the original wording. ".repeat(3);
+  const names = "@Priya Nair and @River Street dispatch";
+  const mentions = "@[Priya Nair](user:00000000-0000-4000-8000-000000000001) and @[River Street dispatch](team:00000000-0000-4000-8000-000000000002)";
+  const tail = ". Check the context before editing. Review complete.";
+  const body = prefix + mentions + tail;
+  const note = prefix + names + tail;
   const docPath = await createDocument(owner, paragraphs, [[writer, "suggest"], [reader, "view"]]);
   const docUrl = await owner.evaluate("location.href");
   const baseline = (await snapshot(owner)).markdown;
 
   console.log("[source] Cursor alignment, preserved suggestions, and grouped undo");
-  await addComment(owner, "anchor", body);
+  await addComment(owner, "anchor", body, { sendAnyway: true });
   await addComment(owner, "baseline", "Keep the baseline wording.");
   await selectText(writer, "Para 3");
   await type(writer, "Section 3");
@@ -148,7 +157,7 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   await owner.clickSelector(criticToggle);
   await waitFor(owner, "exact CriticMarkup UTF-16 spans", `(() => {
     const lines = [...document.querySelectorAll(".cm-line")].map(line => line.textContent).join("\\n");
-    return lines.includes("🐈 {==anchor==}{>>Morgan: ") &&
+    return lines.includes(${JSON.stringify(`🐈 {==anchor==}{>>Morgan: ${note.slice(0, 160)}<<}`)}) &&
       lines.includes("{==baseline==}{>>Morgan: Keep the baseline wording.<<}") && !lines.includes("Review complete.");
   })()`);
   await screenshot(owner, "raw-markdown-light");
@@ -256,7 +265,7 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   const clean = await md.text();
   const annotated = await critic.text();
   assert(clean.includes("Para 2 draft text") && !clean.includes("{==") && !clean.includes("Section 3"), "Clean export changed accepted content");
-  assert(annotated.includes(`{==anchor==}{>>Morgan: ${body}<<}`), "CriticMarkup export lost anchor characters or comment text");
+  assert(annotated.includes(`{==anchor==}{>>Morgan: ${note}<<}`), "CriticMarkup export lost anchor characters or comment text");
   assert(annotated.includes("{==baseline==}{>>Morgan: Keep the baseline wording.<<}"), "CriticMarkup export lost the last comment");
   const entries = zipEntries(Buffer.from(await zip.arrayBuffer()));
   assert(entries.get("document.md")?.toString() === clean && entries.get("document.critic.md")?.toString() === annotated,

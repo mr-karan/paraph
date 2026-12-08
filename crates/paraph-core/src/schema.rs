@@ -73,6 +73,14 @@ pub struct VerifiedActor {
     pub role: Role,
 }
 
+/// The account that owns suggestion marks, including marks written by its tokens.
+pub(crate) fn owner_actor_key(key: &str) -> &str {
+    match key.split_once("/token:") {
+        Some((owner, _)) if owner.starts_with("user:") => owner,
+        _ => key,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ViewProjection {

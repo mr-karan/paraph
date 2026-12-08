@@ -1,4 +1,5 @@
 import { Cursor, LoroList, LoroMap, LoroText, type LoroDoc, type ResolvedCommentSpan } from "loro-prosemirror/wasm";
+import { commentBodyPreview } from "./comment-markdown";
 import type { CommentThread } from "../api/client";
 
 function collectText(node: LoroMap, texts: LoroText[]) {
@@ -40,6 +41,7 @@ export function resolveSourceComments(doc: LoroDoc, threads: Iterable<CommentThr
     const first = start && positions.get(start.containerId);
     const last = end && positions.get(end.containerId);
     if (!start || !end || first == null || last == null) continue;
+    const bodyPreview = commentBodyPreview(root.bodyMd);
     for (let i = first; i <= last; i++) {
       const text = texts[i];
       if (!text) continue;
@@ -52,7 +54,7 @@ export function resolveSourceComments(doc: LoroDoc, threads: Iterable<CommentThr
         startUtf16,
         endUtf16,
         authorName: root.displayName,
-        bodyPreview: Array.from(root.bodyMd).slice(0, 160).join(""),
+        bodyPreview,
       });
     }
   }

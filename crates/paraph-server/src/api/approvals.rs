@@ -73,7 +73,8 @@ async fn request_review(
             Notice {
                 doc: &doc,
                 actor: Some(user.id),
-                actor_name: &user.display_name,
+                actor_name: &access.display_name,
+                actor_token_id: ctx.token_id(),
                 kind: Kind::ReviewRequested,
                 target: doc_id.to_string(),
                 excerpt: "",
@@ -92,6 +93,18 @@ async fn submit(
     input: Result<Json<SubmitApproval>, JsonRejection>,
 ) -> Result<impl IntoResponse, HistoryApiError> {
     let doc_id = path(id)?;
+    if ctx
+        .api_token
+        .as_ref()
+        .is_some_and(|token| !token.role_ceiling.can_edit())
+    {
+        return Err(crate::ServerError::Forbidden {
+            code: "TOKEN_APPROVAL_REQUIRES_EDIT",
+            message: "Submitting a review decision requires a token with an Edit or Owner ceiling."
+                .into(),
+        }
+        .into());
+    }
     let (doc, access) =
         load_doc_and_authorize(&state, &headers, &ctx, doc_id, Role::Comment).await?;
     let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
@@ -130,7 +143,8 @@ async fn submit(
                 Notice {
                     doc: &doc,
                     actor: Some(user.id),
-                    actor_name: &user.display_name,
+                    actor_name: &access.display_name,
+                    actor_token_id: ctx.token_id(),
                     kind: Kind::DocApproved,
                     target: doc_id.to_string(),
                     excerpt: "",

@@ -4,7 +4,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { LoroList, LoroMap, type LoroDoc, type Subscription, type WasmBulkResolutionOutcome, type WasmSuggestionSummary } from "loro-prosemirror/wasm";
 import { ATTRIBUTES_KEY, NODE_NAME_KEY, getSuggestionBlock, type CommentAnchor, type LoroUndoPluginState } from "loro-prosemirror";
 import { listDocMembers } from "../api/client";
-import { authorSlotFromId, slotClass } from "../utils/presentation";
+import { authorSlotFromId, ownerActorKey, slotClass } from "../utils/presentation";
 import { useCommentsStore } from "./comments";
 import { useDocSessionStore } from "./session";
 
@@ -141,7 +141,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
 
   function canWithdraw(suggestion: WasmSuggestionSummary) {
     return !locked.value && session.mode === "suggesting" && session.role === "suggest" &&
-      suggestion.authorId === session.actorKey;
+      ownerActorKey(suggestion.authorId) === ownerActorKey(session.actorKey);
   }
 
   function dismissToast() {

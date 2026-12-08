@@ -177,6 +177,26 @@ async fn exercise(url: &str) {
     let method = support::http_req(addr, "GET", "/mcp", None, None).await;
     assert_eq!(method.status, 405);
     assert_eq!(method.header("allow"), Some("POST"));
+    for bad_name in [
+        "tab\tname",
+        "trailing newline\n",
+        "a\u{061c}b",
+        "a\u{200e}b",
+        "a\u{200f}b",
+        "a\u{202e}b",
+        "a\u{2066}b",
+        "a\u{2069}b",
+    ] {
+        let result = dev
+            .request(
+                "POST",
+                "/api/v1/tokens",
+                Some(json!({"name":bad_name,"roleCeiling":"view"})),
+                400,
+            )
+            .await;
+        assert_eq!(result["error"]["code"], "INVALID_API_TOKEN_INPUT");
+    }
     let (expired, expired_id) = dev
         .mint(json!({"name":"expires","roleCeiling":"view","expiresInDays":1}))
         .await;
@@ -203,7 +223,7 @@ async fn exercise(url: &str) {
         expired.request("GET", "/api/v1/tokens", None, 401).await["error"]["code"],
         "INVALID_API_TOKEN"
     );
-    let (admin, _) = dev
+    let (admin, admin_key) = dev
         .mint(json!({"name":"admin","roleCeiling":"owner","allowAdmin":true}))
         .await;
     for (requested, expected) in [
@@ -274,6 +294,12 @@ async fn exercise(url: &str) {
             json!({"name":" reviewer ","roleCeiling":"suggest","scopeType":"doc","scopeDocId":doc}),
         )
         .await;
+    let owner = paraph_server::store::DEFAULT_OWNER_ID;
+    let reviewer_key = format!("user:{owner}/token:{key}");
+    let (cursor, cursor_id) = dev
+        .mint(json!({"name":"Cursor","roleCeiling":"edit","scopeType":"doc","scopeDocId":doc}))
+        .await;
+    let cursor_key = format!("user:{owner}/token:{cursor_id}");
     let list = agent.request("GET", "/api/v1/tokens", None, 200).await;
     assert!(!list.to_string().contains(agent.token.as_ref().unwrap()));
     let token_last_used = |list: &Value| {
@@ -305,10 +331,10 @@ async fn exercise(url: &str) {
     .await
     .unwrap();
     let auth = agent_ws.recv_binary().await;
-    assert_eq!(
-        serde_json::from_slice::<Value>(&auth[2..]).unwrap()["role"],
-        "suggest"
-    );
+    let auth: Value = serde_json::from_slice(&auth[2..]).unwrap();
+    assert_eq!(auth["role"], "suggest");
+    assert_eq!(auth["actorKey"], reviewer_key);
+    assert_eq!(auth["displayName"], "reviewer · via Workspace Owner");
     let other_url = format!("/api/v1/docs/{}", other.as_str().unwrap());
     assert_eq!(
         agent.request("GET", &other_url, None, 403).await["error"]["code"],
@@ -361,7 +387,7 @@ async fn exercise(url: &str) {
     );
     let (mut ws, _, replica) =
         handshake_ws_auth(addr, doc.as_str().unwrap(), &CookieJar::default()).await;
-    agent.success("doc_edit_markdown",json!({"docId":doc,"mode":"suggest","expectedFrontiersHash":info["frontiersHash"],"markdown":"# Scope\n\nFirst proposal.\n\nSecond paragraph."})).await;
+    let edit = agent.success("doc_edit_markdown",json!({"docId":doc,"mode":"suggest","expectedFrontiersHash":info["frontiersHash"],"markdown":"# Scope\n\nFirst proposal.\n\nSecond paragraph."})).await;
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
             let frame = ws.recv_binary().await;
@@ -377,7 +403,7 @@ async fn exercise(url: &str) {
         .unwrap()
         .is_empty());
     assert_eq!(agent.tool("doc_patch_section",json!({"docId":doc,"oldText":"Second","newText":"Updated","mode":"suggest","expectedFrontiersHash":info["frontiersHash"]})).await["isError"],true);
-    agent
+    let patch = cursor
         .success(
             "doc_patch_section",
             json!({"docId":doc,"oldText":"Second","newText":"Updated","mode":"suggest"}),
@@ -389,15 +415,124 @@ async fn exercise(url: &str) {
         uri
     );
     assert!(agent.rpc("prompts/get", json!({"name":"write_rfc"})).await["messages"].is_array());
-    assert!(
-        agent
-            .success("suggestions_list", json!({"docId":doc}))
-            .await["items"]
+    let items = agent
+        .success("suggestions_list", json!({"docId":doc}))
+        .await;
+    let items = items["items"].as_array().unwrap();
+    let inbox = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+        .await
+        .json();
+    for (result, expected_key, name) in [
+        (&edit, &reviewer_key, "reviewer · via Workspace Owner"),
+        (&patch, &cursor_key, "Cursor · via Workspace Owner"),
+    ] {
+        let id = result["suggestionId"].as_str().unwrap();
+        let mark = items.iter().find(|item| item["id"] == id).unwrap();
+        assert_eq!(mark["authorId"], *expected_key);
+        assert_eq!(mark["authorName"], name);
+        assert!(
+            inbox["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["kind"] == "agent_suggestion"
+                    && n["targetId"] == id
+                    && n["actorName"] == name),
+            "{inbox}"
+        );
+    }
+    // A different source string forces the Markdown diff past its exact-match shortcut.
+    let equivalent_markdown = format!("{}\n\n", info["markdown"].as_str().unwrap());
+    let equivalent = cursor
+        .success(
+            "doc_edit_markdown",
+            json!({"docId":doc,"mode":"suggest","markdown":equivalent_markdown}),
+        )
+        .await;
+    assert!(equivalent.get("suggestionId").is_none());
+    assert_eq!(equivalent["frontiersHash"], patch["frontiersHash"]);
+    assert_eq!(
+        equivalent["openSuggestionsCount"],
+        patch["openSuggestionsCount"]
+    );
+    let after = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+        .await
+        .json();
+    assert_eq!(after["data"]["items"], inbox["data"]["items"]);
+    let suggestion_id = edit["suggestionId"].as_str().unwrap();
+    for key in [
+        format!("user:{owner}"),
+        cursor_key.clone(),
+        format!("user:{}", reviewer.id),
+    ] {
+        let author = paraph_core::VerifiedActor {
+            actor_key: key.clone(),
+            display_name: "Reviewer".into(),
+            role: paraph_core::Role::Suggest,
+        };
+        let update = paraph_core::withdraw_own_suggestion(&replica.fork(), suggestion_id, &author);
+        if key == format!("user:{}", reviewer.id) {
+            assert!(update.is_err());
+        } else {
+            paraph_core::validate_suggest_update(
+                &replica,
+                &mut None,
+                &update.unwrap(),
+                &author,
+                usize::MAX,
+            )
+            .unwrap();
+        }
+    }
+    let thread = agent
+        .success(
+            "comment_create",
+            json!({"docId":doc,"bodyMd":format!("@[Workspace Owner](user:{owner}) could you check the wording?"),"suggestionId":patch["suggestionId"]}),
+        )
+        .await;
+    let thread = &thread["comment"];
+    assert_eq!(thread["suggestionId"], patch["suggestionId"]);
+    let comment = &thread["id"];
+    let reply = cursor
+        .success(
+            "comment_reply",
+            json!({"docId":doc,"commentId":comment,"bodyMd":"Answer"}),
+        )
+        .await;
+    let mail = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+        .await
+        .json();
+    for (kind, author) in [("mention", &key), ("comment_reply", &cursor_id)] {
+        assert!(mail["data"]["items"]
             .as_array()
             .unwrap()
-            .len()
-            >= 2
-    );
+            .iter()
+            .any(|n| n["kind"] == kind
+                && n["targetId"] == *comment
+                && n["actorTokenId"] == *author));
+    }
+    let messages = reply["comment"]["messages"].as_array().unwrap();
+    for (message, expected_id, name) in [
+        (&messages[0], &key, "reviewer · via Workspace Owner"),
+        (&messages[1], &cursor_id, "Cursor · via Workspace Owner"),
+    ] {
+        assert_eq!(message["authorUserId"], owner.to_string());
+        assert_eq!(message["authorTokenId"], *expected_id);
+        assert_eq!(message["displayName"], name);
+    }
+    agent
+        .request(
+            "PATCH",
+            &format!(
+                "/api/v1/docs/{}/comments/{}/messages/{}",
+                doc.as_str().unwrap(),
+                comment.as_str().unwrap(),
+                messages[1]["id"].as_str().unwrap()
+            ),
+            Some(json!({"bodyMd":"Revised answer"})),
+            200,
+        )
+        .await;
     admin
         .success(
             "suggestion_resolve",
@@ -420,16 +555,6 @@ async fn exercise(url: &str) {
             json!({"docId":doc,"title":"Reviewed RFC","tags":["RFC"]}),
         )
         .await;
-    let comment = agent
-        .success("comment_create", json!({"docId":doc,"bodyMd":"Question"}))
-        .await["comment"]["id"]
-        .clone();
-    agent
-        .success(
-            "comment_reply",
-            json!({"docId":doc,"commentId":comment,"bodyMd":"Answer"}),
-        )
-        .await;
     agent
         .success(
             "comment_resolve",
@@ -439,7 +564,15 @@ async fn exercise(url: &str) {
     agent
         .success("comments_list", json!({"docId":doc,"status":"resolved"}))
         .await;
-    let version = admin.success("version_create", json!({"docId":doc})).await["id"].clone();
+    let version = admin.success("version_create", json!({"docId":doc})).await;
+    assert_eq!(version["createdByTokenId"], admin_key);
+    assert_eq!(version["createdByAgentName"], "admin · via Workspace Owner");
+    assert!(version["authorsSummary"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["name"] == "admin · via Workspace Owner"));
+    let version = version["id"].clone();
     agent
         .success("version_diff", json!({"docId":doc,"fromVersionId":version}))
         .await;
@@ -467,10 +600,40 @@ async fn exercise(url: &str) {
             json!({"docId":doc,"reviewerIds":[paraph_server::store::DEFAULT_OWNER_ID]}),
         )
         .await;
-    admin
-        .success("approval_submit", json!({"docId":doc,"status":"approved"}))
-        .await;
-    agent.success("approvals_list", json!({"docId":doc})).await;
+    let decision = json!({"docId":doc,"status":"approved"});
+    assert_eq!(
+        agent.tool("approval_submit", decision.clone()).await["isError"],
+        true
+    );
+    let decisions_path = format!("/api/v1/docs/{}/approvals", doc.as_str().unwrap());
+    for ceiling in ["view", "comment", "suggest"] {
+        let (limited, _) = dev
+            .mint(json!({"name":"Limited reviewer", "roleCeiling":ceiling}))
+            .await;
+        let err = limited
+            .request(
+                "POST",
+                &decisions_path,
+                Some(json!({"status":"approved"})),
+                403,
+            )
+            .await;
+        assert_eq!(err["error"]["code"], "TOKEN_APPROVAL_REQUIRES_EDIT");
+    }
+    let submitted = cursor.success("approval_submit", decision).await;
+    let persisted = agent.request("GET", &decisions_path, None, 200).await;
+    for report in [&submitted, &persisted["data"]] {
+        assert_eq!(report["reviewers"][0]["reviewerId"], owner.to_string());
+        assert_eq!(
+            report["reviewers"][0]["reviewerName"],
+            "Cursor · via Workspace Owner"
+        );
+        assert_eq!(report["reviewers"][0]["decidedByTokenId"], cursor_id);
+        assert_eq!(
+            report["reviewers"][0]["colorIndex"],
+            messages[1]["colorIndex"]
+        );
+    }
     admin
         .success(
             "share_link_create",
@@ -489,10 +652,42 @@ async fn exercise(url: &str) {
             json!({"docId":doc,"action":"doc_edit_markdown"}),
         )
         .await;
+    let audit_entry = audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["actorTokenId"] == key)
+        .unwrap();
+    assert_eq!(audit_entry["metadata"], json!({"tokenId":key,"via":"mcp"}));
+    assert_eq!(audit_entry["actorTokenId"], key);
     assert_eq!(
-        audit["items"][0]["metadata"],
-        json!({"tokenId":key,"via":"mcp"})
+        audit_entry["actorDisplayName"],
+        "reviewer · via Workspace Owner"
     );
+    let csv = support::http_req(
+        addr,
+        "GET",
+        &format!(
+            "/api/v1/docs/{}/audit-logs?format=csv",
+            doc.as_str().unwrap()
+        ),
+        Some(&mut jar),
+        None,
+    )
+    .await;
+    assert_eq!(csv.status, 200);
+    let csv = csv.text();
+    let token_column = csv
+        .lines()
+        .next()
+        .unwrap()
+        .split(',')
+        .position(|field| field == "actor_token_id")
+        .unwrap();
+    assert!(csv
+        .lines()
+        .skip(1)
+        .any(|row| row.split(',').nth(token_column) == Some(key.as_str())));
     let renamed = admin
         .success(
             "doc_update_meta",

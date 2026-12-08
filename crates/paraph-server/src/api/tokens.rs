@@ -68,13 +68,20 @@ async fn create(
     let req = versions::payload(payload)?;
     let user = require_authenticated_user(&ctx, &s.config, &s.store).await?;
     if !(1..=80).contains(&req.name.trim().chars().count())
+        || req.name.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
         || req
             .expires_in_days
             .is_some_and(|n| !(1..=3650).contains(&n))
     {
         return Err(invalid(
             "INVALID_API_TOKEN_INPUT",
-            "expected a name of 1 to 80 characters and expiry of 1 to 3650 days",
+            "expected a name of 1 to 80 characters without control or bidirectional formatting characters and expiry of 1 to 3650 days",
         )
         .into());
     }
@@ -113,11 +120,10 @@ async fn create(
     let token = s.store.insert_token(user.id, &req, &raw).await?;
     record_audit(
         &s.store,
+        &ctx,
         Some(user.id),
         None,
         None,
-        ctx.ip_addr,
-        ctx.user_agent,
         None,
         "token.created",
         json!({"tokenId":token.id}),
@@ -144,11 +150,10 @@ async fn revoke(
     s.room_hub.notify_session_revoked(&hash).await;
     record_audit(
         &s.store,
+        &ctx,
         Some(user.id),
         None,
         None,
-        ctx.ip_addr,
-        ctx.user_agent,
         None,
         "token.revoked",
         json!({"tokenId":key}),

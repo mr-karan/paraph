@@ -116,6 +116,7 @@ pub(super) async fn upload(
             original_filename: filename,
         };
         let audit = NewAuditLog {
+            actor_token_id: ctx.token_id(),
             actor_user_id: access.user.map(|user| user.id),
             actor_link_id: access.link_id,
             actor_anon_id: access.anon_id,

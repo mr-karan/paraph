@@ -195,11 +195,10 @@ impl Session<'_> {
             }
             record_audit(
                 &self.state.store,
+                self.context,
                 Some(user.id),
                 None,
                 None,
-                self.context.ip_addr.clone(),
-                self.context.user_agent.clone(),
                 doc.or_else(|| value["id"].as_str()?.parse().ok()),
                 name,
                 metadata,
@@ -280,7 +279,7 @@ impl Session<'_> {
                 .map_err(failure)?;
         let actor = VerifiedActor {
             actor_key: access.actor_key,
-            display_name: access.display_name,
+            display_name: access.display_name.clone(),
             role: access.role,
         };
         let mut value = self
@@ -297,12 +296,11 @@ impl Session<'_> {
             )
             .await
             .map_err(failure)?;
-        let suggestion = value
-            .as_object_mut()
-            .and_then(|o| o.remove("suggestionId"))
-            .filter(|_| name == "doc_edit_markdown" && self.context.api_token.is_some())
-            .and_then(|v| v.as_str().map(str::to_owned));
-        if let (Some(target), Some(user)) = (suggestion, self.context.session_user.as_ref()) {
+        if let (Some(target), Some(user), Some(token)) = (
+            value["suggestionId"].as_str(),
+            self.context.session_user.as_ref(),
+            &self.context.api_token,
+        ) {
             use crate::store::notifications::{Kind, Notice};
             match self.state.store.suggestion_recipients(&doc).await {
                 Ok(users) => {
@@ -311,9 +309,10 @@ impl Session<'_> {
                             Notice {
                                 doc: &doc,
                                 actor: Some(user.id),
-                                actor_name: &user.display_name,
+                                actor_name: &access.display_name,
+                                actor_token_id: Some(token.id),
                                 kind: Kind::AgentSuggestion,
-                                target,
+                                target: target.to_owned(),
                                 excerpt: "",
                             },
                             users,

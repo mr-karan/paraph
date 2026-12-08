@@ -18,12 +18,13 @@ const SELECT_COMMENTS: &str = "
            CAST(c.created_by_link_id AS TEXT) AS created_by_link_id,
            CAST(c.resolved_by_user_id AS TEXT) AS resolved_by_user_id, c.created_at, c.resolved_at,
            CAST(m.id AS TEXT) AS message_id, CAST(m.author_user_id AS TEXT) AS author_user_id,
-           m.author_anon_id, m.author_name, COALESCE(u.display_name, m.author_name) AS display_name,
+           CAST(m.author_token_id AS TEXT) AS author_token_id, m.author_anon_id, m.author_name,
+           COALESCE(u.display_name, m.author_name) AS display_name,
            u.avatar_url, u.color_index, m.body_md, array_to_json(m.mentions) AS mentions,
            m.created_at AS message_created_at, m.edited_at
     FROM comments c
     JOIN comment_messages m ON m.comment_id = c.id
-    LEFT JOIN users u ON u.id = m.author_user_id
+    LEFT JOIN users u ON u.id = m.author_user_id AND m.author_token_id IS NULL
     WHERE c.doc_id = $1 AND ($2::uuid IS NULL OR c.id = $2)
     ORDER BY c.created_at, c.id, m.created_at, m.id";
 
@@ -347,8 +348,8 @@ async fn insert_message(
     .await?;
     sqlx::query(
         "INSERT INTO comment_messages
-         (id, comment_id, author_user_id, author_anon_id, author_name, body_md, mentions, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
+         (id, comment_id, author_user_id, author_anon_id, author_name, body_md, mentions, author_token_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())",
     )
     .bind(Uuid::now_v7())
     .bind(comment_id)
@@ -357,6 +358,7 @@ async fn insert_message(
     .bind(actor.display_name)
     .bind(body.markdown)
     .bind(mentions)
+    .bind(actor.token_id)
     .execute(conn)
     .await
     .map_err(db_error)?;

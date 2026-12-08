@@ -367,6 +367,7 @@ async fn mutate(
         return Err(ServerError::DocTrashed(doc_id.to_string()).into());
     }
     let actor = CommentActor {
+        token_id: ctx.token_id(),
         user_id: access.user.as_ref().map(|user| user.id),
         link_id: access.link_id,
         anon_id: access.anon_id.as_deref(),
@@ -414,6 +415,7 @@ async fn mutate(
                     doc: &doc,
                     actor: actor.user_id,
                     actor_name: actor.display_name,
+                    actor_token_id: actor.token_id,
                     kind,
                     target: data.comment.id.to_string(),
                     excerpt: &message.body_md,
@@ -445,11 +447,10 @@ async fn mutate(
         if let Some(action) = action {
             record_audit(
                 &state.store,
+                &ctx,
                 actor.user_id,
                 actor.link_id,
                 access.anon_id,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(doc_id),
                 action,
                 json!({ "commentId": data.comment.id }),

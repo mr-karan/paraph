@@ -155,8 +155,7 @@ pub fn diff_prosemirror_versions(
                 collect_units(new, &mut new_units);
             }
             let mut segments = Vec::new();
-            for op in bounded_diff(&old_units, &new_units) {
-                let (tag, from, to) = op.as_tag_tuple();
+            for (tag, from, to) in bounded_diff(&old_units, &new_units) {
                 if tag == DiffTag::Equal {
                     push_segment(&mut segments, DiffOp::Equal, &old_units[from], None);
                 } else {

@@ -128,6 +128,30 @@ async function verifyGuestWorkspace(page, base) {
   await page.evaluate(`document.querySelector('${backlink}').scrollIntoView({block:"center"})`);
   await captureThemes(page, "backlinks");
 
+  await page.navigate(base + "/d/queue-rfc");
+  await page.waitForEditorLive();
+  await page.clickSelector('[data-testid="mode-suggesting"]');
+  for (const [name, agent] of [["Priya Nair", false], ["Claude · via Maya Ferreira", true], ["Cursor · via Priya Nair", true]]) {
+    await waitFor(page, name, `[...document.querySelectorAll(".suggestion-card .m-author")].some(head =>
+      head.querySelector(".m-author-name")?.title === ${JSON.stringify(name)} &&
+      Boolean(head.querySelector(".agent-badge")) === ${agent} &&
+      head.querySelector(".avatar")?.getAttribute("aria-hidden") === "true" &&
+      Boolean(head.querySelector(".avatar svg")) === ${agent} &&
+      Math.abs(head.querySelector(".m-author-name").getBoundingClientRect().y -
+        head.querySelector(".m-time").getBoundingClientRect().y) < 8)`);
+  }
+  await waitFor(page, "Claude's suggestion leads the margin", `[...document.querySelectorAll(".m-card")]
+    .filter(card => card.getClientRects().length)
+    .sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)[0]
+    ?.querySelector(".m-author-name")?.title === "Claude · via Maya Ferreira"`);
+  await waitFor(page, "Claude's whole-phrase replacement", `[...document.querySelectorAll(".suggestion-card")]
+    .some(card => card.querySelector(".m-author-name")?.title === "Claude · via Maya Ferreira" &&
+      card.querySelector(".suggestion-diff-delete")?.textContent === '"every route has reported its overnight"' &&
+      card.querySelector(".suggestion-diff-insert")?.textContent === '"the night supervisor confirms the final route"')`);
+  await waitFor(page, "Cursor's team reply", `[...document.querySelectorAll(".comment-reply")].some(reply =>
+    reply.textContent.includes("Cursor · via Priya Nair") && reply.querySelector(".agent-badge") &&
+    reply.textContent.includes("River Street dispatch"))`);
+
   await page.navigate(base + "/d/" + draft.slug);
   await page.waitForEditorLive();
   await page.clickSelector(".ProseMirror");

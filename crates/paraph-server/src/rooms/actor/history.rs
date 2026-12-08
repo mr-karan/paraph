@@ -19,6 +19,7 @@ pub(super) enum HistoryCommand {
     Create {
         label: String,
         created_by: Option<Uuid>,
+        created_by_token_id: Option<Uuid>,
         only_changed: bool,
         reply: oneshot::Sender<Result<VersionSummary, ServerError>>,
     },
@@ -111,11 +112,13 @@ impl RoomHub {
         doc_id: Uuid,
         label: String,
         created_by: Option<Uuid>,
+        created_by_token_id: Option<Uuid>,
         only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         self.history(doc_id, |reply| HistoryCommand::Create {
             label,
             created_by,
+            created_by_token_id,
             only_changed,
             reply,
         })
@@ -201,10 +204,14 @@ impl DocRoomActor {
             HistoryCommand::Create {
                 label,
                 created_by,
+                created_by_token_id,
                 only_changed,
                 reply,
             } => {
-                let _ = reply.send(self.create_version(label, created_by, only_changed).await);
+                let _ = reply.send(
+                    self.create_version(label, created_by, created_by_token_id, only_changed)
+                        .await,
+                );
             }
             HistoryCommand::Restore {
                 version_id,
@@ -247,6 +254,7 @@ impl DocRoomActor {
         &mut self,
         label: String,
         created_by: Option<Uuid>,
+        created_by_token_id: Option<Uuid>,
         only_changed: bool,
     ) -> Result<VersionSummary, ServerError> {
         let content = VersionContent::capture(&self.doc, &self.authors)?;
@@ -256,6 +264,7 @@ impl DocRoomActor {
             VersionKind::Manual,
             Some(label),
             created_by,
+            created_by_token_id,
             &content,
         )?;
         let version = self
@@ -313,6 +322,7 @@ impl DocRoomActor {
             VersionKind::Restore,
             None,
             audit.actor_user_id,
+            audit.actor_token_id,
             &content,
         )?;
         audit.metadata = json!({ "sourceVersionId": version_id, "versionId": version.id });
@@ -377,6 +387,7 @@ impl DocRoomActor {
                 VersionKind::Approval,
                 None,
                 Some(actor_id),
+                audit.actor_token_id,
                 &content,
             )?),
             ReviewDecision::ChangesRequested => None,

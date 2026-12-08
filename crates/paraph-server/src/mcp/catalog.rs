@@ -89,7 +89,7 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "approval_submit",
-        "Submit a review decision",
+        "Submit a nominated reviewer’s decision (API tokens require an Edit or Owner ceiling)",
         "docId status note?",
     ),
     ("doc_members_list", "List document members", "docId"),

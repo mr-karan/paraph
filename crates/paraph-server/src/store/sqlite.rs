@@ -1952,8 +1952,9 @@ impl SqliteStore {
         let meta_str = serde_json::to_string(&entry.metadata).unwrap_or_else(|_| "{}".to_owned());
         let res = sqlx::query(
             "INSERT INTO audit_logs
-                (occurred_at, actor_user_id, actor_link_id, actor_anon_id, ip_addr, user_agent, doc_id, action, metadata)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (occurred_at, actor_user_id, actor_link_id, actor_anon_id, ip_addr, user_agent, doc_id, action, metadata, actor_token_id, actor_agent_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                     (SELECT t.name || ' · via ' || u.display_name FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?10))",
         )
         .bind(&now)
         .bind(entry.actor_user_id.map(|u| u.to_string()))
@@ -1964,6 +1965,7 @@ impl SqliteStore {
         .bind(entry.doc_id.map(|u| u.to_string()))
         .bind(&entry.action)
         .bind(&meta_str)
+        .bind(entry.actor_token_id.map(|id| id.to_string()))
         .execute(executor)
         .await
         .map_err(|source| ServerError::DbQuery {
@@ -2011,8 +2013,8 @@ impl SqliteStore {
             })?;
 
         let mut list_qb: QueryBuilder<'_, Sqlite> = QueryBuilder::new(
-            "SELECT a.id, a.occurred_at, a.actor_user_id, u.email AS actor_email,
-                    u.display_name AS actor_display_name, a.actor_link_id, a.actor_anon_id,
+            "SELECT a.id, a.occurred_at, a.actor_user_id, CAST(a.actor_token_id AS TEXT) AS actor_token_id, u.email AS actor_email,
+                    COALESCE(a.actor_agent_name, u.display_name) AS actor_display_name, a.actor_link_id, a.actor_anon_id,
                     a.ip_addr, a.user_agent, a.doc_id, a.action, a.metadata
              FROM audit_logs a
              LEFT JOIN users u ON u.id = a.actor_user_id
@@ -2132,7 +2134,7 @@ impl SqliteStore {
         if has_tail {
             let update_rows = sqlx::query(
                 "SELECT du.seq, du.update_blob, du.actor_key,
-                        COALESCE(u.display_name, du.actor_key) AS author_name,
+                        COALESCE(du.actor_name, u.display_name, du.actor_key) AS author_name,
                         COALESCE(u.color_index, 0) AS author_color
                  FROM doc_updates du LEFT JOIN users u ON du.actor_user_id = u.id
                  WHERE du.doc_id = ?1 AND seq > ?2
@@ -2159,20 +2161,24 @@ impl SqliteStore {
                             context: "load_room_state tail blob",
                             source,
                         })?;
+                let actor_key: String = row
+                    .try_get("actor_key")
+                    .map_err(history_error("load WAL actor"))?;
+                let color_index = if crate::auth::actor_token_id(&actor_key).is_some() {
+                    crate::auth::token_color_index(&actor_key)
+                } else {
+                    row.try_get::<i16, _>("author_color")
+                        .map_err(history_error("load WAL author color"))?
+                } as u8;
                 tail_updates.push(TailUpdate {
                     seq,
                     update_blob,
                     author: VersionAuthor {
-                        actor_key: row
-                            .try_get("actor_key")
-                            .map_err(history_error("load WAL actor"))?,
+                        actor_key,
                         name: row
                             .try_get("author_name")
                             .map_err(history_error("load WAL author name"))?,
-                        color_index: row
-                            .try_get::<i16, _>("author_color")
-                            .map_err(history_error("load WAL author color"))?
-                            as u8,
+                        color_index,
                     },
                 });
             }
@@ -2237,8 +2243,8 @@ impl SqliteStore {
             current_seq += 1;
             sqlx::query(
                 "INSERT INTO doc_updates
-                    (doc_id, seq, snapshot_epoch, actor_user_id, actor_link_id, actor_key, update_blob, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (doc_id, seq, snapshot_epoch, actor_user_id, actor_link_id, actor_key, update_blob, created_at, actor_name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )
             .bind(&id_str)
             .bind(current_seq)
@@ -2248,6 +2254,7 @@ impl SqliteStore {
             .bind(&upd.actor_key)
             .bind(&upd.update_blob)
             .bind(&now)
+            .bind(&upd.actor_name)
             .execute(&mut *tx)
             .await
             .map_err(|source| ServerError::DbQuery {
@@ -3095,6 +3102,10 @@ fn row_to_audit_log_entry(row: SqliteRow) -> Result<AuditLogEntry, ServerError> 
         serde_json::from_str(&meta_raw).unwrap_or_else(|_| JsonValue::Object(Default::default()));
 
     Ok(AuditLogEntry {
+        actor_token_id: row
+            .try_get::<Option<sqlx::types::Text<Uuid>>, _>("actor_token_id")
+            .map_err(history_error("decode audit token id"))?
+            .map(|id| id.0),
         id: row.try_get("id").map_err(|source| ServerError::DbQuery {
             context: "decode audit id",
             source,

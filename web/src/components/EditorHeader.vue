@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AuthorAvatar from "./AuthorAvatar.vue";
+import { isAgentActor } from "../utils/presentation";
 import { initialsFor, slotClass } from "../utils/presentation";
 import { FolderInput, Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
@@ -170,16 +172,17 @@ const statusLabel = computed(() => {
 
     <div class="header-right">
       <div class="presence-cluster" data-testid="presence-cluster">
-        <div
+        <AuthorAvatar
           v-for="peer in session.peers"
           :key="peer.ephemeralKey"
-          :class="['avatar', 'avatar-live', slotClass(peer.colorIndex)]"
-          :title="peer.isSelf ? `${peer.name} (you)` : peer.name"
+          :class="['avatar-live', slotClass(peer.colorIndex)]"
+          :name="peer.name"
+          :agent="isAgentActor(peer.userId)"
+          :aria-label="isAgentActor(peer.userId) ? peer.name + ' (agent)' : peer.name"
+          :title="`${peer.name}${isAgentActor(peer.userId) ? ' (agent)' : ''}${peer.isSelf ? ' (you)' : ''}`"
           :data-user-name="peer.name"
           :data-is-self="peer.isSelf ? 'true' : 'false'"
-        >
-          {{ initialsFor(peer.name) }}
-        </div>
+        />
       </div>
 
       <NotificationsBell v-if="auth.authenticated || auth.devOpenAccess" />

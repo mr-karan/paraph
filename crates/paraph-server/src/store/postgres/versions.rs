@@ -8,7 +8,8 @@ use crate::store::MAX_LIST_LIMIT;
 use super::PgStore;
 
 const SUMMARY: &str = "CAST(id AS TEXT) AS id, version_num, label, kind, snapshot_epoch,
-    authors_summary, CAST(created_by AS TEXT) AS created_by, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
+    authors_summary, CAST(created_by AS TEXT) AS created_by, CAST(created_by_token_id AS TEXT) AS created_by_token_id,
+    created_by_agent_name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
 
 impl PgStore {
     pub(in crate::store) async fn list_versions(
@@ -95,10 +96,11 @@ impl PgStore {
         sqlx::query_as(&format!(
             "INSERT INTO doc_versions
                 (id, doc_id, version_num, label, kind, snapshot_epoch, version_vector, frontiers,
-                 frontiers_hash, pm_json_zstd, content_md_zstd, authors_summary, created_by)
+                 frontiers_hash, pm_json_zstd, content_md_zstd, authors_summary, created_by, created_by_token_id, created_by_agent_name)
              SELECT $1, $2,
                 (SELECT COALESCE(MAX(version_num), 0) + 1 FROM doc_versions WHERE doc_id = $2),
-                $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+                $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14,
+                (SELECT t.name || ' · via ' || u.display_name FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = $14)
              WHERE NOT $13 OR NOT EXISTS (
                 SELECT 1 FROM (
                     SELECT frontiers FROM doc_versions WHERE doc_id = $2
@@ -120,6 +122,7 @@ impl PgStore {
         .bind(sqlx::types::Json(version.authors_summary))
         .bind(version.created_by)
         .bind(only_changed)
+        .bind(version.created_by_token_id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(history_error("insert version"))

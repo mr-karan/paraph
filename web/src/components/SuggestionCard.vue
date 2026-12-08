@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import AuthorAvatar from "./AuthorAvatar.vue";
+import AgentBadge from "./AgentBadge.vue";
 import { Check, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import type { WasmSuggestionSummary } from "loro-prosemirror";
 import { createComment, replyToComment } from "../api/client";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useCommentsStore } from "../stores/comments";
-import { formatRelativeTime, initialsFor } from "../utils/presentation";
+import { formatRelativeTime, isAgentActor } from "../utils/presentation";
 import CommentBody from "./CommentBody.vue";
 import CommentComposer from "./CommentComposer.vue";
 
@@ -59,8 +61,9 @@ async function reply(body: string) {
     <div v-if="parent" class="nested-suggestion-label">↳ Edit on {{ parent.authorName }}'s suggestion</div>
     <header class="m-card-head">
       <div class="m-author">
-        <span class="avatar avatar-sm" :class="suggestions.authorSlot(suggestion.authorId)" aria-hidden="true">{{ initialsFor(suggestion.authorName) }}</span>
-        <span class="m-author-name">{{ suggestion.authorName }}</span>
+        <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="suggestions.authorSlot(suggestion.authorId)" :name="suggestion.authorName" :agent="isAgentActor(suggestion.authorId)" />
+        <span class="m-author-name" :title="suggestion.authorName">{{ suggestion.authorName }}</span>
+        <AgentBadge v-if="isAgentActor(suggestion.authorId)" />
         <time class="m-time">{{ formatRelativeTime(new Date(suggestion.createdAt).toString()) }}</time>
       </div>
       <div v-if="!mobile" class="suggestion-card-actions">
@@ -87,7 +90,7 @@ async function reply(body: string) {
     </div>
     <div v-for="thread in threads" :key="thread.id" class="suggestion-discussion">
       <div v-for="message in thread.messages" :key="message.id" class="comment-reply">
-        <strong>{{ message.displayName }}</strong>
+        <strong>{{ message.displayName }}</strong> <AgentBadge v-if="message.authorTokenId" />
         <CommentBody :body="message.bodyMd" />
       </div>
     </div>

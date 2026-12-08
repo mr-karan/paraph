@@ -1,6 +1,8 @@
 # MCP and AI agents
 
-Paraph has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server. Agents read documents, propose changes as tracked suggestions, reply to comments, and request review through the same permission checks as people. A suggestion from an agent shows up in the margin with the agent's name, and a human accepts or rejects it.
+Paraph has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server. Agents read documents, propose changes as tracked suggestions, reply to comments, and request review within the document permissions of their token owner. Token-authored suggestions, comments and replies show the token name and its owner, for example **Claude · via Maya Ferreira**. The web margin marks these authors as **agent**. Each token has its own identity across MCP and REST.
+
+Version history, audit entries and notifications show which token acted. A live WebSocket connection authenticated with a token also uses its identity for presence. The owner retains authorship permissions, including withdrawal of their agents’ suggestions in Suggesting mode. Edits inside another author’s insertion form a child suggestion, including when both authors use the same account. Earlier writes retain their original attribution.
 
 ## Endpoints
 
@@ -63,7 +65,7 @@ Keep tokens in your client's secret store or environment, not in a committed fil
 
 ## Tools
 
-Each tool runs the same role checks as the matching action in the web app.
+Each tool checks the owner’s document access and the token’s scope and role ceiling. Review decisions also require the token owner to be a nominated reviewer.
 
 | Tool | Purpose |
 | :--- | :--- |
@@ -79,7 +81,8 @@ Each tool runs the same role checks as the matching action in the web app.
 | `suggestion_resolve` | `accept`, `reject`, `accept_all`, or `reject_all`. Needs `Edit` |
 | `comments_list`, `comment_create`, `comment_reply`, `comment_resolve` | Discussions, optionally attached to a suggestion |
 | `versions_list`, `version_create`, `version_diff` | Named versions and diffs |
-| `approvals_list`, `review_request`, `approval_submit` | Review Sign-Off |
+| `approvals_list`, `review_request` | List decisions or nominate reviewers |
+| `approval_submit` | Submit a decision for the nominated account. Tokens require an `Edit` or `Owner` ceiling. The decision identifies the token and its owner. |
 | `doc_members_list`, `doc_member_upsert`, `doc_teams_list`, `doc_team_upsert` | Document access |
 | `share_links_list`, `share_link_create` | Capability links |
 | `teams_list` | Workspace teams |
@@ -100,11 +103,11 @@ The safest setup gives an agent a `Suggest` token. The agent then sends Markdown
 2. `paraph-core` diffs it block by block against the accepted baseline on a staged fork of the document and writes the difference as suggestion marks attributed to the token's actor. Baseline text is marked for deletion, never removed.
 3. The staged result must stay within `server.max_doc_bytes`. Only then is it committed to the WAL and broadcast to open editors. On any error nothing changes.
 
-A `Suggest` token cannot request `mode: "edit"` or resolve suggestions. Human peers in Suggesting mode, who send raw CRDT updates over the WebSocket, go through the stricter `validate_suggest_update` check described in [architecture.md](architecture.md#crdt-and-rooms).
+A `Suggest` token cannot request `mode: "edit"`, resolve suggestions or submit a review decision. Human peers in Suggesting mode, who send raw CRDT updates over the WebSocket, go through the stricter `validate_suggest_update` check described in [architecture.md](architecture.md#crdt-and-rooms).
 
 Pass `expectedFrontiersHash` from a previous `doc_read` to `doc_edit_markdown` or `doc_patch_section` to make the write fail if someone edited the document in between.
 
-When an agent proposes a suggestion with `doc_edit_markdown`, the owner, members with `Edit`, and requested reviewers get a notification. Accepting or rejecting is always a human `Edit` decision unless you give the agent an `Edit` token.
+When a token creates an open suggestion with `doc_edit_markdown` or `doc_patch_section`, the result includes `suggestionId`. The owner, direct members with `Edit`, and requested reviewers get a notification. Pass the ID to `comment_create` to start a thread on the change. Edits that create no open suggestion produce neither an ID nor a suggestion notification. Accepting or rejecting is always a human `Edit` decision unless you give the agent an `Edit` token.
 
 ## Example session
 

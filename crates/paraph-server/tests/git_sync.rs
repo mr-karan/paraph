@@ -1079,6 +1079,7 @@ async fn live_edit(store: &DbStore, id: Uuid, markdown: &str) {
             id,
             state.snapshot_epoch,
             &[PendingWalUpdate {
+                actor_name: None,
                 actor_user_id: None,
                 actor_link_id: None,
                 actor_key: "user:test".into(),

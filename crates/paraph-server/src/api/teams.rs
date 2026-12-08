@@ -268,11 +268,10 @@ async fn audit(
 ) {
     record_audit(
         &state.store,
+        ctx,
         ctx.session_user.as_ref().map(|user| user.id),
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         doc,
         action,
         metadata,

@@ -154,7 +154,7 @@ const RawMarkdownEditor = defineLazyTool(() => import("./RawMarkdownEditor.vue")
   },
 });
 const ReviewSignOffPanel = defineLazyTool(() => import("./ReviewSignOffPanel.vue"), {
-  name: "review sign-off",
+  name: "review and approvals",
   open: toRef(approvals, "open"),
 });
 const ShareDialog = defineLazyTool(() => import("./ShareDialog.vue"), {
@@ -223,6 +223,15 @@ const sourceMode = computed(() => {
   if (session.mode === "editing" && session.canEditRole) return "edit";
   if (session.mode === "suggesting" && session.canSuggestRole) return "suggest";
   return "readOnly";
+});
+const anchoredTexts = computed(() => {
+  const ids = new Set<string>();
+  for (const thread of comments.threads.values()) {
+    if (thread.anchorOrphaned) continue;
+    if (thread.startCursor && thread.startContainerId) ids.add(thread.startContainerId);
+    if (thread.endCursor && thread.endContainerId) ids.add(thread.endContainerId);
+  }
+  return [...ids];
 });
 const sourceComments = computed(() => {
   // The rich editor remains attached and changes this node when Loro updates.
@@ -1074,7 +1083,7 @@ const unregisterPalette = palette.registerActions(() => {
     });
     if (approvals.report !== null) {
       actions.push({
-        id: "open-review", label: "Open review & sign-off", icon: ShieldCheck,
+        id: "open-review", label: "Open review and approvals", icon: ShieldCheck,
         run: () => { approvals.open = true; },
       });
     }
@@ -1249,6 +1258,7 @@ onBeforeUnmount(() => {
         :actor="sourceActor"
         :mode="sourceMode"
         :comments="sourceComments"
+        :anchored-texts="anchoredTexts"
         :undo-manager="editorRef && loroUndoPluginKey.getState(editorRef.state)?.undoManager"
         @error="showOperationError('Could not save Markdown', $event)"
       />

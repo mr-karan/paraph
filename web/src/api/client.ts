@@ -131,6 +131,7 @@ export interface CreatedShareLinkResponse {
 export interface AuditLogEntry {
   id: number;
   occurredAt: string;
+  actorTokenId: string | null;
   actorUserId: string | null;
   actorEmail: string | null;
   actorDisplayName: string | null;
@@ -188,6 +189,7 @@ export interface DocListPage {
 
 export interface CommentMessage {
   id: string;
+  authorTokenId: string | null;
   authorUserId: string | null;
   authorAnonId: string | null;
   displayName: string;
@@ -204,6 +206,8 @@ export interface CommentThread {
   status: "open" | "resolved";
   startCursor: string | null;
   endCursor: string | null;
+  startContainerId: string | null;
+  endContainerId: string | null;
   quotedText: string;
   anchorOrphaned: boolean;
   createdAt: string;
@@ -711,6 +715,7 @@ export function parseAuditLogEntry(raw: unknown): AuditLogEntry {
   return {
     id: expectNumber(raw, "id", "audit log"),
     occurredAt: expectString(raw, "occurredAt", "audit log"),
+    actorTokenId: raw["actorTokenId"] === undefined ? null : expectNullableString(raw, "actorTokenId", "audit log"),
     actorUserId: expectNullableString(raw, "actorUserId", "audit log"),
     actorEmail: expectNullableString(raw, "actorEmail", "audit log"),
     actorDisplayName: expectNullableString(
@@ -774,6 +779,7 @@ function parseCommentMessage(raw: unknown): CommentMessage {
   }
   return {
     id: expectString(raw, "id", "comment message"),
+    authorTokenId: raw["authorTokenId"] === undefined ? null : expectNullableString(raw, "authorTokenId", "comment message"),
     authorUserId: expectNullableString(raw, "authorUserId", "comment message"),
     authorAnonId: expectNullableString(raw, "authorAnonId", "comment message"),
     displayName: expectString(raw, "displayName", "comment message"),
@@ -799,6 +805,8 @@ function parseComment(raw: unknown): CommentThread {
     status,
     startCursor: expectNullableString(raw, "startCursor", "comment"),
     endCursor: expectNullableString(raw, "endCursor", "comment"),
+    startContainerId: expectNullableString(raw, "startContainerId", "comment"),
+    endContainerId: expectNullableString(raw, "endContainerId", "comment"),
     quotedText: expectString(raw, "quotedText", "comment"),
     anchorOrphaned: expectBoolean(raw, "anchorOrphaned", "comment"),
     createdAt: expectString(raw, "createdAt", "comment"),
@@ -2756,6 +2764,7 @@ export interface VersionSummary {
   label: string | null;
   kind: VersionKind;
   snapshotEpoch: number;
+  createdByAgentName: string | null;
   authorsSummary: VersionAuthor[];
   createdBy: string | null;
   createdAt: string;
@@ -2801,6 +2810,7 @@ export interface ApprovalReviewer {
   id: string;
   reviewerId: string;
   reviewerName: string;
+  decidedByTokenId: string | null;
   colorIndex: number;
   requestedBy: string;
   status: "pending" | ApprovalDecision;
@@ -2859,6 +2869,7 @@ function parseVersionSummary(raw: unknown): VersionSummary {
     label: expectNullableString(data, "label", context),
     kind: expectChoice(data, "kind", context, ["auto", "manual", "approval", "restore", "import"]),
     snapshotEpoch: expectNumber(data, "snapshotEpoch", context),
+    createdByAgentName: data["createdByAgentName"] === undefined ? null : expectNullableString(data, "createdByAgentName", context),
     authorsSummary: parseList(data["authorsSummary"], "version authors", parseVersionAuthor),
     createdBy: expectNullableString(data, "createdBy", context),
     createdAt: expectString(data, "createdAt", context),
@@ -2937,6 +2948,7 @@ function parseReviewer(raw: unknown): ApprovalReviewer {
   return {
     id: expectString(data, "id", context),
     reviewerId: expectString(data, "reviewerId", context),
+    decidedByTokenId: data["decidedByTokenId"] === undefined ? null : expectNullableString(data, "decidedByTokenId", context),
     reviewerName: expectString(data, "reviewerName", context),
     colorIndex: expectNumber(data, "colorIndex", context),
     requestedBy: expectString(data, "requestedBy", context),
@@ -3463,6 +3475,7 @@ export interface NotificationItem {
   docSlug: string;
   docTitle: string;
   actorName: string;
+  actorTokenId: string | null;
   targetType: string;
   targetId: string;
   excerpt: string;
@@ -3507,6 +3520,7 @@ function parseNotificationItem(raw: unknown): NotificationItem {
     docId: expectNullableString(data, "docId", context),
     docSlug: expectString(data, "docSlug", context),
     docTitle: expectString(data, "docTitle", context),
+    actorTokenId: data["actorTokenId"] === undefined ? null : expectNullableString(data, "actorTokenId", context),
     actorName: expectString(data, "actorName", context),
     targetType: expectString(data, "targetType", context),
     targetId: expectString(data, "targetId", context),

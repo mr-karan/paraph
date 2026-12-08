@@ -38,6 +38,7 @@ const props = defineProps<{
   actor: WasmVerifiedActor;
   mode: "edit" | "suggest" | "readOnly";
   comments: readonly ResolvedCommentSpan[];
+  anchoredTexts: string[];
   undoManager?: UndoManager;
 }>();
 const emit = defineEmits<{ error: [error: unknown] }>();
@@ -254,7 +255,8 @@ function flush(): boolean {
       props.undoManager.startGroup();
       undoGroup = props.undoManager;
     }
-    activeDoc.applyRawMarkdownEdit(source.toString(), JSON.stringify(mode), JSON.stringify(props.actor));
+    const anchors = mode.type === "asSuggestion" ? props.anchoredTexts : undefined;
+    activeDoc.applyRawMarkdownEdit(source.toString(), JSON.stringify(mode), JSON.stringify(props.actor), anchors);
     dirty.value = false;
     saveError.value = "";
     if (mode.type === "asSuggestion") {

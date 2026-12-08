@@ -283,11 +283,10 @@ pub async fn oidc_callback_handler(
     if let Some(provider_err) = query.error {
         record_audit(
             &state.store,
+            &ctx,
             None,
             None,
             None,
-            ctx.ip_addr.clone(),
-            ctx.user_agent.clone(),
             None,
             "auth.login_failed",
             json!({
@@ -311,11 +310,10 @@ pub async fn oidc_callback_handler(
     let (Some(flow_id), Some(code), Some(state_param)) = (flow_id, query.code, query.state) else {
         record_audit(
             &state.store,
+            &ctx,
             None,
             None,
             None,
-            ctx.ip_addr.clone(),
-            ctx.user_agent.clone(),
             None,
             "auth.login_failed",
             json!({
@@ -343,11 +341,10 @@ pub async fn oidc_callback_handler(
             let safe_code = oidc_browser_error_code(&err);
             record_audit(
                 &state.store,
+                &ctx,
                 None,
                 None,
                 None,
-                ctx.ip_addr.clone(),
-                ctx.user_agent.clone(),
                 None,
                 "auth.login_failed",
                 json!({
@@ -407,11 +404,10 @@ pub async fn mobile_oidc_start_handler(
 async fn audit_mobile_oidc_failure(state: &AppState, ctx: &RequestContext, reason: &str) {
     record_audit(
         &state.store,
+        ctx,
         None,
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         None,
         "auth.login_failed",
         json!({ "method": "oidc", "client": "mobile", "reason": reason }),
@@ -517,11 +513,10 @@ async fn finish_oidc_login(
 
     record_audit(
         &state.store,
+        ctx,
         Some(user.id),
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         None,
         "auth.login",
         json!({
@@ -591,11 +586,10 @@ pub async fn local_login_handler(
     {
         record_audit(
             &state.store,
+            &ctx,
             None,
             None,
             None,
-            ctx.ip_addr,
-            ctx.user_agent,
             None,
             "auth.login_failed",
             json!({
@@ -651,11 +645,10 @@ pub async fn local_login_handler(
     let Some(user) = user else {
         record_audit(
             &state.store,
+            &ctx,
             None,
             None,
             None,
-            ctx.ip_addr,
-            ctx.user_agent,
             None,
             "auth.login_failed",
             json!({
@@ -715,11 +708,10 @@ async fn login_session(
 
     record_audit(
         &state.store,
+        &ctx,
         Some(user.id),
         None,
         None,
-        ctx.ip_addr,
-        ctx.user_agent,
         None,
         "auth.login",
         json!({
@@ -750,18 +742,17 @@ pub async fn logout_handler(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
 ) -> Response {
-    if let Some(token_hash) = ctx.session_token_hash {
-        if let Err(err) = state.store.revoke_session(&token_hash).await {
+    if let Some(token_hash) = ctx.session_token_hash.as_deref() {
+        if let Err(err) = state.store.revoke_session(token_hash).await {
             return with_no_store(server_error_to_response(err));
         }
-        state.room_hub.notify_session_revoked(&token_hash).await;
+        state.room_hub.notify_session_revoked(token_hash).await;
         record_audit(
             &state.store,
+            &ctx,
             ctx.session_user.as_ref().map(|u| u.id),
             None,
             None,
-            ctx.ip_addr,
-            ctx.user_agent,
             None,
             "auth.logout",
             json!({}),
@@ -1016,11 +1007,10 @@ pub async fn unlock_share_link_handler(
     {
         record_audit(
             &state.store,
+            &ctx,
             ctx.session_user.as_ref().map(|u| u.id),
             Some(link.id),
             None,
-            ctx.ip_addr,
-            ctx.user_agent,
             Some(link.doc_id),
             "share_link.unlock_failed",
             json!({ "reason": "rate_limited" }),
@@ -1039,11 +1029,10 @@ pub async fn unlock_share_link_handler(
         if !ok {
             record_audit(
                 &state.store,
+                &ctx,
                 ctx.session_user.as_ref().map(|u| u.id),
                 Some(link.id),
                 None,
-                ctx.ip_addr,
-                ctx.user_agent,
                 Some(link.doc_id),
                 "share_link.unlock_failed",
                 json!({ "reason": "invalid_password" }),
@@ -1097,6 +1086,7 @@ async fn finalize_share_link_redemption(
 
     record_audit(
         &state.store,
+        ctx,
         ctx.session_user.as_ref().map(|u| u.id),
         Some(redeemed.id),
         if ctx.session_user.is_none() {
@@ -1104,8 +1094,6 @@ async fn finalize_share_link_redemption(
         } else {
             None
         },
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         Some(redeemed.doc_id),
         "share_link.redeem",
         json!({

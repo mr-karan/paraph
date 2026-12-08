@@ -5,5 +5,5 @@ export const notificationLabels: Record<NotificationKind, string> = {
   comment_reply: "Comment reply",
   review_requested: "Review requested",
   doc_approved: "Document approved",
-  agent_suggestion: "Agent redline",
+  agent_suggestion: "Agent suggestion",
 };

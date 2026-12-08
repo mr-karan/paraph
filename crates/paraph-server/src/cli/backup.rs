@@ -87,7 +87,7 @@ pub(super) async fn install_demo(target: &DbStore, reset: bool) -> ArchiveResult
     Ok(())
 }
 
-const FORMAT_VERSION: u32 = 6;
+const FORMAT_VERSION: u32 = 7;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
@@ -420,6 +420,17 @@ impl VerifiedBackup {
                 1 => &["team_id", "folder_id"],
                 2..=5 => &["folder_id"],
                 _ => &[],
+            };
+        }
+        if self.format_version < 7 {
+            rows.added_columns = match table.name {
+                "comment_messages" => &["author_token_id"],
+                "doc_updates" => &["actor_name"],
+                "audit_logs" => &["actor_token_id", "actor_agent_name"],
+                "notifications" => &["actor_token_id"],
+                "doc_versions" => &["created_by_token_id", "created_by_agent_name"],
+                "doc_approvals" => &["decided_by_token_id", "decided_by_agent_name"],
+                _ => rows.added_columns,
             };
         }
         Ok(rows)

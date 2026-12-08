@@ -379,7 +379,7 @@ try {
   console.log("[3/6] Review request, approval, and notification actions");
   await alice.evaluate(`document.querySelector("#app").__vue_app__.config.globalProperties.$router
     .push(${JSON.stringify(`${pathname}?review=1&keep=yes`)})`);
-  await hasText(alice, panel, "Review & sign-off");
+  await hasText(alice, panel, "Review and approvals");
   await waitFor(alice, "valid review link preserves only keep=yes",
     `location.pathname === ${JSON.stringify(pathname)} && location.search === "?keep=yes"`);
   assert(await alice.evaluate(`performance.timeOrigin === ${timeOrigin} &&
@@ -391,7 +391,7 @@ try {
 
   await unread(bob, 1);
   await followNotification(bob, bobNetwork, pathname, "Review requested", "?review=1");
-  await hasText(bob, panel, "Review & sign-off");
+  await hasText(bob, panel, "Review and approvals");
   await clickButton(bob, panel, "Approve");
   await hasText(bob, `${panel} .signoff-status`, "Approved 1/1");
   await clickButton(bob, panel, "Close review");

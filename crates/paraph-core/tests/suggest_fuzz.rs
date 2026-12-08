@@ -611,6 +611,91 @@ fn removes_each_content_mark_only_on_acceptance() {
 }
 
 #[test]
+fn owner_and_token_edits_nest_under_each_others_insertions() {
+    let owner = actor("Maya");
+    let token = VerifiedActor {
+        actor_key: format!("{}/token:claude", owner.actor_key),
+        display_name: "Claude · via Maya".into(),
+        role: Role::Suggest,
+    };
+    for (outer, inner) in [(&owner, &token), (&token, &owner)] {
+        for block in [false, true] {
+            let doc = document(&[paragraph("Start")]);
+            let insert = if block {
+                build_suggest_insert_blocks(
+                    &doc.fork(),
+                    &blocks(&doc).id(),
+                    1,
+                    &[paragraph("ABC")],
+                    outer,
+                    "outer",
+                    1,
+                )
+            } else {
+                build_suggest_text_edit(
+                    &doc.fork(),
+                    &text(&doc, 0),
+                    5..5,
+                    "ABC",
+                    outer,
+                    "outer",
+                    &SuggestCoalesceContext::fresh(1),
+                )
+            }
+            .unwrap();
+            submit(&doc, &mut None, outer, &insert);
+            let pos = if block { 1 } else { 6 };
+            let target = text(&doc, usize::from(block));
+            let text_edit = |range| {
+                build_suggest_text_edit(
+                    &doc.fork(),
+                    &target,
+                    range,
+                    "x",
+                    inner,
+                    "inner",
+                    &SuggestCoalesceContext::fresh(2),
+                )
+            };
+            for (child, expected) in [
+                (text_edit(pos..pos), "AxBC"),
+                (text_edit(pos..pos + 1), "AxC"),
+                (
+                    build_suggest_format_edit(
+                        &doc.fork(),
+                        &target,
+                        pos..pos + 1,
+                        "bold",
+                        None,
+                        FormatOp::Add,
+                        inner,
+                        "inner",
+                        2,
+                    ),
+                    "A**B**C",
+                ),
+            ] {
+                let child = child.unwrap();
+                assert_eq!(child.parent_id.as_deref(), Some("outer"), "{expected}");
+                let nested = doc.fork();
+                submit(&nested, &mut None, inner, &child);
+                let accepted = nested.fork();
+                accept_suggestion(&accepted, "inner").unwrap();
+                accept_suggestion(&accepted, "outer").unwrap();
+                assert!(markdown(&accepted).contains(expected), "{expected}");
+                assert_eq!(
+                    reject_suggestion(&nested, "outer")
+                        .unwrap()
+                        .cascaded_child_ids,
+                    ["inner"]
+                );
+                assert_eq!(markdown(&nested), "Start");
+            }
+        }
+    }
+}
+
+#[test]
 fn empty_inserted_paragraph_keeps_new_text_nested() {
     let alice = actor("Alice");
     let bob = actor("Bob");

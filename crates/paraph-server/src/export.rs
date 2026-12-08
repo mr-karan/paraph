@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::error::ServerError;
 use crate::store::{
-    comments::{CommentStatus, CommentThread},
+    comments::{comment_mention_labels, CommentStatus, CommentThread},
     DbStore,
 };
 
@@ -88,6 +88,7 @@ pub(crate) fn critic_markdown(
         let Some(range) = texts.get(first..=last) else {
             continue;
         };
+        let body_preview = comment_mention_labels(&root.body_md);
         for (offset, text) in range.iter().enumerate() {
             let start = if offset == 0 { start_pos } else { 0 };
             let end = if offset + 1 == range.len() {
@@ -115,7 +116,7 @@ pub(crate) fn critic_markdown(
                 start_utf16,
                 end_utf16,
                 author_name: root.author_name.clone(),
-                body_preview: root.body_md.clone(),
+                body_preview: body_preview.clone(),
             });
         }
     }

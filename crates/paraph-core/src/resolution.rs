@@ -285,26 +285,44 @@ fn collect(doc: &LoroDoc) -> Suggestions {
 }
 
 pub(crate) fn foreign_suggestion_id(
-    doc: &LoroDoc,
+    baseline: &LoroDoc,
+    proposed: &LoroDoc,
     ids: &BTreeSet<String>,
     actor_id: &str,
 ) -> Option<String> {
     if ids.is_empty() {
         return None;
     }
-    let mut index = BTreeMap::new();
-    collect_node(
-        &doc.get_map(ROOT_DOC_KEY),
-        &mut index,
-        &|id| ids.contains(id),
-        None,
-    );
-    index.into_iter().find_map(|(id, open)| {
-        open.authors
-            .iter()
-            .any(|author| author != actor_id)
-            .then_some(id)
-    })
+    let collect = |doc: &LoroDoc, ids: &BTreeSet<String>| {
+        let mut index = BTreeMap::new();
+        collect_node(
+            &doc.get_map(ROOT_DOC_KEY),
+            &mut index,
+            &|id| ids.contains(id),
+            None,
+        );
+        index
+    };
+    let owner = crate::schema::owner_actor_key(actor_id);
+    let mut same_account_ids = BTreeSet::new();
+    for (id, open) in collect(baseline, ids) {
+        for author in &open.authors {
+            if crate::schema::owner_actor_key(author) != owner {
+                return Some(id);
+            }
+            if author != actor_id {
+                same_account_ids.insert(id.clone());
+            }
+        }
+    }
+    // Another actor on the account can withdraw these marks, but new marks
+    // under the same suggestion ID would mix two authors on one margin card.
+    if same_account_ids.is_empty() {
+        return None;
+    }
+    collect(proposed, &same_account_ids)
+        .into_iter()
+        .find_map(|(id, open)| open.authors.contains(actor_id).then_some(id))
 }
 
 impl OpenSuggestion {

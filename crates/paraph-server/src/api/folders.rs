@@ -148,11 +148,10 @@ pub(super) async fn check_doc_folder(
 async fn audit(state: &AppState, ctx: &RequestContext, user: Uuid, action: &str, id: Uuid) {
     record_audit(
         &state.store,
+        ctx,
         Some(user),
         None,
         None,
-        ctx.ip_addr.clone(),
-        ctx.user_agent.clone(),
         None,
         action,
         json!({"folderId": id}),
