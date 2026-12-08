@@ -110,14 +110,21 @@ pub async fn auth_me_handler(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
 ) -> Response {
+    with_no_store(match auth_me(&state, ctx).await {
+        Ok(body) => Json(body).into_response(),
+        Err(err) => server_error_to_response(err),
+    })
+}
+
+pub(super) async fn auth_me(
+    state: &AppState,
+    ctx: RequestContext,
+) -> Result<ApiEnvelope<AuthMeResponse>, ServerError> {
     let (authenticated, user) = if let Some(u) = ctx.session_user {
         (true, Some(u))
     } else if state.config.auth.dev_open_access {
-        match state.store.get_user_by_id(DEFAULT_OWNER_ID).await {
-            Ok(Some(owner)) => (true, Some(owner)),
-            Ok(None) => (false, None),
-            Err(err) => return with_no_store(server_error_to_response(err)),
-        }
+        let owner = state.store.get_user_by_id(DEFAULT_OWNER_ID).await?;
+        (owner.is_some(), owner)
     } else {
         (false, None)
     };
@@ -140,7 +147,7 @@ pub async fn auth_me_handler(
         dev_open_access: state.config.auth.dev_open_access,
     };
 
-    with_no_store((StatusCode::OK, Json(ApiEnvelope { data: body })).into_response())
+    Ok(ApiEnvelope { data: body })
 }
 
 pub async fn oidc_login_handler(

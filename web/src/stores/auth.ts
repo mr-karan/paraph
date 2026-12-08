@@ -136,6 +136,7 @@ export const useAuthStore = defineStore("auth", () => {
     oidcDisplayName,
     localAuthEnabled,
     devOpenAccess,
+    applyAuthState,
     loadMe,
     invalidate,
     setAuthenticatedUser,

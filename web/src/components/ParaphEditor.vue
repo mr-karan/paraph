@@ -383,9 +383,9 @@ async function mountDocumentSession(resetSeed?: ResetSeed): Promise<void> {
   session.simulateOffline = false;
   session.syncError = null;
 
-  const sessionAuth = auth.loaded
-    ? !auth.devOpenAccess
-    : document.querySelector('meta[name="paraph-session-auth"]') !== null;
+  // The HTML carries the session, so auth is known before mount. With dev open access
+  // the WebSocket may create the document, so it opens only after the metadata.
+  const sessionAuth = auth.loaded && !auth.devOpenAccess;
   const socket = sessionAuth ? openDocumentSocket(slug) : undefined;
   pendingSocket = socket;
   try {

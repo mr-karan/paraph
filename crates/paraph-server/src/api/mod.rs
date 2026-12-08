@@ -759,7 +759,12 @@ async fn request_context_middleware(
     let needs_context = (path.starts_with("/api/")
         && (path != "/api/v1/health" || req.headers().contains_key(header::AUTHORIZATION)))
         || path.starts_with("/s/")
-        || path == "/mcp";
+        || path == "/mcp"
+        || (req
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .is_none()
+            && assets::serves_html(path, req.method()));
     if !needs_context {
         return next.run(req).await;
     }

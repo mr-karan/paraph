@@ -3,13 +3,17 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
 use sha2::{Digest, Sha256};
 
-use super::{error_response, AppState};
+use super::{auth, error_response, server_error_to_response, AppState};
+use crate::auth::RequestContext;
+
+const HTML: &str = "text/html; charset=utf-8";
+const SESSION_BLOCK: &str = r#"<script type="application/json" id="paraph-session">"#;
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
@@ -30,7 +34,6 @@ struct Asset {
 struct Assets {
     files: HashMap<String, Asset>,
     document_index: Option<Asset>,
-    session_document_index: Option<Asset>,
 }
 
 static ASSETS: OnceLock<Assets> = OnceLock::new();
@@ -98,22 +101,41 @@ pub(super) fn initialize() {
             })
             .collect();
         let document_index = files.remove("document.html");
-        let session_document_index = document_index
-            .as_ref()
-            .or_else(|| files.get("index.html"))
-            .map(|asset| {
-                let index = std::str::from_utf8(&asset.identity.bytes)
-                    .expect("embedded index must be UTF-8")
-                    .replacen("</head>", "<meta name=\"paraph-session-auth\"></head>", 1);
-                let etag = format!("\"{:x}\"", Sha256::digest(index.as_bytes()));
-                Asset::from_bytes("document.html", index.into(), etag.parse().unwrap())
-            });
         Assets {
             files,
             document_index,
-            session_document_index,
         }
     });
+}
+
+fn is_api_path(path: &str) -> bool {
+    path == "api" || path.starts_with("api/")
+}
+
+fn asset_for_path(path: &str) -> Option<&'static Asset> {
+    let assets = ASSETS
+        .get()
+        .expect("asset cache initialized during startup");
+    assets.files.get(path).or_else(|| {
+        let last = path.rsplit('/').next().unwrap_or(path);
+        if last.contains('.') {
+            None
+        } else if path.starts_with("d/") {
+            assets
+                .document_index
+                .as_ref()
+                .or_else(|| assets.files.get("index.html"))
+        } else {
+            assets.files.get("index.html")
+        }
+    })
+}
+
+pub(super) fn serves_html(path: &str, method: &Method) -> bool {
+    let path = path.trim_start_matches('/');
+    matches!(*method, Method::GET | Method::HEAD)
+        && !is_api_path(path)
+        && asset_for_path(path).is_some_and(|asset| asset.mime == HTML)
 }
 
 fn accepts_zstd(headers: &HeaderMap) -> bool {
@@ -147,39 +169,43 @@ fn accepts_zstd(headers: &HeaderMap) -> bool {
 
 pub(super) async fn serve(
     State(state): State<AppState>,
+    ctx: Option<Extension<RequestContext>>,
     uri: Uri,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if path == "api" || path.starts_with("api/") {
+    if is_api_path(path) {
         return error_response(
             StatusCode::NOT_FOUND,
             "NOT_FOUND",
             format!("unknown API route '{}'", uri.path()),
         );
     }
-    let assets = ASSETS
-        .get()
-        .expect("asset cache initialized during startup");
-    let asset = assets.files.get(path).or_else(|| {
-        let last = path.rsplit('/').next().unwrap_or(path);
-        if last.contains('.') {
-            None
-        } else if path.starts_with("d/") {
-            let index = if state.config.auth.dev_open_access {
-                &assets.document_index
-            } else {
-                &assets.session_document_index
-            };
-            index.as_ref().or_else(|| assets.files.get("index.html"))
-        } else {
-            assets.files.get("index.html")
-        }
-    });
-    let Some(asset) = asset else {
+    let Some(asset) = asset_for_path(path) else {
         return (StatusCode::NOT_FOUND, "404 Not Found").into_response();
     };
+    if let Some(Extension(ctx)) =
+        ctx.filter(|_| asset.mime == HTML && matches!(method, Method::GET | Method::HEAD))
+    {
+        let response = match auth::auth_me(&state, ctx).await {
+            Ok(session) => {
+                let json = serde_json::to_string(&session).expect("serialize auth/me response");
+                // Script data is raw HTML text. Escaping '<' prevents any closing tag.
+                let json = json.replace('<', "\\u003c");
+                let template = std::str::from_utf8(&asset.identity.bytes)
+                    .expect("embedded HTML must be UTF-8");
+                let html = template.replacen(
+                    "</head>",
+                    &format!("{SESSION_BLOCK}{json}</script></head>"),
+                    1,
+                );
+                ([(header::CONTENT_TYPE, HTML)], html).into_response()
+            }
+            Err(err) => server_error_to_response(err),
+        };
+        return ([(header::CACHE_CONTROL, "no-store")], response).into_response();
+    }
     let compressed = asset.zstd.as_ref().filter(|_| accepts_zstd(&headers));
     let rep = compressed.unwrap_or(&asset.identity);
     let matches = headers
@@ -214,7 +240,7 @@ pub(super) async fn serve(
 fn content_type_for_path(path: &str) -> &'static str {
     let ext = path.rsplit('.').next().unwrap_or("");
     match ext {
-        "html" => "text/html; charset=utf-8",
+        "html" => HTML,
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "wasm" => "application/wasm",
@@ -232,12 +258,15 @@ fn content_type_for_path(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::cookies::CookiePolicy;
+    use crate::auth::tokens::{generate_session_token, sha256_bytes};
     use crate::{build_app, Config, DbStore};
     use openidconnect::reqwest::Client;
+    use serde_json::Value;
+    use time::{Duration, OffsetDateTime};
     use tokio::net::TcpListener;
 
-    async fn test_server() -> String {
-        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+    async fn test_server(store: DbStore) -> String {
         let (app, _) = build_app(Config::default(), store);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -252,7 +281,11 @@ mod tests {
 
     #[tokio::test]
     async fn negotiated_representations_and_conditional_requests() {
-        let url = test_server().await + "/";
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let js = WebAssets::iter()
+            .find(|path| path.starts_with("assets/index-") && path.ends_with(".js"))
+            .unwrap();
+        let url = format!("{}/{js}", test_server(store).await);
         let client = Client::new();
         let identity = client
             .get(&url)
@@ -263,8 +296,8 @@ mod tests {
         assert_eq!(identity.status(), StatusCode::OK);
         assert!(!identity.headers().contains_key(header::CONTENT_ENCODING));
         let identity_tag = identity.headers()[header::ETAG].clone();
-        let html = identity.bytes().await.unwrap();
-        assert!(!html.is_empty());
+        let js = identity.bytes().await.unwrap();
+        assert!(!js.is_empty());
         for encoding in ["zstd;q=0", "zstd;q=0, *"] {
             let res = client
                 .get(&url)
@@ -275,7 +308,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::OK);
             assert!(!res.headers().contains_key(header::CONTENT_ENCODING));
             assert_eq!(res.headers()[header::ETAG], identity_tag);
-            assert_eq!(res.bytes().await.unwrap(), html);
+            assert_eq!(res.bytes().await.unwrap(), js);
         }
 
         let compressed = client
@@ -292,8 +325,8 @@ mod tests {
             .unwrap()
             .to_owned();
         assert_eq!(
-            zstd::bulk::decompress(&compressed.bytes().await.unwrap(), html.len()).unwrap(),
-            html.as_ref()
+            zstd::bulk::decompress(&compressed.bytes().await.unwrap(), js.len()).unwrap(),
+            js.as_ref()
         );
 
         let weak = format!("W/{tag}");
@@ -314,7 +347,10 @@ mod tests {
             assert_eq!(res.status(), status);
             let headers = res.headers();
             assert_eq!(headers[header::ETAG], tag);
-            assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+            assert_eq!(
+                headers[header::CACHE_CONTROL],
+                "public, max-age=31536000, immutable"
+            );
             assert_eq!(headers[header::VARY], "Accept-Encoding");
             assert!(!headers.contains_key(header::CONTENT_ENCODING));
             assert_security_headers(headers);
@@ -332,7 +368,8 @@ mod tests {
 
     #[tokio::test]
     async fn asset_cache_policies_and_fallbacks() {
-        let base = test_server().await;
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let base = test_server(store).await;
         let client = Client::new();
         let js = WebAssets::iter()
             .find(|p| p.starts_with("assets/") && p.ends_with(".js"))
@@ -341,8 +378,6 @@ mod tests {
             .find(|p| p.starts_with("fonts/") && p.ends_with(".woff2"))
             .unwrap();
         for (path, policy) in [
-            ("", "no-cache"),
-            ("d/example", "no-cache"),
             (&font, "no-cache"),
             (&js, "public, max-age=31536000, immutable"),
         ] {
@@ -363,6 +398,74 @@ mod tests {
                         .unwrap()["error"]["code"],
                     "NOT_FOUND"
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn html_embeds_auth_me_without_caching_or_script_breakouts() {
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let display_name = "</script><script>alert(1)</script>";
+        let user = store
+            .upsert_oidc_user(
+                "issuer",
+                "subject",
+                "user@example.org",
+                display_name,
+                None,
+                1,
+            )
+            .await
+            .unwrap();
+        let token = generate_session_token();
+        store
+            .create_session(
+                &sha256_bytes(&token),
+                user.id,
+                None,
+                None,
+                OffsetDateTime::now_utc() + Duration::hours(1),
+            )
+            .await
+            .unwrap();
+        let cookies = CookiePolicy::from_public_url(&Config::default().app.public_url);
+        let cookie = format!("{}={token}", cookies.session_cookie_name());
+        let base = test_server(store).await;
+        let client = Client::new();
+
+        for (cookie, signed_in) in [("", false), (cookie.as_str(), true)] {
+            let me = client
+                .get(format!("{base}/api/v1/auth/me"))
+                .header(header::COOKIE, cookie)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let me: Value = serde_json::from_slice(&me.bytes().await.unwrap()).unwrap();
+            assert_eq!(me["data"]["authenticated"], signed_in);
+            if signed_in {
+                assert_eq!(me["data"]["user"]["displayName"], display_name);
+            }
+
+            for path in ["/", "/d/example", "/index.html"] {
+                let response = client
+                    .get(format!("{base}{path}"))
+                    .header(header::COOKIE, cookie)
+                    .header(header::IF_NONE_MATCH, "*")
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+                assert!(!response.headers().contains_key(header::ETAG));
+                assert_security_headers(response.headers());
+                let html = response.text().await.unwrap();
+                assert!(!html.contains("<script>alert(1)</script>"));
+                let (_, block) = html.split_once(SESSION_BLOCK).unwrap();
+                let (json, _) = block.split_once("</script>").unwrap();
+                let session: Value = serde_json::from_str(json).unwrap();
+                assert_eq!(session, me);
             }
         }
     }
