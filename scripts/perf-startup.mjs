@@ -263,8 +263,11 @@ try {
   await measure(session, base + "/d/queue-rfc", "__tDoc", false);
   await measure(session, base + "/", "__tHome", false);
 
-  for (let run = 0; run < RUNS; run++) {
-    for (const c of CASES) {
+  // Warm cases first, cold cases after: a cold case clears the HTTP cache, which
+  // would turn the next "warm" sample of another page into a partly cold one.
+  const ordered = [...CASES.filter((c) => !c.endsWith("-cold")), ...CASES.filter((c) => c.endsWith("-cold"))];
+  for (const c of ordered) for (let run = 0; run < RUNS; run++) {
+    {
       const [page, cache] = c.split("-");
       const url = page === "doc" ? base + "/d/queue-rfc" : base + "/";
       const r = await measure(session, url, page === "doc" ? "__tDoc" : "__tHome", cache === "cold");
