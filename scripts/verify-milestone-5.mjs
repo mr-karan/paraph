@@ -21,9 +21,9 @@ export async function verify(passMessage, run) {
       oidcIssuer: oidc.issuer,
       port: await allocateFreeTcpPort(),
     });
-    await run(async (name) => {
+    await run(async (name, browserArgs) => {
       const sub = name.toLowerCase();
-      const browser = await launchChromiumBrowser(name, join(scratchDir, sub));
+      const browser = await launchChromiumBrowser(name, join(scratchDir, sub), browserArgs);
       browsers.push(browser);
       oidc.setNextIdentity({ sub, name, email: `${sub}@paraph.test`, groups: ["paraph-users"] });
       const session = browser.session;

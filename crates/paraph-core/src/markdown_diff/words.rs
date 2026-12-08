@@ -5,18 +5,16 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{bounded_diff, DiffRanges};
 
-struct Tokens<'a> {
-    words: Vec<&'a str>,
+struct Tokens<'a, T> {
+    words: Vec<&'a [T]>,
     // Index of the first Unicode scalar of each token, plus the end of text.
     offsets: Vec<usize>,
 }
 
-impl<'a> Tokens<'a> {
-    fn new(text: &'a str) -> Self {
-        let mut words = Vec::new();
+impl<'a, T> Tokens<'a, T> {
+    fn new(units: &'a [T], character: impl Fn(&T) -> char) -> Self {
+        let text: String = units.iter().map(character).collect();
         let mut offsets = Vec::new();
-        let mut byte = 0;
-        let mut start = 0;
         let mut glyph = 0;
         let mut was_space = false;
         // Unicode word boundaries keep unspaced scripts useful. Within a word,
@@ -28,22 +26,15 @@ impl<'a> Tokens<'a> {
                 let word = first.is_alphanumeric();
                 let space = first.is_whitespace();
                 if !(word && was_word || space && was_space) {
-                    if byte > start {
-                        words.push(&text[start..byte]);
-                    }
-                    start = byte;
                     offsets.push(glyph);
                 }
-                byte += cluster.len();
                 glyph += cluster.chars().count();
                 was_word = word;
                 was_space = space;
             }
         }
-        if byte > start {
-            words.push(&text[start..]);
-        }
         offsets.push(glyph);
+        let words = offsets.windows(2).map(|w| &units[w[0]..w[1]]).collect();
         Self { words, offsets }
     }
 
@@ -52,14 +43,14 @@ impl<'a> Tokens<'a> {
     }
 }
 
-pub(super) fn diff(
-    old: &str,
-    new: &str,
-    pinned: &[bool],
-    insertion_gaps: &[usize],
+pub(crate) fn diff<T: Ord + std::hash::Hash>(
+    old: &[T],
+    new: &[T],
+    character: impl Fn(&T) -> char,
+    can_fold: impl Fn(Range<usize>, Range<usize>) -> bool,
 ) -> Vec<DiffRanges> {
-    let old = Tokens::new(old);
-    let new = Tokens::new(new);
+    let old = Tokens::new(old, &character);
+    let new = Tokens::new(new, character);
     let change_size =
         |(_, before, after): &DiffRanges| old.glyphs(before).len().max(new.glyphs(after).len());
     let mut ops = Vec::new();
@@ -72,24 +63,17 @@ pub(super) fn diff(
             let (_, right_old, right_new) = &change;
             let glyphs = old.glyphs(equal);
             // Fold at most a word and its surrounding spaces. Keep a longer
-            // common phrase, a pinned glyph, or a separator between independent edits.
+            // common phrase or a separator between independent edits.
             if equal.len() > 3
                 || glyphs.len() > change_size(left)
                 || glyphs.len() > change_size(&change)
                 || (left_old.is_empty() && right_old.is_empty())
                 || (left_new.is_empty() && right_new.is_empty())
-                || pinned[glyphs].contains(&true)
             {
                 break;
             }
-            // A fold places all replacement text at its far edge. Keep the edits
-            // separate if that would move text past a pending insertion.
             let span = old.glyphs(&(left_old.start..right_old.end));
-            let first_gap = insertion_gaps.partition_point(|&gap| gap < span.start);
-            if insertion_gaps
-                .get(first_gap)
-                .is_some_and(|&gap| gap <= span.end)
-            {
+            if !can_fold(glyphs, span) {
                 break;
             }
             change = (

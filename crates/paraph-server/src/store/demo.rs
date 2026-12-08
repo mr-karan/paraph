@@ -372,7 +372,7 @@ impl DbStore {
                     doc,
                     reviewer,
                     VersionKind::Approval,
-                    "Dispatch sign-off",
+                    "Dispatch approved",
                 )?)),
             },
             audit(reviewer.id, "review.approved"),

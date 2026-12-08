@@ -11,8 +11,8 @@ import { useCommentsStore } from "../stores/comments";
 import { useAuthStore } from "../stores/auth";
 import { useApprovalsStore } from "../stores/approvals";
 import { useDocSessionStore } from "../stores/session";
-import { paletteShortcut, usePaletteStore } from "../stores/palette";
 import { useVersionsStore } from "../stores/versions";
+import CommandPaletteTrigger from "./CommandPaletteTrigger.vue";
 import ExportImportMenu from "./ExportImportMenu.vue";
 import DocumentTitle from "./DocumentTitle.vue";
 import FolderDialog from "./FolderDialog.vue";
@@ -32,7 +32,6 @@ const router = useRouter();
 const auth = useAuthStore();
 const session = useDocSessionStore();
 const comments = useCommentsStore();
-const palette = usePaletteStore();
 const approvals = useApprovalsStore();
 const history = useVersionsStore();
 const canReadHistory = computed(() =>
@@ -214,15 +213,7 @@ const statusLabel = computed(() => {
         <span class="count-pill" aria-hidden="true">{{ comments.open.length }}</span>
       </button>
 
-      <button
-        v-if="palette.available"
-        type="button"
-        class="btn btn-ghost palette-trigger"
-        aria-label="Open command palette"
-        aria-keyshortcuts="Control+K Meta+K"
-        data-testid="open-command-palette"
-        @click="palette.show($event.currentTarget)"
-      ><kbd>{{ paletteShortcut }}</kbd></button>
+      <CommandPaletteTrigger />
 
       <ExportImportMenu
         v-if="canReadHistory"

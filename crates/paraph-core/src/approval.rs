@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use similar::DiffTag;
 
 use crate::markdown_diff::{
-    bounded_diff, compatible_kind, content, kind, match_sequence, normalize_node, Match,
+    compatible_kind, content, kind, match_sequence, normalize_node, words, Match,
 };
 use crate::{export_prosemirror_json, CoreError, ViewProjection};
 
@@ -117,7 +117,7 @@ fn normalized_document(bytes: &[u8]) -> Result<Value, CoreError> {
     Ok(doc)
 }
 
-/// Compares normalized ProseMirror snapshots using block and Unicode character diffs.
+/// Compares normalized ProseMirror snapshots using block and Unicode word diffs.
 pub fn diff_prosemirror_versions(
     older_pm_json: &[u8],
     newer_pm_json: &[u8],
@@ -155,7 +155,16 @@ pub fn diff_prosemirror_versions(
                 collect_units(new, &mut new_units);
             }
             let mut segments = Vec::new();
-            for (tag, from, to) in bounded_diff(&old_units, &new_units) {
+            for (tag, from, to) in words::diff(
+                &old_units,
+                &new_units,
+                |unit| unit.0,
+                |equal, _| {
+                    !old_units[equal]
+                        .iter()
+                        .any(|(ch, style)| *ch == '\n' && style.is_empty())
+                },
+            ) {
                 if tag == DiffTag::Equal {
                     push_segment(&mut segments, DiffOp::Equal, &old_units[from], None);
                 } else {
@@ -213,6 +222,7 @@ fn collect_units(node: &Value, out: &mut Vec<InlineUnit>) {
     }
     for (index, child) in content(node).iter().enumerate() {
         if index > 0 && !matches!(kind(child), "text" | "image" | "hardBreak") {
+            // An empty style distinguishes a block separator from an inline newline.
             out.push(('\n', Rc::from("")));
         }
         collect_units(child, out);

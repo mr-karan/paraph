@@ -110,7 +110,8 @@ function zipEntries(buffer) {
 
 await verify("Milestone 7 verified with zero console/page errors", async (login) => {
   mkdirSync(previewDir, { recursive: true });
-  const owner = await login("Morgan");
+  // Chromium pointer flags: coarse = 2, fine = 4. Model a laptop with a trackpad and touch.
+  const owner = await login("Morgan", ["--blink-settings=primaryPointerType=4,availablePointerTypes=6"]);
   const writer = await login("Taylor");
   const reader = await login("Casey");
   const outsider = await login("Riley");
@@ -275,6 +276,20 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
 
   console.log("[palette and import] Import Markdown, jump to a heading, search FTS5, and change theme");
   await owner.clickSelector('[data-testid="nav-docs-home"]');
+  await owner.waitForSelector(`.home-header ${opener}`);
+  assert(await owner.evaluate('matchMedia("(pointer: fine) and (any-pointer: coarse)").matches'),
+    "The laptop check requires a fine primary pointer and an available coarse pointer");
+  assert(await owner.evaluate(`document.querySelector('${opener} kbd').checkVisibility()`), "Desktop shortcut is hidden");
+  await owner.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  assert(await owner.evaluate('matchMedia("(width >= 768px) and (pointer: coarse)").matches'),
+    "The touch check requires a coarse primary pointer at desktop width");
+  await waitFor(owner, "touch search icon and hidden shortcuts", `document.querySelector('${opener} svg').checkVisibility()
+    && !document.querySelector('${opener} kbd').checkVisibility()
+    && !document.querySelector('.search-box .kbd').checkVisibility()`);
+  await owner.clickSelector(opener);
+  await owner.waitForSelector(search);
+  await press(owner, "Escape", "Escape");
+  await owner.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   const failedPath = join(scratchDir, "rejected.md");
   writeFileSync(failedPath, "# Rejected import fixture\n");
   await owner.evaluate(`(() => {
@@ -329,6 +344,21 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
     return [innerWidth, ...nodes.map(el => el.scrollWidth - el.clientWidth)];
   })()`);
   assert(widths[0] === 390 && widths.slice(1).every((width) => width <= 0), `Horizontal overflow at 390px: ${widths}`);
+  const nativeHeaderFits = await owner.evaluate(`(() => {
+    document.documentElement.dataset.native = "true";
+    const header = document.querySelector(".editor-header");
+    const fits = header.scrollWidth <= header.clientWidth && header.getBoundingClientRect().right <= innerWidth
+      && header.querySelector('${opener} svg').checkVisibility();
+    delete document.documentElement.dataset.native;
+    return fits;
+  })()`);
+  assert(nativeHeaderFits, "The native editor header must fit its search icon at 390px");
+  assert(await owner.evaluate(`document.querySelector('${opener} svg').checkVisibility()
+    && !document.querySelector('${opener} kbd').checkVisibility()
+    && !document.querySelector('.palette-search kbd').checkVisibility()`), "Phone palette shortcuts are visible or the search icon is hidden");
+  await press(owner, "Escape", "Escape");
+  await owner.clickSelector(opener);
+  await owner.waitForSelector(search);
   await screenshot(owner, "palette-mobile");
   await owner.send("Emulation.clearDeviceMetricsOverride");
 

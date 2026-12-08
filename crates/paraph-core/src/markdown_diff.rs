@@ -1,5 +1,5 @@
 mod parse;
-mod words;
+pub(crate) mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -1049,8 +1049,8 @@ impl Editor<'_> {
                 old.push(((run, pos), glyph));
             }
         }
-        let old_chars = old.iter().map(|(_, glyph)| glyph.text);
-        let new_chars = desired.iter().map(|glyph| glyph.text);
+        let old_chars: Vec<_> = old.iter().map(|(_, glyph)| glyph.text).collect();
+        let new_chars: Vec<_> = desired.iter().map(|glyph| glyph.text).collect();
         let ops = if self.meta.is_some() {
             let anchored: Vec<_> = texts
                 .iter()
@@ -1066,17 +1066,21 @@ impl Editor<'_> {
                 })
                 .collect();
             words::diff(
-                &old_chars.collect::<String>(),
-                &new_chars.collect::<String>(),
-                &pinned,
-                &insertion_gaps,
+                &old_chars,
+                &new_chars,
+                |&ch| ch,
+                |equal, span| {
+                    // Folding must preserve anchored glyphs and the position of pending insertions.
+                    let first_gap = insertion_gaps.partition_point(|&gap| gap < span.start);
+                    !pinned[equal].contains(&true)
+                        && insertion_gaps
+                            .get(first_gap)
+                            .is_none_or(|&gap| gap > span.end)
+                },
             )
         } else {
             // Direct edits preserve CRDT character identities for cursors and pending marks.
-            bounded_diff(
-                &old_chars.collect::<Vec<_>>(),
-                &new_chars.collect::<Vec<_>>(),
-            )
+            bounded_diff(&old_chars, &new_chars)
         };
         for (tag, before, after) in ops.into_iter().rev() {
             if tag == DiffTag::Equal {

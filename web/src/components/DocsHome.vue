@@ -39,9 +39,10 @@ import {
   updateDocMeta,
 } from "../api/client";
 import { useAuthStore } from "../stores/auth";
-import { paletteShortcut, usePaletteStore } from "../stores/palette";
+import { usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 import { useTeamsStore } from "../stores/teams";
+import CommandPaletteTrigger from "./CommandPaletteTrigger.vue";
 import FolderDialog, { type FolderAction } from "./FolderDialog.vue";
 import NotificationsBell from "./NotificationsBell.vue";
 
@@ -763,15 +764,7 @@ onBeforeUnmount(() => {
       <div class="header-right">
         <RouterLink v-if="auth.user?.isInstanceAdmin" to="/admin" class="btn btn-ghost" data-testid="link-admin-console">Admin</RouterLink>
         <RouterLink v-if="!auth.demo && (auth.authenticated || auth.devOpenAccess)" :to="{ name: 'api-tokens' }" class="btn btn-ghost" data-testid="link-api-tokens">API &amp; MCP</RouterLink>
-        <button
-          v-if="palette.available"
-          type="button"
-          class="btn btn-ghost palette-trigger"
-          aria-label="Open command palette"
-          aria-keyshortcuts="Control+K Meta+K"
-          data-testid="open-command-palette"
-          @click="palette.show($event.currentTarget)"
-        ><kbd>{{ paletteShortcut }}</kbd></button>
+        <CommandPaletteTrigger />
 
         <button
           type="button"

@@ -3285,6 +3285,22 @@ body,
   white-space: nowrap;
 }
 
+.palette-trigger svg {
+  display: none;
+}
+
+@media (width < 768px), (pointer: coarse) {
+  .palette-trigger svg {
+    display: block;
+  }
+
+  .palette-trigger kbd,
+  .palette-search kbd,
+  .search-box .kbd {
+    display: none;
+  }
+}
+
 .palette-overlay {
   position: fixed;
   z-index: 70;
@@ -4383,8 +4399,7 @@ body,
 }
 
 @media (width < 768px) {
-  [data-native] .home-header [data-testid="db-backend-badge"],
-  [data-native] .editor-header .palette-trigger {
+  [data-native] .home-header [data-testid="db-backend-badge"] {
     display: none;
   }
 

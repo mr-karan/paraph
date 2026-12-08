@@ -775,7 +775,7 @@ class CdpPageSession {
   }
 }
 
-async function launchChromiumBrowser(label, userDataDir) {
+async function launchChromiumBrowser(label, userDataDir, extraArgs = []) {
   mkdirSync(userDataDir, { recursive: true });
   const args = [
     "--headless",
@@ -790,6 +790,7 @@ async function launchChromiumBrowser(label, userDataDir) {
     "--window-size=1440,900",
     "--remote-debugging-port=0",
     `--user-data-dir=${userDataDir}`,
+    ...extraArgs,
     "about:blank",
   ];
 

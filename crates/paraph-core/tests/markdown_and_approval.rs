@@ -742,14 +742,112 @@ fn approval_detects_baseline_and_redline_changes_and_diffs_versions() {
         inline,
         [
             (DiffOp::Equal, "A "),
-            (DiffOp::Delete, "c"),
-            (DiffOp::Insert, "b"),
-            (DiffOp::Equal, "at.")
+            (DiffOp::Delete, "cat"),
+            (DiffOp::Insert, "bat"),
+            (DiffOp::Equal, ".")
         ]
     );
     assert_eq!(version_diff[1].segments[2].author.as_ref(), Some(&author));
     assert_eq!(version_diff[2].segments[0].op, DiffOp::Delete);
     assert_eq!(version_diff[3].segments[0].op, DiffOp::Insert);
+}
+
+#[test]
+fn version_diffs_replace_words_and_fold_short_equal_runs() {
+    use DiffOp::{Delete, Equal, Insert};
+
+    for (before, after, expected) in [
+        (
+            "Tuesday",
+            "Thursday",
+            vec![(Delete, "Tuesday"), (Insert, "Thursday")],
+        ),
+        (
+            "The test is passing.",
+            "The build is failing.",
+            vec![
+                (Equal, "The "),
+                (Delete, "test is passing"),
+                (Insert, "build is failing"),
+                (Equal, "."),
+            ],
+        ),
+        (
+            "Ready, go",
+            "Ready! go",
+            vec![
+                (Equal, "Ready"),
+                (Delete, ","),
+                (Insert, "!"),
+                (Equal, " go"),
+            ],
+        ),
+        (
+            "到站。",
+            "到港。",
+            vec![(Equal, "到"), (Delete, "站"), (Insert, "港"), (Equal, "。")],
+        ),
+        (
+            "Go 👩🏽‍🚒",
+            "Go 👩🏽‍🔧",
+            vec![(Equal, "Go "), (Delete, "👩🏽‍🚒"), (Insert, "👩🏽‍🔧")],
+        ),
+        // A mark boundary inside a word must participate in the comparison.
+        (
+            "Tuesday",
+            "**Tues**day",
+            vec![(Delete, "Tuesday"), (Insert, "Tuesday")],
+        ),
+    ] {
+        let diff = diff_prosemirror_versions(
+            &baseline(&document(before)),
+            &baseline(&document(after)),
+            &[],
+        )
+        .unwrap();
+        let segments: Vec<_> = diff[0]
+            .segments
+            .iter()
+            .map(|s| (s.op, s.text.as_str()))
+            .collect();
+        assert_eq!(segments, expected, "{before} → {after}");
+    }
+}
+
+#[test]
+fn version_diffs_preserve_list_item_and_table_cell_boundaries() {
+    use DiffOp::{Delete, Equal, Insert};
+
+    for (before, after) in [
+        ("- one\n- two", "- uno\n- dos"),
+        (
+            "| one | two |\n| --- | --- |",
+            "| uno | dos |\n| --- | --- |",
+        ),
+    ] {
+        let diff = diff_prosemirror_versions(
+            &baseline(&document(before)),
+            &baseline(&document(after)),
+            &[],
+        )
+        .unwrap();
+        let segments: Vec<_> = diff[0]
+            .segments
+            .iter()
+            .map(|s| (s.op, s.text.as_str()))
+            .collect();
+        assert_eq!(
+            segments,
+            [
+                (Delete, "one"),
+                (Insert, "uno"),
+                (Equal, "\n"),
+                (Delete, "two"),
+                (Insert, "dos")
+            ],
+            "{before}"
+        );
+    }
 }
 
 #[test]
