@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig, type Plugin } from "vite";
@@ -28,6 +29,10 @@ const documentHtml: Plugin = {
         output.type === "asset" && /\/paraph_core_bg-[^/]+\.wasm$/.test(output.fileName),
       );
       if (!editor) this.error("Vite did not emit the ParaphEditor chunk.");
+      const missingFont = documentFonts.find(
+        (font) => !existsSync(new URL(`public/fonts/${font}`, import.meta.url)),
+      );
+      if (missingFont) this.error(`The document page preloads a missing font: ${missingFont}.`);
       if (!core) this.error("Vite did not emit the Paraph Core WASM asset.");
 
       const modules = new Set<string>();
