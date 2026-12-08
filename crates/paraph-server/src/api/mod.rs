@@ -46,7 +46,7 @@ use crate::error::ServerError;
 use crate::rooms::protocol::{DocEvent, InitialSync, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1};
 use crate::rooms::{PeerIdentity, RoomHub};
 use crate::store::{
-    role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocMetaChanges, DocRecord,
+    role_to_db_str, CreateDocInput, DbStore, DocListPage, DocListQuery, DocMetaChanges, DocRecord,
     DocStatusFilter, FolderFilter, NewAuditLog, UserRecord, DEFAULT_LIST_LIMIT, DEFAULT_OWNER_ID,
 };
 
@@ -115,7 +115,7 @@ pub struct WsConnectQuery {
     sync: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ListDocsParams {
     #[serde(rename = "teamId")]
     pub team_id: Option<Uuid>,
@@ -973,23 +973,30 @@ async fn list_docs_handler(
         }
     };
 
+    match list_docs(&state, &ctx, params).await {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => server_error_to_response(err),
+    }
+}
+
+async fn list_docs(
+    state: &AppState,
+    ctx: &RequestContext,
+    params: ListDocsParams,
+) -> Result<ApiEnvelope<DocListPage>, ServerError> {
     let scoped_user_id = if let Some(user) = &ctx.session_user {
         Some(user.id)
     } else if state.config.auth.dev_open_access {
         None
     } else {
-        return error_response(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "authentication is required to list documents",
-        );
+        return Err(ServerError::Unauthorized {
+            code: "UNAUTHORIZED",
+            message: "authentication is required to list documents".into(),
+        });
     };
 
     let status = match params.status.as_deref() {
-        Some(raw) => match DocStatusFilter::parse(raw) {
-            Ok(parsed) => parsed,
-            Err(err) => return server_error_to_response(err),
-        },
+        Some(raw) => DocStatusFilter::parse(raw)?,
         None => DocStatusFilter::All,
     };
     let folder = match (params.folder_id, params.unfiled, params.include_subfolders) {
@@ -998,11 +1005,11 @@ async fn list_docs_handler(
         (Some(id), false, false) => FolderFilter::In(id),
         (Some(id), false, true) => FolderFilter::Within(id),
         _ => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "INVALID_QUERY",
-                "use folderId (optionally with includeSubfolders) or unfiled, not both",
-            )
+            return Err(ServerError::InvalidInput {
+                code: "INVALID_QUERY",
+                message: "use folderId (optionally with includeSubfolders) or unfiled, not both"
+                    .into(),
+            });
         }
     };
 
@@ -1020,17 +1027,13 @@ async fn list_docs_handler(
         folder,
     };
 
-    match state.store.list_docs(&query).await {
-        Ok(mut page) => {
-            if let Some(token) = &ctx.api_token {
-                for doc in &mut page.items {
-                    doc.effective_role = doc.effective_role.map(|r| r.min(token.role_ceiling));
-                }
-            }
-            (StatusCode::OK, Json(ApiEnvelope { data: page })).into_response()
+    let mut page = state.store.list_docs(&query).await?;
+    if let Some(token) = &ctx.api_token {
+        for doc in &mut page.items {
+            doc.effective_role = doc.effective_role.map(|r| r.min(token.role_ceiling));
         }
-        Err(err) => server_error_to_response(err),
     }
+    Ok(ApiEnvelope { data: page })
 }
 
 async fn create_doc_handler(

@@ -990,6 +990,31 @@ export interface ListDocsParams {
   scope?: "personal" | "all";
 }
 
+function takeEmbeddedData<T>(id: string, parseData: (raw: unknown) => T, sameUser: boolean): T | undefined {
+  const block = document.getElementById(id);
+  if (!block) return;
+  block.remove();
+  if (!sameUser) return;
+  try {
+    const payload: unknown = JSON.parse(block.textContent ?? "");
+    if (isRecord(payload) && "data" in payload) return parseData(payload.data);
+  } catch {
+    // The home page fetches any missing list from the API.
+  }
+}
+
+export function takeEmbeddedHomeData(userId: string | undefined) {
+  if (isNativeMobile()) return {};
+  const owner = document.getElementById("paraph-home-user");
+  owner?.remove();
+  const sameUser = userId !== undefined && owner?.getAttribute("content") === userId;
+  return {
+    docs: takeEmbeddedData("paraph-home-docs", parseDocListPage, sameUser),
+    folders: takeEmbeddedData("paraph-home-folders", parseFolderList, sameUser),
+    teams: takeEmbeddedData("paraph-home-teams", parseTeamList, sameUser),
+  };
+}
+
 export async function listDocs(params?: ListDocsParams): Promise<DocListPage> {
   const search = new URLSearchParams();
   if (params?.q !== undefined && params.q.trim().length > 0) {
@@ -3441,9 +3466,12 @@ export function revokeAdminApiToken(tokenId: string): Promise<{ revoked: boolean
   return requestEnvelope(`${adminTokensPath}/${encodeURIComponent(tokenId)}`, { method: "DELETE" }, parseApiTokenRevocation);
 }
 
+function parseTeamList(raw: unknown): TeamSummary[] {
+  return parseList(responseRecord(raw, "team list")["items"], "teams", parseTeamSummary);
+}
+
 export function listTeams(params?: { q?: string; scope?: "mine" | "all" }): Promise<TeamSummary[]> {
-  return requestEnvelope(withQuery(teamsPath, { ...params }), { method: "GET" },
-    (raw) => parseList(responseRecord(raw, "team list")["items"], "teams", parseTeamSummary));
+  return requestEnvelope(withQuery(teamsPath, { ...params }), { method: "GET" }, parseTeamList);
 }
 
 export function getTeam(teamId: string): Promise<TeamDetail> {
@@ -3755,9 +3783,12 @@ function parseFolder(raw: unknown): Folder {
   };
 }
 
+function parseFolderList(raw: unknown): Folder[] {
+  return parseList(responseRecord(raw, "folders").items, "folders", parseFolder);
+}
+
 export function listFolders(teamId?: string) {
-  return requestEnvelope(withQuery("/api/v1/folders", { teamId }), {}, raw =>
-    parseList(responseRecord(raw, "folders").items, "folders", parseFolder));
+  return requestEnvelope(withQuery("/api/v1/folders", { teamId }), {}, parseFolderList);
 }
 
 export function createFolder(input: Pick<Folder, "name" | "teamId" | "parentId">) {

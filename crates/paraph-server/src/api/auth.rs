@@ -110,7 +110,7 @@ pub async fn auth_me_handler(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
 ) -> Response {
-    with_no_store(match auth_me(&state, ctx).await {
+    with_no_store(match auth_me(&state, &ctx).await {
         Ok(body) => Json(body).into_response(),
         Err(err) => server_error_to_response(err),
     })
@@ -118,10 +118,10 @@ pub async fn auth_me_handler(
 
 pub(super) async fn auth_me(
     state: &AppState,
-    ctx: RequestContext,
+    ctx: &RequestContext,
 ) -> Result<ApiEnvelope<AuthMeResponse>, ServerError> {
-    let (authenticated, user) = if let Some(u) = ctx.session_user {
-        (true, Some(u))
+    let (authenticated, user) = if let Some(u) = &ctx.session_user {
+        (true, Some(u.clone()))
     } else if state.config.auth.dev_open_access {
         let owner = state.store.get_user_by_id(DEFAULT_OWNER_ID).await?;
         (owner.is_some(), owner)

@@ -33,7 +33,7 @@ import {
   fetchHealth,
   type HealthInfo,
   importMarkdownRevision,
-  listDocs, listFolders, type Folder,
+  listDocs, listFolders, takeEmbeddedHomeData, type DocListPage, type Folder,
   restoreDoc,
   trashDoc,
   updateDocMeta,
@@ -250,12 +250,12 @@ async function loadHealth(): Promise<void> {
   }
 }
 
-async function loadDocs(): Promise<void> {
+async function loadDocs(initialPage?: DocListPage): Promise<void> {
   const seq = ++fetchSequence;
   loading.value = true;
   loadingMore.value = false;
   try {
-    const page = await listDocs({
+    const page = initialPage ?? await listDocs({
       q: searchInput.value.trim() || undefined,
       status: statusFilter.value,
       teamId: activeTeamId.value,
@@ -721,10 +721,16 @@ onMounted(() => {
   document.title = "Documents · Paraph";
   session.setTheme(session.theme);
   window.addEventListener("keydown", handleGlobalKeydown);
-  if (auth.authenticated || auth.devOpenAccess) void refreshFolders();
-  void Promise.all([loadHealth(), loadDocs()]);
+  const canList = auth.authenticated || auth.devOpenAccess;
+  const initial = takeEmbeddedHomeData(auth.user?.id);
+  if (canList) {
+    if (initial.folders) folders.value = initial.folders;
+    else void refreshFolders();
+  }
+  void Promise.all([loadHealth(), loadDocs(canList ? initial.docs : undefined)]);
   if (auth.authenticated) {
-    void teams.refresh().catch((err: unknown) => {
+    if (initial.teams) teams.mine = initial.teams;
+    else void teams.refresh().catch((err: unknown) => {
       if (isMounted) teamSpacesError.value = formatError(err);
     });
   }

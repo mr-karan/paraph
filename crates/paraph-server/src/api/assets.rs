@@ -1,19 +1,30 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{auth, error_response, server_error_to_response, AppState};
+use super::{
+    auth, error_response, folders, list_docs, server_error_to_response, teams, AppState, DocScope,
+    ListDocsParams,
+};
 use crate::auth::RequestContext;
+use crate::store::DEFAULT_LIST_LIMIT;
 
 const HTML: &str = "text/html; charset=utf-8";
 const SESSION_BLOCK: &str = r#"<script type="application/json" id="paraph-session">"#;
+const HOME_DOCS_BLOCK: &str = r#"<script type="application/json" id="paraph-home-docs">"#;
+const HOME_FOLDERS_BLOCK: &str = r#"<script type="application/json" id="paraph-home-folders">"#;
+const HOME_TEAMS_BLOCK: &str = r#"<script type="application/json" id="paraph-home-teams">"#;
+const MAX_HOME_DATA_BYTES: usize = 64 * 1024;
+const HOME_DATA_TIMEOUT: Duration = Duration::from_millis(75);
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
@@ -167,6 +178,49 @@ fn accepts_zstd(headers: &HeaderMap) -> bool {
     wildcard
 }
 
+fn json_block(start: &str, value: &impl Serialize) -> String {
+    let json = serde_json::to_string(value).expect("serialize embedded API response");
+    // Script data is raw HTML text. Escaping '<' prevents any closing tag.
+    let json = json.replace('<', "\\u003c");
+    format!("{start}{json}</script>")
+}
+
+async fn home_blocks(state: &AppState, ctx: &RequestContext) -> String {
+    let params = ListDocsParams {
+        limit: Some(DEFAULT_LIST_LIMIT),
+        scope: Some(DocScope::All),
+        ..Default::default()
+    };
+    let Ok((docs, folders, teams)) = tokio::time::timeout(HOME_DATA_TIMEOUT, async {
+        tokio::join!(
+            list_docs(state, ctx, params),
+            folders::list_folders(state, ctx, None, None),
+            teams::list_teams(state, ctx, "", true),
+        )
+    })
+    .await
+    else {
+        return String::new();
+    };
+
+    let mut blocks = String::new();
+    for block in [
+        docs.ok().map(|data| json_block(HOME_DOCS_BLOCK, &data)),
+        folders
+            .ok()
+            .map(|data| json_block(HOME_FOLDERS_BLOCK, &data)),
+        teams.ok().map(|data| json_block(HOME_TEAMS_BLOCK, &data)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if blocks.len() + block.len() <= MAX_HOME_DATA_BYTES {
+            blocks.push_str(&block);
+        }
+    }
+    blocks
+}
+
 pub(super) async fn serve(
     State(state): State<AppState>,
     ctx: Option<Extension<RequestContext>>,
@@ -188,18 +242,26 @@ pub(super) async fn serve(
     if let Some(Extension(ctx)) =
         ctx.filter(|_| asset.mime == HTML && matches!(method, Method::GET | Method::HEAD))
     {
-        let response = match auth::auth_me(&state, ctx).await {
+        let response = match auth::auth_me(&state, &ctx).await {
             Ok(session) => {
-                let json = serde_json::to_string(&session).expect("serialize auth/me response");
-                // Script data is raw HTML text. Escaping '<' prevents any closing tag.
-                let json = json.replace('<', "\\u003c");
+                let mut blocks = json_block(SESSION_BLOCK, &session);
+                let home_user = session.data.user.as_ref().filter(|_| {
+                    method == Method::GET && uri.path() == "/" && ctx.api_token.is_none()
+                });
+                if let Some(user) = home_user {
+                    let home = home_blocks(&state, &ctx).await;
+                    if !home.is_empty() {
+                        blocks.push_str(&format!(
+                            r#"<meta id="paraph-home-user" content="{}">"#,
+                            user.id
+                        ));
+                        blocks.push_str(&home);
+                    }
+                }
                 let template = std::str::from_utf8(&asset.identity.bytes)
                     .expect("embedded HTML must be UTF-8");
-                let html = template.replacen(
-                    "</head>",
-                    &format!("{SESSION_BLOCK}{json}</script></head>"),
-                    1,
-                );
+                blocks.push_str("</head>");
+                let html = template.replacen("</head>", &blocks, 1);
                 ([(header::CONTENT_TYPE, HTML)], html).into_response()
             }
             Err(err) => server_error_to_response(err),
@@ -260,18 +322,41 @@ mod tests {
     use super::*;
     use crate::auth::cookies::CookiePolicy;
     use crate::auth::tokens::{generate_session_token, sha256_bytes};
+    use crate::store::teams::{TeamChange, TeamInput};
+    use crate::store::{CreateDocInput, DEFAULT_OWNER_ID};
     use crate::{build_app, Config, DbStore};
     use openidconnect::reqwest::Client;
     use serde_json::Value;
     use time::{Duration, OffsetDateTime};
     use tokio::net::TcpListener;
+    use uuid::Uuid;
 
     async fn test_server(store: DbStore) -> String {
-        let (app, _) = build_app(Config::default(), store);
+        test_server_with_config(store, Config::default()).await
+    }
+
+    async fn test_server_with_config(store: DbStore, config: Config) -> String {
+        let (app, _) = build_app(config, store);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("http://{addr}")
+    }
+
+    async fn session_cookie(store: &DbStore, user: Uuid) -> String {
+        let token = generate_session_token();
+        store
+            .create_session(
+                &sha256_bytes(&token),
+                user,
+                None,
+                None,
+                OffsetDateTime::now_utc() + Duration::hours(1),
+            )
+            .await
+            .unwrap();
+        let cookies = CookiePolicy::from_public_url(&Config::default().app.public_url);
+        format!("{}={token}", cookies.session_cookie_name())
     }
 
     #[test]
@@ -417,19 +502,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let token = generate_session_token();
-        store
-            .create_session(
-                &sha256_bytes(&token),
-                user.id,
-                None,
-                None,
-                OffsetDateTime::now_utc() + Duration::hours(1),
-            )
-            .await
-            .unwrap();
-        let cookies = CookiePolicy::from_public_url(&Config::default().app.public_url);
-        let cookie = format!("{}={token}", cookies.session_cookie_name());
+        let cookie = session_cookie(&store, user.id).await;
         let base = test_server(store).await;
         let client = Client::new();
 
@@ -466,6 +539,126 @@ mod tests {
                 let (json, _) = block.split_once("</script>").unwrap();
                 let session: Value = serde_json::from_str(json).unwrap();
                 assert_eq!(session, me);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn home_embeds_only_the_callers_first_page() {
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let user = store
+            .upsert_oidc_user("issuer", "home", "home@example.org", "Home", None, 1)
+            .await
+            .unwrap();
+        let breakout = "</script><script>alert(1)</script>";
+        store
+            .insert_folder(breakout, None, user.id, None)
+            .await
+            .unwrap();
+        let team = store
+            .save_team(
+                DEFAULT_OWNER_ID,
+                None,
+                TeamInput {
+                    name: Some("Operations".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .change_membership(team, TeamChange::Add(user.id, "member"))
+            .await
+            .unwrap();
+        for (owner, slug, title) in [
+            (user.id, "own-doc", breakout),
+            (DEFAULT_OWNER_ID, "private-doc", "Another user's document"),
+        ] {
+            store
+                .create_doc(CreateDocInput {
+                    owner_id: Some(owner),
+                    slug: Some(slug.into()),
+                    title: Some(title.into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+        }
+        let cookie = session_cookie(&store, user.id).await;
+        let base = test_server(store.clone()).await;
+        let client = Client::new();
+        let blocks = [
+            (HOME_DOCS_BLOCK, "/api/v1/docs?limit=50&scope=all"),
+            (HOME_FOLDERS_BLOCK, "/api/v1/folders"),
+            (HOME_TEAMS_BLOCK, "/api/v1/teams?scope=mine"),
+        ];
+
+        for (path, cookie) in [
+            ("/", ""),
+            ("/d/own-doc", cookie.as_str()),
+            ("/login", &cookie),
+        ] {
+            let html = client
+                .get(format!("{base}{path}"))
+                .header(header::COOKIE, cookie)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            for (block, _) in blocks {
+                assert!(!html.contains(block), "unexpected home data on {path}");
+            }
+        }
+
+        let mut dev_config = Config::default();
+        dev_config.auth.dev_open_access = true;
+        let dev_base = test_server_with_config(store, dev_config).await;
+        for (base, cookie, user_id, expected_items) in [
+            (base, cookie.as_str(), user.id, [1, 1, 1]),
+            (dev_base, "", DEFAULT_OWNER_ID, [2, 0, 0]),
+        ] {
+            let home = client
+                .get(format!("{base}/"))
+                .header(header::COOKIE, cookie)
+                .header(header::IF_NONE_MATCH, "*")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(home.status(), StatusCode::OK);
+            assert_eq!(home.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(!home.headers().contains_key(header::ETAG));
+            let html = home.text().await.unwrap();
+            assert!(!html.contains("<script>alert(1)</script>"));
+            assert!(html.contains(r"\u003c/script>"));
+            assert!(html.contains(&format!(
+                r#"<meta id="paraph-home-user" content="{user_id}">"#
+            )));
+
+            for ((block, path), expected) in blocks.into_iter().zip(expected_items) {
+                let (_, embedded) = html.split_once(block).unwrap();
+                let (json, _) = embedded.split_once("</script>").unwrap();
+                let embedded: Value = serde_json::from_str(json).unwrap();
+                let response = client
+                    .get(format!("{base}{path}"))
+                    .header(header::COOKIE, cookie)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+                let api: Value = serde_json::from_slice(&response).unwrap();
+                assert_eq!(embedded, api, "{path}");
+                assert_eq!(
+                    embedded["data"]["items"].as_array().unwrap().len(),
+                    expected
+                );
             }
         }
     }

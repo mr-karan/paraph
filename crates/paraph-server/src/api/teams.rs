@@ -122,22 +122,37 @@ async fn list(
     Extension(ctx): Extension<RequestContext>,
     Query(input): Query<TeamQuery>,
 ) -> Reply {
-    let user = require_authenticated_user(&ctx, &state.config, &state.store).await?;
-    let team = match token_team_scope(&ctx, &state).await? {
-        TeamScope::All => None,
-        TeamScope::One(team) => Some(team),
-        TeamScope::NoTeam => return Ok(data(json!({"items":[]}))),
-    };
-    let items = state
-        .store
-        .teams(
-            user.id,
+    Ok(Json(
+        list_teams(
+            &state,
+            &ctx,
             input.q.as_deref().unwrap_or_default(),
             matches!(input.scope, Some(Scope::Mine)),
-            team,
         )
-        .await?;
-    Ok(data(json!({"items":items})))
+        .await?,
+    ))
+}
+
+pub(super) async fn list_teams(
+    state: &AppState,
+    ctx: &RequestContext,
+    q: &str,
+    mine: bool,
+) -> Result<ApiEnvelope<JsonValue>, ServerError> {
+    let user = require_authenticated_user(ctx, &state.config, &state.store).await?;
+    let team = match token_team_scope(ctx, state).await? {
+        TeamScope::All => None,
+        TeamScope::One(team) => Some(team),
+        TeamScope::NoTeam => {
+            return Ok(ApiEnvelope {
+                data: json!({"items":[]}),
+            })
+        }
+    };
+    let items = state.store.teams(user.id, q, mine, team).await?;
+    Ok(ApiEnvelope {
+        data: json!({"items":items}),
+    })
 }
 
 async fn team_detail(state: &AppState, actor: Uuid, team: Uuid) -> Reply {

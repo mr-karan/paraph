@@ -168,15 +168,25 @@ async fn list(
         code: "INVALID_QUERY",
         message: err.body_text(),
     })?;
-    let caller = Caller::new(&state, &ctx, false).await?;
-    let filter = match (filter.team_id.or(caller.token_team), filter.scope) {
+    Ok(Json(
+        list_folders(&state, &ctx, filter.team_id, filter.scope).await?,
+    ))
+}
+
+pub(super) async fn list_folders(
+    state: &AppState,
+    ctx: &RequestContext,
+    team_id: Option<Uuid>,
+    scope: Option<DocScope>,
+) -> Result<ApiEnvelope<serde_json::Value>, ServerError> {
+    let caller = Caller::new(state, ctx, false).await?;
+    let filter = match (team_id.or(caller.token_team), scope) {
         (Some(team), _) => {
-            if !caller.in_team(&state, team).await? {
+            if !caller.in_team(state, team).await? {
                 return Err(ServerError::Forbidden {
                     code: "FORBIDDEN",
                     message: "team membership required".into(),
-                }
-                .into());
+                });
             }
             FolderListFilter::Team(team)
         }
@@ -184,9 +194,9 @@ async fn list(
         (None, _) => FolderListFilter::Member(caller.user.id),
     };
     let items = state.store.list_folders(filter).await?;
-    Ok(Json(ApiEnvelope {
+    Ok(ApiEnvelope {
         data: json!({ "items": items }),
-    }))
+    })
 }
 
 async fn create(
