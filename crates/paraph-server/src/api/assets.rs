@@ -11,10 +11,7 @@ use rust_embed::Embed;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{
-    auth, error_response, folders, list_docs, server_error_to_response, teams, AppState, DocScope,
-    ListDocsParams,
-};
+use super::{auth, error_response, folders, list_docs, teams, AppState, DocScope, ListDocsParams};
 use crate::auth::RequestContext;
 use crate::store::DEFAULT_LIST_LIMIT;
 
@@ -242,31 +239,48 @@ pub(super) async fn serve(
     if let Some(Extension(ctx)) =
         ctx.filter(|_| asset.mime == HTML && matches!(method, Method::GET | Method::HEAD))
     {
-        let response = match auth::auth_me(&state, &ctx).await {
-            Ok(session) => {
-                let mut blocks = json_block(SESSION_BLOCK, &session);
-                let home_user = session.data.user.as_ref().filter(|_| {
+        // Without a session the static page still loads, and the app asks the API itself.
+        if let Ok(session) = auth::auth_me(&state, &ctx).await {
+            let mut blocks = json_block(SESSION_BLOCK, &session);
+            let home_user =
+                session.data.user.as_ref().filter(|_| {
                     method == Method::GET && uri.path() == "/" && ctx.api_token.is_none()
                 });
-                if let Some(user) = home_user {
-                    let home = home_blocks(&state, &ctx).await;
-                    if !home.is_empty() {
-                        blocks.push_str(&format!(
-                            r#"<meta id="paraph-home-user" content="{}">"#,
-                            user.id
-                        ));
-                        blocks.push_str(&home);
-                    }
+            if let Some(user) = home_user {
+                let home = home_blocks(&state, &ctx).await;
+                if !home.is_empty() {
+                    blocks.push_str(&format!(
+                        r#"<meta id="paraph-home-user" content="{}">"#,
+                        user.id
+                    ));
+                    blocks.push_str(&home);
                 }
-                let template = std::str::from_utf8(&asset.identity.bytes)
-                    .expect("embedded HTML must be UTF-8");
-                blocks.push_str("</head>");
-                let html = template.replacen("</head>", &blocks, 1);
-                ([(header::CONTENT_TYPE, HTML)], html).into_response()
             }
-            Err(err) => server_error_to_response(err),
-        };
-        return ([(header::CACHE_CONTROL, "no-store")], response).into_response();
+            let template =
+                std::str::from_utf8(&asset.identity.bytes).expect("embedded HTML must be UTF-8");
+            blocks.push_str("</head>");
+            let html = template.replacen("</head>", &blocks, 1);
+            let mut response = if accepts_zstd(&headers) {
+                let body = zstd::bulk::compress(html.as_bytes(), 3).expect("compress HTML");
+                (
+                    [
+                        (header::CONTENT_TYPE, HTML),
+                        (header::CONTENT_ENCODING, "zstd"),
+                    ],
+                    body,
+                )
+                    .into_response()
+            } else {
+                ([(header::CONTENT_TYPE, HTML)], html).into_response()
+            };
+            let out = response.headers_mut();
+            out.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, private"),
+            );
+            out.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            return response;
+        }
     }
     let compressed = asset.zstd.as_ref().filter(|_| accepts_zstd(&headers));
     let rep = compressed.unwrap_or(&asset.identity);
@@ -530,7 +544,10 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::OK);
-                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+                assert_eq!(
+                    response.headers()[header::CACHE_CONTROL],
+                    "no-store, private"
+                );
                 assert!(!response.headers().contains_key(header::ETAG));
                 assert_security_headers(response.headers());
                 let html = response.text().await.unwrap();
@@ -541,6 +558,71 @@ mod tests {
                 assert_eq!(session, me);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn personalised_html_compresses_and_answers_head() {
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let user = store
+            .upsert_oidc_user("issuer", "zstd", "zstd@example.org", "Zstd", None, 1)
+            .await
+            .unwrap();
+        let cookie = session_cookie(&store, user.id).await;
+        let base = test_server(store).await;
+        let client = Client::new();
+
+        let compressed = client
+            .get(format!("{base}/d/example"))
+            .header(header::COOKIE, &cookie)
+            .header(header::ACCEPT_ENCODING, "zstd")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(compressed.status(), StatusCode::OK);
+        assert_eq!(compressed.headers()[header::CONTENT_ENCODING], "zstd");
+        assert_eq!(compressed.headers()[header::VARY], "Accept-Encoding");
+        assert_eq!(
+            compressed.headers()[header::CACHE_CONTROL],
+            "no-store, private"
+        );
+        let body = zstd::stream::decode_all(&compressed.bytes().await.unwrap()[..]).unwrap();
+        let html = String::from_utf8(body).unwrap();
+        assert!(html.contains(SESSION_BLOCK) && html.contains("Zstd"));
+
+        let head = client
+            .head(format!("{base}/d/example"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.headers()[header::CACHE_CONTROL], "no-store, private");
+        assert!(!head.headers().contains_key(header::ETAG));
+        assert!(head.bytes().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn html_falls_back_to_the_static_page_when_the_database_fails() {
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let user = store
+            .upsert_oidc_user("issuer", "down", "down@example.org", "Down", None, 1)
+            .await
+            .unwrap();
+        let cookie = session_cookie(&store, user.id).await;
+        let base = test_server(store.clone()).await;
+        store.close().await;
+
+        let response = Client::new()
+            .get(format!("{base}/d/example"))
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], HTML);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        let html = response.text().await.unwrap();
+        assert!(html.contains("</head>") && !html.contains(SESSION_BLOCK));
     }
 
     #[tokio::test]
@@ -629,7 +711,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(home.status(), StatusCode::OK);
-            assert_eq!(home.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(home.headers()[header::CACHE_CONTROL], "no-store, private");
             assert!(!home.headers().contains_key(header::ETAG));
             let html = home.text().await.unwrap();
             assert!(!html.contains("<script>alert(1)</script>"));

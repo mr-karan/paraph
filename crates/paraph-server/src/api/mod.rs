@@ -757,15 +757,16 @@ async fn request_context_middleware(
             Ok(false) => {}
         }
     }
+    let serves_html = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_none()
+        && assets::serves_html(path, req.method());
     let needs_context = (path.starts_with("/api/")
         && (path != "/api/v1/health" || req.headers().contains_key(header::AUTHORIZATION)))
         || path.starts_with("/s/")
         || path == "/mcp"
-        || (req
-            .extensions()
-            .get::<axum::extract::MatchedPath>()
-            .is_none()
-            && assets::serves_html(path, req.method()));
+        || serves_html;
     if !needs_context {
         return next.run(req).await;
     }
@@ -796,6 +797,8 @@ async fn request_context_middleware(
         Err(err) if is_mcp && matches!(err, ServerError::Unauthorized { .. }) => {
             return bearer_challenge(server_error_to_response(err))
         }
+        // The page can load without a session. The app then reports the error itself.
+        Err(_) if serves_html => return next.run(req).await,
         Err(err) => return server_error_to_response(err),
     };
 
