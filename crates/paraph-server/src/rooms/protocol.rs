@@ -1,3 +1,4 @@
+use argon2::password_hash::Encoding;
 use paraph_core::Role;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,48 @@ pub const SYNC_STEP_1: u8 = 0x00;
 pub const SYNC_STEP_2: u8 = 0x01;
 pub const SYNC_UPDATE: u8 = 0x02;
 pub const SYNC_FULL_RESET: u8 = 0x03;
+pub(super) const SYNC_INITIAL_OFFER_ACCEPTED: u8 = 0x02;
+
+const MAX_UPGRADE_STEP1_BYTES: usize = 768;
+
+#[derive(Clone)]
+pub(crate) enum InitialSync {
+    Fresh,
+    Resume {
+        snapshot_epoch: u64,
+        restore_epoch: u64,
+        has_unpushed_local_ops: bool,
+        vv_bytes: Vec<u8>,
+    },
+}
+
+impl InitialSync {
+    pub(crate) fn from_query(value: &str) -> Option<Self> {
+        if value.is_empty() {
+            return Some(Self::Fresh);
+        }
+        if value.len() > MAX_UPGRADE_STEP1_BYTES / 3 * 4 {
+            return None;
+        }
+        let mut buffer = [0; MAX_UPGRADE_STEP1_BYTES];
+        let frame = Encoding::B64.decode(value, &mut buffer).ok()?;
+        let InboundWireFrame::SyncStep1 {
+            snapshot_epoch,
+            restore_epoch,
+            has_unpushed_local_ops,
+            vv_bytes,
+        } = decode_inbound_frame(frame).ok()?
+        else {
+            return None;
+        };
+        Some(Self::Resume {
+            snapshot_epoch,
+            restore_epoch,
+            has_unpushed_local_ops,
+            vv_bytes: vv_bytes.to_vec(),
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboundWireFrame<'a> {
@@ -123,12 +166,26 @@ pub fn encode_sync_step1(
     has_unpushed_local_ops: bool,
     vv_bytes: &[u8],
 ) -> Vec<u8> {
+    encode_sync_step1_with_flags(
+        snapshot_epoch,
+        restore_epoch,
+        u8::from(has_unpushed_local_ops),
+        vv_bytes,
+    )
+}
+
+pub(super) fn encode_sync_step1_with_flags(
+    snapshot_epoch: u64,
+    restore_epoch: u64,
+    flags: u8,
+    vv_bytes: &[u8],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(19 + vv_bytes.len());
     out.push(MSG_SYNC);
     out.push(SYNC_STEP_1);
     out.extend_from_slice(&snapshot_epoch.to_be_bytes());
     out.extend_from_slice(&restore_epoch.to_be_bytes());
-    out.push(u8::from(has_unpushed_local_ops));
+    out.push(flags);
     out.extend_from_slice(vv_bytes);
     out
 }

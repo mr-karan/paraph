@@ -43,7 +43,7 @@ use crate::auth::{
 };
 use crate::config::{Config, IpCidr};
 use crate::error::ServerError;
-use crate::rooms::protocol::{DocEvent, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1};
+use crate::rooms::protocol::{DocEvent, InitialSync, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1};
 use crate::rooms::{PeerIdentity, RoomHub};
 use crate::store::{
     role_to_db_str, CreateDocInput, DbStore, DocListQuery, DocMetaChanges, DocRecord,
@@ -112,6 +112,7 @@ pub struct WsConnectQuery {
     pub name: Option<String>,
     pub role: Option<String>,
     pub color: Option<u8>,
+    sync: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1514,6 +1515,7 @@ async fn doc_ws_handler(
     let max_frame = max_msg.min(256 * 1024);
     let room_hub = state.room_hub.clone();
     let canonical_doc_id = doc.id;
+    let initial_sync = query.sync.as_deref().and_then(InitialSync::from_query);
 
     // Upgraded sockets outlive the HTTP connection. Track them until Close is written.
     let lifetime = room_hub.ws_lifetime.subscribe();
@@ -1521,7 +1523,7 @@ async fn doc_ws_handler(
         .max_frame_size(max_frame)
         .on_upgrade(move |socket| async move {
             let _lifetime = lifetime;
-            run_peer_ws_loop(socket, state, canonical_doc_id, identity).await;
+            run_peer_ws_loop(socket, state, canonical_doc_id, identity, initial_sync).await;
         })
 }
 
@@ -1530,6 +1532,7 @@ async fn run_peer_ws_loop(
     state: AppState,
     doc_id: Uuid,
     identity: PeerIdentity,
+    initial_sync: Option<InitialSync>,
 ) {
     let room_hub = &state.room_hub;
     let _active = crate::metrics::Active::new(&room_hub.metrics.peers);
@@ -1537,7 +1540,10 @@ async fn run_peer_ws_loop(
         .metrics
         .connections
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (room, mut reg) = match room_hub.join_room(doc_id, identity).await {
+    let (room, mut reg) = match room_hub
+        .join_room_with_sync(doc_id, identity, initial_sync)
+        .await
+    {
         Ok(joined) => joined,
         Err(_) if *room_hub.ws_lifetime.borrow() => {
             let _ = socket

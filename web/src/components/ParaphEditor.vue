@@ -386,7 +386,9 @@ async function mountDocumentSession(resetSeed?: ResetSeed): Promise<void> {
   // The HTML carries the session, so auth is known before mount. With dev open access
   // the WebSocket may create the document, so it opens only after the metadata.
   const sessionAuth = auth.loaded && !auth.devOpenAccess;
-  const socket = sessionAuth ? openDocumentSocket(slug) : undefined;
+  const socket = sessionAuth
+    ? openDocumentSocket(slug, { initialSync: resetSeed ? undefined : "fresh" })
+    : undefined;
   pendingSocket = socket;
   try {
     await bindDocumentSession({ seq, slug, token, socket, resetSeed });

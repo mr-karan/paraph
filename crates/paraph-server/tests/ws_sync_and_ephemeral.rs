@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use argon2::password_hash::Encoding;
 use loro::awareness::EphemeralStore;
 use loro::{
     Container, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroList, LoroMap, LoroText,
-    LoroValue, ToJson, ValueOrContainer,
+    LoroValue, ToJson, ValueOrContainer, VersionVector,
 };
 use paraph_core::{
     build_suggest_format_edit, build_suggest_text_edit, configure_loro_styles,
@@ -255,6 +256,174 @@ async fn handshake_peer(
     query: &str,
 ) -> (RawWsClient, AuthStatusPayload, LoroDoc) {
     handshake_peer_in_doc(addr, "test-doc", query).await
+}
+
+async fn open_with_sync_offer(
+    addr: SocketAddr,
+    step1: Option<&[u8]>,
+) -> (RawWsClient, AuthStatusPayload, VersionVector, Vec<u8>) {
+    let mut buffer = [0; 1024];
+    let encoded = step1.map_or("", |frame| {
+        Encoding::B64.encode(frame, &mut buffer).unwrap()
+    });
+    let query = encoded.replace('+', "%2B").replace('/', "%2F");
+    let mut ws =
+        RawWsClient::connect(addr, &format!("/api/v1/docs/test-doc/ws?sync={query}")).await;
+    let welcome = ws.recv_binary().await;
+    assert_eq!(welcome[..2], [MSG_AUTH_STATUS, 0]);
+    let auth = serde_json::from_slice(&welcome[2..]).unwrap();
+    let step1 = ws.recv_binary().await;
+    assert_eq!(step1[..2], [MSG_SYNC, SYNC_STEP_1]);
+    assert_eq!(step1[18], 0x02, "server accepted the upgrade offer");
+    let server_vv = VersionVector::decode(&step1[19..]).unwrap();
+    let step2 = ws.recv_binary().await;
+    assert_eq!(step2[..2], [MSG_SYNC, SYNC_STEP_2]);
+    (ws, auth, server_vv, step2[10..].to_vec())
+}
+
+#[tokio::test]
+async fn fresh_upgrade_receives_welcome_and_snapshot_without_client_step1() {
+    let addr = spawn_test_server().await;
+    let (_ws, auth, server_vv, snapshot) = open_with_sync_offer(addr, None).await;
+
+    assert!(auth.can_edit);
+    let metadata = LoroDoc::decode_import_blob_meta(&snapshot, true).unwrap();
+    assert!(metadata.mode.is_snapshot());
+    let doc = LoroDoc::new();
+    doc.import(&snapshot).unwrap();
+    assert_eq!(first_text_cid(&doc).0.to_string(), "");
+    assert_eq!(doc.oplog_vv(), server_vv);
+}
+
+#[tokio::test]
+async fn upgrade_with_partial_history_receives_only_missing_ops() {
+    let addr = spawn_test_server().await;
+    let (mut writer, _, writer_doc) = handshake_peer(addr, "name=Writer").await;
+    let (mut reader, auth, reader_doc) = handshake_peer(addr, "name=Reader").await;
+    let (writer_text, _) = first_text_cid(&writer_doc);
+
+    let initial_vv = writer_doc.oplog_vv();
+    writer_text.insert(0, "Cached").unwrap();
+    let cached = writer_doc.export(ExportMode::updates(&initial_vv)).unwrap();
+    writer
+        .send_binary(&encode_sync_update(auth.snapshot_epoch, &cached))
+        .await;
+    reader_doc
+        .import(&recv_next_sync_update(&mut reader).await)
+        .unwrap();
+    let cached_vv = reader_doc.oplog_vv();
+
+    writer_text.insert(6, " and current").unwrap();
+    let update = writer_doc.export(ExportMode::updates(&cached_vv)).unwrap();
+    writer
+        .send_binary(&encode_sync_update(auth.snapshot_epoch, &update))
+        .await;
+    recv_next_sync_update(&mut reader).await;
+    reader.send_close().await;
+
+    let offer = encode_sync_step1(
+        auth.snapshot_epoch,
+        auth.restore_epoch,
+        false,
+        &cached_vv.encode(),
+    );
+    let (_ws, _, server_vv, delta) = open_with_sync_offer(addr, Some(&offer)).await;
+    let metadata = LoroDoc::decode_import_blob_meta(&delta, true).unwrap();
+    assert!(!metadata.mode.is_snapshot());
+    assert_eq!(metadata.partial_start_vv.len(), 1);
+    assert_eq!(
+        metadata.partial_start_vv.get(&writer_doc.peer_id()),
+        cached_vv.get(&writer_doc.peer_id()),
+    );
+
+    reader_doc.import(&delta).unwrap();
+    assert_eq!(
+        first_text_cid(&reader_doc).0.to_string(),
+        "Cached and current"
+    );
+    assert_eq!(reader_doc.oplog_vv(), server_vv);
+}
+
+#[tokio::test]
+async fn upgrade_after_offline_edits_syncs_both_directions() {
+    let addr = spawn_test_server().await;
+    let (mut online, _, online_doc) = handshake_peer(addr, "name=Online").await;
+    let (mut offline, auth, offline_doc) = handshake_peer(addr, "name=Offline").await;
+    let base = online_doc.oplog_vv();
+    let (online_text, _) = first_text_cid(&online_doc);
+    let (offline_text, _) = first_text_cid(&offline_doc);
+
+    online_text.insert(0, "middle").unwrap();
+    let seed = online_doc.export(ExportMode::updates(&base)).unwrap();
+    online
+        .send_binary(&encode_sync_update(auth.snapshot_epoch, &seed))
+        .await;
+    offline_doc
+        .import(&recv_next_sync_update(&mut offline).await)
+        .unwrap();
+    offline.send_close().await;
+
+    let (mut observer, _, observed_doc) = handshake_peer(addr, "name=Observer").await;
+    let remote_base = online_doc.oplog_vv();
+    online_text.insert(6, " remote").unwrap();
+    let remote = online_doc
+        .export(ExportMode::updates(&remote_base))
+        .unwrap();
+    online
+        .send_binary(&encode_sync_update(auth.snapshot_epoch, &remote))
+        .await;
+    observed_doc
+        .import(&recv_next_sync_update(&mut observer).await)
+        .unwrap();
+    assert_eq!(first_text_cid(&observed_doc).0.to_string(), "middle remote");
+
+    offline_text.insert(0, "offline ").unwrap();
+    offline_doc.commit();
+    let offer = encode_sync_step1(
+        auth.snapshot_epoch,
+        auth.restore_epoch,
+        true,
+        &offline_doc.oplog_vv().encode(),
+    );
+    let (mut reconnected, auth, server_vv, delta) = open_with_sync_offer(addr, Some(&offer)).await;
+    assert_eq!(server_vv, online_doc.oplog_vv());
+    let queued = offline_doc.export(ExportMode::updates(&server_vv)).unwrap();
+    reconnected
+        .send_binary(&encode_sync_step2(auth.snapshot_epoch, &queued))
+        .await;
+    offline_doc.import(&delta).unwrap();
+    online_doc
+        .import(&recv_next_sync_update(&mut online).await)
+        .unwrap();
+
+    assert_eq!(offline_text.to_string(), "offline middle remote");
+    assert_eq!(online_text.to_string(), "offline middle remote");
+    assert_eq!(online_doc.oplog_vv(), offline_doc.oplog_vv());
+}
+
+#[tokio::test]
+async fn legacy_socket_syncs_after_the_client_sends_step1() {
+    let addr = spawn_test_server().await;
+    let mut ws = RawWsClient::connect(addr, "/api/v1/docs/test-doc/ws").await;
+    assert_eq!(ws.recv_binary().await[..2], [MSG_AUTH_STATUS, 0]);
+    let server_step1 = ws.recv_binary().await;
+    assert_eq!(server_step1[..2], [MSG_SYNC, SYNC_STEP_1]);
+    assert_eq!(server_step1[18], 0);
+
+    let doc = LoroDoc::new();
+    ws.send_binary(&encode_sync_step1(0, 0, false, &doc.oplog_vv().encode()))
+        .await;
+    let mut state = ws.recv_binary().await;
+    while state.starts_with(&[MSG_EPHEMERAL, 0]) {
+        state = ws.recv_binary().await;
+    }
+    assert_eq!(state[..2], [MSG_SYNC, SYNC_STEP_2]);
+    doc.import(&state[10..]).unwrap();
+    assert_eq!(first_text_cid(&doc).0.to_string(), "");
+    assert_eq!(
+        doc.oplog_vv(),
+        VersionVector::decode(&server_step1[19..]).unwrap()
+    );
 }
 
 #[tokio::test]

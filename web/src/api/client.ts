@@ -35,6 +35,8 @@ const SYNC_STEP_1 = 0x00;
 const SYNC_STEP_2 = 0x01;
 const SYNC_UPDATE = 0x02;
 const SYNC_FULL_RESET = 0x03;
+const SYNC_INITIAL_OFFER_ACCEPTED = 0x02;
+const MAX_UPGRADE_STEP1_BYTES = 768;
 
 const IDB_NAME = "paraph_offline_v1";
 const IDB_STORE = "doc_snapshots";
@@ -1485,19 +1487,35 @@ interface DocumentSocketHandlers {
   close: (event: CloseEvent) => void;
 }
 
-function documentSocketUrl(slug: string, devIdentity?: DevSocketIdentity): string {
+function documentSocketUrl(slug: string, devIdentity?: DevSocketIdentity, sync?: string): string {
   const path = `/api/v1/docs/${encodeURIComponent(slug)}/ws`;
-  if (!devIdentity) return resolveWsUrl(path);
-  const params = new URLSearchParams({
-    name: devIdentity.name,
-    role: devIdentity.role,
-    color: String(devIdentity.colorIndex),
-  });
-  return resolveWsUrl(`${path}?${params.toString()}`);
+  const params = new URLSearchParams();
+  if (devIdentity) {
+    params.set("name", devIdentity.name);
+    params.set("role", devIdentity.role);
+    params.set("color", String(devIdentity.colorIndex));
+  }
+  if (sync !== undefined) params.set("sync", sync);
+  const query = params.toString();
+  return resolveWsUrl(query ? `${path}?${query}` : path);
 }
 
-export function openDocumentSocket(slug: string, devIdentity?: DevSocketIdentity) {
-  const socket = openSocket(documentSocketUrl(slug, devIdentity));
+export function openDocumentSocket(
+  slug: string,
+  { devIdentity, initialSync }: {
+    devIdentity?: DevSocketIdentity;
+    initialSync?: "fresh" | Uint8Array;
+  } = {},
+) {
+  let sync: string | undefined;
+  if (!isNativeMobile()) {
+    if (initialSync === "fresh") {
+      sync = "";
+    } else if (initialSync && initialSync.byteLength <= MAX_UPGRADE_STEP1_BYTES) {
+      sync = btoa(String.fromCharCode(...initialSync)).replace(/=+$/, "");
+    }
+  }
+  const socket = openSocket(documentSocketUrl(slug, devIdentity, sync));
   let handlers: DocumentSocketHandlers | null = null;
   let pending: ((handlers: DocumentSocketHandlers) => void)[] | null = [];
 
@@ -1512,6 +1530,7 @@ export function openDocumentSocket(slug: string, devIdentity?: DevSocketIdentity
 
   return {
     socket,
+    offeredInitialSync: sync !== undefined,
     attach(next: DocumentSocketHandlers): void {
       const queued = pending;
       pending = null;
@@ -2057,7 +2076,23 @@ export class DocCollabClient {
       this.reconnectAttempt > 0 ? "reconnecting" : "connecting",
     );
 
-    const connection = pending ?? openDocumentSocket(this.options.slug, this.options.devIdentity);
+    const makeSyncStep1 = (): Uint8Array => {
+      const version = this.doc.oplogVersion();
+      try {
+        return encodeSyncStep1(
+          this.snapshotEpoch,
+          this.restoreEpoch,
+          this.hasUnpushedLocalOps,
+          version.encode(),
+        );
+      } finally {
+        version.free();
+      }
+    };
+    const connection = pending ?? openDocumentSocket(this.options.slug, {
+      devIdentity: this.options.devIdentity,
+      initialSync: isNativeMobile() ? undefined : makeSyncStep1(),
+    });
     const { socket } = connection;
     this.ws = socket;
     this.awaitingSync = true;
@@ -2070,17 +2105,7 @@ export class DocCollabClient {
       }
       if (socket.readyState !== WebSocket.OPEN) return;
       this.reconnectAttempt = 0;
-      const version = this.doc.oplogVersion();
-      const vvBytes = version.encode();
-      version.free();
-      socket.send(
-        encodeSyncStep1(
-          this.snapshotEpoch,
-          this.restoreEpoch,
-          this.hasUnpushedLocalOps,
-          vvBytes,
-        ),
-      );
+      if (!connection.offeredInitialSync) socket.send(makeSyncStep1());
     };
 
     const onMessage = (ev: MessageEvent): void => {
@@ -2090,7 +2115,18 @@ export class DocCollabClient {
       if (!(ev.data instanceof ArrayBuffer)) {
         return;
       }
-      this.handleBinaryFrame(new Uint8Array(ev.data));
+      const bytes = new Uint8Array(ev.data);
+      if (
+        connection.offeredInitialSync &&
+        socket.readyState === WebSocket.OPEN &&
+        bytes.byteLength >= 19 &&
+        bytes[0] === MSG_SYNC &&
+        bytes[1] === SYNC_STEP_1 &&
+        ((bytes[18] ?? 0) & SYNC_INITIAL_OFFER_ACCEPTED) === 0
+      ) {
+        socket.send(makeSyncStep1());
+      }
+      this.handleBinaryFrame(bytes);
     };
 
     const onClose = (ev: CloseEvent): void => {

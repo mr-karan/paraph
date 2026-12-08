@@ -25,8 +25,8 @@ use crate::config::CrdtConfig;
 use crate::error::ServerError;
 use crate::rooms::protocol::{
     decode_inbound_frame, encode_auth_status, encode_doc_event, encode_ephemeral,
-    encode_full_reset, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
-    DocEvent, InboundWireFrame,
+    encode_full_reset, encode_sync_step1_with_flags, encode_sync_step2, encode_sync_update,
+    AuthStatusPayload, DocEvent, InboundWireFrame, InitialSync, SYNC_INITIAL_OFFER_ACCEPTED,
 };
 use crate::store::versions::{
     BlockAuthors, CompactionVersion, NewVersion, VersionAuthor, VersionContent, VersionKind,
@@ -82,6 +82,7 @@ pub struct RegisteredPeer {
 enum RoomCommand {
     Join {
         identity: Box<PeerIdentity>,
+        initial_sync: Option<InitialSync>,
         reply: oneshot::Sender<Result<RegisteredPeer, ServerError>>,
     },
     Inbound {
@@ -120,10 +121,19 @@ impl DocRoomHandle {
         &self,
         identity: PeerIdentity,
     ) -> Option<Result<RegisteredPeer, ServerError>> {
+        self.join_with_sync(identity, None).await
+    }
+
+    async fn join_with_sync(
+        &self,
+        identity: PeerIdentity,
+        initial_sync: Option<InitialSync>,
+    ) -> Option<Result<RegisteredPeer, ServerError>> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(RoomCommand::Join {
                 identity: Box::new(identity),
+                initial_sync,
                 reply: reply_tx,
             })
             .await
@@ -235,9 +245,21 @@ impl RoomHub {
         doc_id: Uuid,
         identity: PeerIdentity,
     ) -> Result<(DocRoomHandle, RegisteredPeer), ServerError> {
+        self.join_room_with_sync(doc_id, identity, None).await
+    }
+
+    pub(crate) async fn join_room_with_sync(
+        &self,
+        doc_id: Uuid,
+        identity: PeerIdentity,
+        initial_sync: Option<InitialSync>,
+    ) -> Result<(DocRoomHandle, RegisteredPeer), ServerError> {
         for _ in 0..3 {
             let room = self.get_or_create_room(doc_id)?;
-            match room.join(identity.clone()).await {
+            match room
+                .join_with_sync(identity.clone(), initial_sync.clone())
+                .await
+            {
                 Some(Ok(reg)) => return Ok((room, reg)),
                 Some(Err(err)) => return Err(err),
                 None => continue,
@@ -706,9 +728,13 @@ impl DocRoomActor {
     ) -> bool {
         let mut joined_peer = false;
         match cmd {
-            RoomCommand::Join { identity, reply } => match self.authorize_join(*identity).await {
+            RoomCommand::Join {
+                identity,
+                initial_sync,
+                reply,
+            } => match self.authorize_join(*identity).await {
                 Ok(identity) => {
-                    let reg = self.on_join(identity);
+                    let reg = self.on_join(identity, initial_sync);
                     let conn_id = reg.conn_id;
                     if reply.send(Ok(reg)).is_ok() {
                         *idle_deadline = None;
@@ -871,7 +897,11 @@ impl DocRoomActor {
         }))
     }
 
-    fn on_join(&mut self, identity: PeerIdentity) -> RegisteredPeer {
+    fn on_join(
+        &mut self,
+        identity: PeerIdentity,
+        initial_sync: Option<InitialSync>,
+    ) -> RegisteredPeer {
         debug_assert!(!self.doc.is_detached());
 
         let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
@@ -900,19 +930,18 @@ impl DocRoomActor {
         }
 
         let server_vv_bytes = self.doc.oplog_vv().encode();
-        let step1 = encode_sync_step1(
+        let flags = if initial_sync.is_some() {
+            SYNC_INITIAL_OFFER_ACCEPTED
+        } else {
+            0
+        };
+        let step1 = encode_sync_step1_with_flags(
             self.snapshot_epoch,
             self.restore_epoch,
-            false,
+            flags,
             &server_vv_bytes,
         );
         let _ = outbound_tx.try_send(step1);
-
-        self.ephemeral.remove_outdated();
-        let existing_ephemeral = self.ephemeral.encode_all();
-        if !existing_ephemeral.is_empty() {
-            let _ = outbound_tx.try_send(encode_ephemeral(&existing_ephemeral));
-        }
 
         self.peers.insert(
             conn_id,
@@ -924,6 +953,29 @@ impl DocRoomActor {
                 last_ephemeral_ms: 0,
             },
         );
+
+        match initial_sync {
+            Some(InitialSync::Fresh) => self.send_sync_state(conn_id, &VersionVector::default()),
+            Some(InitialSync::Resume {
+                snapshot_epoch,
+                restore_epoch,
+                has_unpushed_local_ops,
+                vv_bytes,
+            }) => self.handle_sync_step1(
+                conn_id,
+                snapshot_epoch,
+                restore_epoch,
+                has_unpushed_local_ops,
+                &vv_bytes,
+            ),
+            None => {}
+        }
+
+        self.ephemeral.remove_outdated();
+        let existing_ephemeral = self.ephemeral.encode_all();
+        if !existing_ephemeral.is_empty() {
+            self.send_to_peer(conn_id, encode_ephemeral(&existing_ephemeral));
+        }
 
         RegisteredPeer {
             conn_id,
@@ -1279,10 +1331,14 @@ impl DocRoomActor {
             return;
         };
 
+        self.send_sync_state(conn_id, &peer_vv);
+    }
+
+    fn send_sync_state(&mut self, conn_id: u64, peer_vv: &VersionVector) {
         let exported = if peer_vv.is_empty() {
             self.doc.export(ExportMode::Snapshot)
         } else {
-            self.doc.export(ExportMode::updates(&peer_vv))
+            self.doc.export(ExportMode::updates(peer_vv))
         };
 
         if let Ok(loro_bytes) = exported {
