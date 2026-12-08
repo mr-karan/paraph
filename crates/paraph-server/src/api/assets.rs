@@ -3,12 +3,13 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use axum::body::Bytes;
+use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
 use sha2::{Digest, Sha256};
 
-use super::error_response;
+use super::{error_response, AppState};
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
@@ -26,7 +27,12 @@ struct Asset {
     cache_control: &'static str,
 }
 
-static ASSETS: OnceLock<HashMap<String, Asset>> = OnceLock::new();
+struct Assets {
+    files: HashMap<String, Asset>,
+    document_index: Option<Asset>,
+}
+
+static ASSETS: OnceLock<Assets> = OnceLock::new();
 
 fn is_fingerprinted(path: &str) -> bool {
     path.starts_with("assets/")
@@ -51,6 +57,10 @@ impl Asset {
             Cow::Borrowed(data) => Bytes::from_static(data),
             Cow::Owned(data) => Bytes::from(data),
         };
+        Self::from_bytes(path, bytes, etag.parse().unwrap())
+    }
+
+    fn from_bytes(path: &str, bytes: Bytes, etag: HeaderValue) -> Self {
         let mime = content_type_for_path(path);
         let zstd = matches!(
             path.rsplit('.').next(),
@@ -66,10 +76,7 @@ impl Asset {
         });
 
         Self {
-            identity: Representation {
-                bytes,
-                etag: etag.parse().unwrap(),
-            },
+            identity: Representation { bytes, etag },
             zstd,
             mime,
             cache_control: if is_fingerprinted(path) {
@@ -83,12 +90,23 @@ impl Asset {
 
 pub(super) fn initialize() {
     ASSETS.get_or_init(|| {
-        WebAssets::iter()
+        let files: HashMap<_, _> = WebAssets::iter()
             .map(|path| {
                 let asset = Asset::load(&path);
                 (path.into_owned(), asset)
             })
-            .collect()
+            .collect();
+        let document_index = files.get("index.html").map(|asset| {
+            let index = std::str::from_utf8(&asset.identity.bytes)
+                .expect("embedded index must be UTF-8")
+                .replacen("</head>", "<meta name=\"paraph-session-auth\"></head>", 1);
+            let etag = format!("\"{:x}\"", Sha256::digest(index.as_bytes()));
+            Asset::from_bytes("index.html", index.into(), etag.parse().unwrap())
+        });
+        Assets {
+            files,
+            document_index,
+        }
     });
 }
 
@@ -121,7 +139,12 @@ fn accepts_zstd(headers: &HeaderMap) -> bool {
     wildcard
 }
 
-pub(super) async fn serve(uri: Uri, method: Method, headers: HeaderMap) -> Response {
+pub(super) async fn serve(
+    State(state): State<AppState>,
+    uri: Uri,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path == "api" || path.starts_with("api/") {
         return error_response(
@@ -133,12 +156,14 @@ pub(super) async fn serve(uri: Uri, method: Method, headers: HeaderMap) -> Respo
     let assets = ASSETS
         .get()
         .expect("asset cache initialized during startup");
-    let asset = assets.get(path).or_else(|| {
+    let asset = assets.files.get(path).or_else(|| {
         let last = path.rsplit('/').next().unwrap_or(path);
         if last.contains('.') {
             None
+        } else if path.starts_with("d/") && !state.config.auth.dev_open_access {
+            assets.document_index.as_ref()
         } else {
-            assets.get("index.html")
+            assets.files.get("index.html")
         }
     });
     let Some(asset) = asset else {

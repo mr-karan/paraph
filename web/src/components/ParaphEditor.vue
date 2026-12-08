@@ -379,6 +379,12 @@ async function mountDocumentSession(resetSeed?: {
     (): { ready: true } => ({ ready: true }),
     (error: unknown): { ready: false; error: unknown } => ({ ready: false, error }),
   );
+  // In development, the WebSocket can create the document before metadata is available.
+  const metadata = !auth.loaded && document.querySelector('meta[name="paraph-session-auth"]')
+    ? getDoc(slug)
+    : null;
+  void metadata?.catch(() => undefined);
+
   if (!auth.loaded) {
     try {
       await auth.loadMe();
@@ -407,7 +413,7 @@ async function mountDocumentSession(resetSeed?: {
     initialMode = defaultModeForRole(userRole);
   } else {
     try {
-      const record = await getDoc(slug);
+      const record = await (metadata ?? getDoc(slug));
       if (seq !== mountSequence || isUnmounted) {
         return;
       }
@@ -433,7 +439,7 @@ async function mountDocumentSession(resetSeed?: {
       }
       if (err instanceof ApiClientError) {
         if (err.status === 401) {
-          auth.invalidate();
+          if (auth.authenticated) auth.invalidate();
           void router.replace({
             name: "login",
             query: { next: route.fullPath },
