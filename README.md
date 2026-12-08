@@ -4,10 +4,10 @@
 
 # Paraph
 
-**Track changes for Markdown documents.**
+**Collaborative Markdown docs on your server.**
 
-Paraph is a self-hosted editor for RFCs, specs and runbooks.
-Your team and your AI agents suggest edits and comment. A person approves.
+Edit together in real time with suggesting mode, margin comments, approvals and version history.
+Every document stays plain Markdown.
 
 [Website](https://paraph.page) · [Live demo](https://demo.paraph.page) · [Self-hosting](docs/self-hosting.md) · [MCP and agents](docs/mcp-agents.md)
 

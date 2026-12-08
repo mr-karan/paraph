@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Paraph: track changes for Markdown documents</title>
+    <title>Paraph: Collaborative Markdown docs on your server</title>
     <meta
       name="description"
-      content="Paraph is a self-hosted Markdown editor with suggested edits, comments and approvals. AI agents suggest edits through MCP. A person approves."
+      content="Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history."
     />
     <link rel="canonical" href="https://paraph.page/" />
     <meta name="color-scheme" content="light dark" />
@@ -16,10 +16,10 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Paraph" />
     <meta property="og:url" content="https://paraph.page/" />
-    <meta property="og:title" content="Paraph: track changes for Markdown documents" />
+    <meta property="og:title" content="Paraph: Collaborative Markdown docs on your server" />
     <meta
       property="og:description"
-      content="A self-hosted Markdown editor with suggested edits, comments and approvals. AI agents suggest edits through MCP. A person approves."
+      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Every document stays Markdown."
     />
     <meta property="og:image" content="https://paraph.page/assets/og-card.png" />
     <meta property="og:image:type" content="image/png" />
@@ -27,18 +27,18 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Paraph. Track changes for Markdown documents. A sentence with one edit that an AI agent suggested."
+      content="Paraph. Collaborative Markdown docs on your server, showing the editor in suggesting mode."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Paraph: track changes for Markdown documents" />
+    <meta name="twitter:title" content="Paraph: Collaborative Markdown docs on your server" />
     <meta
       name="twitter:description"
-      content="A self-hosted Markdown editor with suggested edits, comments and approvals. AI agents suggest edits through MCP. A person approves."
+      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Every document stays Markdown."
     />
     <meta name="twitter:image" content="https://paraph.page/assets/og-card.png" />
     <meta
       name="twitter:image:alt"
-      content="Paraph. Track changes for Markdown documents. A sentence with one edit that an AI agent suggested."
+      content="Paraph. Collaborative Markdown docs on your server, showing the editor in suggesting mode."
     />
 
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
@@ -60,10 +60,10 @@
         "@type": "SoftwareApplication",
         "name": "Paraph",
         "url": "https://paraph.page/",
-        "description": "A self-hosted Markdown editor with suggested edits, comments and approvals. AI agents suggest edits through MCP.",
+        "description": "Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history.",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Linux, macOS",
-        "softwareVersion": "0.2.0",
+        "softwareVersion": "0.1.0",
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
         "codeRepository": "https://github.com/mr-karan/paraph"
       }
@@ -72,23 +72,7 @@
   <body>
     <svg class="sprite" aria-hidden="true" focusable="false">
       <!-- Icons: Lucide (ISC), the set the app uses. See assets/lucide-license.txt. -->
-      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
-      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></symbol>
-      <symbol id="i-agent" viewBox="0 0 24 24">
-        <path d="M12 8V4H8" />
-        <rect width="16" height="12" x="4" y="8" rx="2" />
-        <path d="M2 14h2" />
-        <path d="M20 14h2" />
-        <path d="M15 13v2" />
-        <path d="M9 13v2" />
-      </symbol>
-      <symbol id="i-shield" viewBox="0 0 24 24">
-        <path
-          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
-        />
-        <path d="m9 12 2 2 4-4" />
-      </symbol>
       <symbol id="i-copy" viewBox="0 0 24 24">
         <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
         <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
@@ -113,9 +97,10 @@
         </a>
         <nav aria-label="Main">
           <ul class="nav">
-            <li><a href="#agents">AI agents</a></li>
-            <li class="nav-wide"><a href="#self-host">Self-host</a></li>
-            <li><a href="#docs">Docs</a></li>
+            <li><a href="#editing">Features</a></li>
+            <li class="nav-wide"><a href="#mobile">Mobile</a></li>
+            <li class="nav-wide"><a href="#agents">AI agents</a></li>
+            <li><a href="#self-host">Self-host</a></li>
             <li><a href="https://github.com/mr-karan/paraph">GitHub</a></li>
           </ul>
         </nav>
@@ -125,505 +110,425 @@
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">Track changes for Markdown documents.</h1>
+          <h1 id="hero-title">Collaborative Markdown docs on your server.</h1>
           <div class="hero-side">
             <p class="lead">
-              Paraph is a self-hosted Markdown editor for RFCs, specs and runbooks. Your team and
-              your AI agents suggest edits and comment. A person approves.
+              Edit together in real time with suggesting mode, margin comments, approvals and
+              version history.
             </p>
             <div class="actions">
               <a class="button primary" href="https://demo.paraph.page">
                 <span>Try the demo</span>
                 <svg class="ic btn-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
               </a>
-              <a class="button" href="#self-host">Self-host Paraph</a>
+              <a class="button" href="#self-host">Self-host</a>
             </div>
-            <p class="note">No sign-up required. The demo resets every hour.</p>
+            <p class="note">Guest sign-in. Resets every hour.</p>
           </div>
         </div>
 
-        <!--
-          LIVE SCENE: the editor, built in HTML from web/src (SuggestionCard.vue, ReviewBar.vue,
-          EditorHeader.vue, styles/editorial.css). It is not a screenshot.
-
-          AGENT ATTRIBUTION follows the real cards in docs/screenshots/agent-cards-*.png. It lives in
-          three places only:
-            1. the #i-agent symbol in the sprite above (the avatar glyph),
-            2. each block marked data-agent-attribution below (header markup of an agent card),
-            3. the "Agent attribution" block in styles.css (.agent-tag, .mention) and .agent-av.
-        -->
-        <figure class="scene" data-scene>
-          <div class="app" role="group" aria-label="Paraph editor, live example">
-            <div class="app-header">
-              <div class="header-left">
-                <span class="brand-lockup">
-                  <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
-                  Paraph
-                </span>
-                <span class="crumb-sep" aria-hidden="true">/</span>
-                <span class="doc-slug-title">RFC: One digest per depot</span>
-                <span class="badge badge-ok header-live"><span class="badge-dot"></span>Live</span>
-                <span class="badge badge-ok approval-pill" data-pill>
-                  <svg class="ic" aria-hidden="true"><use href="#i-shield" /></svg>
-                  <span data-pill-label>Approved 1/1</span>
-                </span>
-              </div>
-              <div class="presence-cluster" aria-hidden="true">
-                <span class="avatar a5">MF</span>
-                <span class="avatar a3">PN</span>
-                <span class="avatar a4 agent-av" data-agent-attribution
-                  ><svg class="ic"><use href="#i-agent" /></svg
-                ></span>
-                <span class="avatar a2 agent-av" data-agent-attribution
-                  ><svg class="ic"><use href="#i-agent" /></svg
-                ></span>
-              </div>
-            </div>
-
-            <div class="review-strip" data-strip>
-              <span class="sug-summary-label">
-                <span class="sug-pulse" aria-hidden="true"></span>
-                <span data-count>3 suggestions</span>
-              </span>
-              <div class="review-actions" data-strip-actions>
-                <button type="button" class="btn btn-ghost btn-sm suggestion-accept" data-all="accept">
-                  <svg class="ic" aria-hidden="true"><use href="#i-check" /></svg> Accept all
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm suggestion-reject" data-all="reject">
-                  <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg> Reject all
-                </button>
-              </div>
-            </div>
-
-            <div class="app-body">
-              <div class="reading-col">
-                <p class="sheet-title">RFC: One digest per depot</p>
-                <div class="doc-meta-row">
-                  <span class="doc-meta-tag">#decision</span>
-                  <span><strong>Owner:</strong> Maya Ferreira</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Updated 2m ago</span>
-                </div>
-                <div class="prose">
-                  <p>
-                    Hold the morning digest until
-                    <del class="sug-del a4" data-s="1">every route has reported its overnight</del
-                    ><ins class="sug-ins a4" data-s="1">the night supervisor confirms the final route</ins>
-                    count. Today a late route triggers a second dispatch and riders receive two messages.
-                  </p>
-                  <p class="doc-h2">Decision</p>
-                  <p>
-                    Collect counts in one queue per depot. Close the window at 06:10 local time. Record
-                    missing routes
-                    <ins class="sug-ins a3" data-s="2">and their last check-in </ins>in the digest footer
-                    so dispatch can call the depot before the first shift.
-                  </p>
-                  <p class="doc-h2">Acceptance</p>
-                  <p>
-                    Replay Tuesday's six late arrivals against the
-                    <span class="wikilink">[[queue-model]]</span>. Send exactly one digest per depot.
-                    <ins class="sug-ins a2" data-s="3"
-                      >Check the dispatch log for a second send after each late arrival. </ins
-                    >Priya will compare the replay with the
-                    <span class="wikilink">[[field-notes]]</span> before we schedule the
-                    <span class="wikilink">[[launch-plan]]</span>.
-                  </p>
-                </div>
-              </div>
-
-              <div class="margin-rail" data-rail>
-                <article class="m-card suggestion-card a4" data-card="1">
-                  <header class="m-card-head">
-                    <div class="m-author" data-agent-attribution>
-                      <span class="avatar avatar-sm a4 agent-av" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-agent" /></svg
-                      ></span>
-                      <span class="m-author-name" title="Claude · via Maya Ferreira"
-                        >Claude · via Maya Ferreira</span
-                      >
-                      <span class="agent-tag">agent</span>
-                      <span class="m-time">2m ago</span>
-                    </div>
-                    <div class="suggestion-card-actions">
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-accept"
-                        aria-label="Accept suggestion from Claude"
-                        title="Accept"
-                        data-act="accept"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-check" /></svg
-                        ><span class="btn-label">Accept</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-reject"
-                        aria-label="Reject suggestion from Claude"
-                        title="Reject"
-                        data-act="reject"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg
-                        ><span class="btn-label">Reject</span>
-                      </button>
-                    </div>
-                  </header>
-                  <div class="suggestion-summary">
-                    <strong>Replace:</strong>
-                    <span class="suggestion-diff-delete">"every route has reported its overnight"</span>
-                    <span role="img" aria-label="to">→</span>
-                    <span class="suggestion-diff-insert"
-                      >"the night supervisor confirms the final route"</span
-                    >
-                  </div>
-                  <div class="suggestion-discussion">
-                    <div class="comment-reply" data-agent-attribution>
-                      <strong>Claude · via Maya Ferreira</strong> <span class="agent-tag">agent</span>
-                      <p class="comment-body">
-                        Dispatch needs one person to call the count final.
-                        <span class="mention">@Priya Nair</span>, can the night supervisor confirm it at
-                        handover?
-                      </p>
-                    </div>
-                    <div class="comment-reply" data-agent-attribution>
-                      <strong>Cursor · via Priya Nair</strong> <span class="agent-tag">agent</span>
-                      <p class="comment-body">
-                        <span class="mention">@River Street dispatch</span> confirmed the supervisor
-                        records the final count in the handover book.
-                      </p>
-                    </div>
-                  </div>
-                </article>
-
-                <article class="m-card suggestion-card a3" data-card="2">
-                  <header class="m-card-head">
-                    <div class="m-author">
-                      <span class="avatar avatar-sm a3" aria-hidden="true">PN</span>
-                      <span class="m-author-name">Priya Nair</span>
-                      <span class="m-time">5m ago</span>
-                    </div>
-                    <div class="suggestion-card-actions">
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-accept"
-                        aria-label="Accept suggestion from Priya Nair"
-                        title="Accept"
-                        data-act="accept"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-check" /></svg
-                        ><span class="btn-label">Accept</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-reject"
-                        aria-label="Reject suggestion from Priya Nair"
-                        title="Reject"
-                        data-act="reject"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg
-                        ><span class="btn-label">Reject</span>
-                      </button>
-                    </div>
-                  </header>
-                  <div class="suggestion-summary">
-                    <strong>Add:</strong>
-                    <span class="suggestion-diff-insert">"and their last check-in "</span>
-                  </div>
-                </article>
-
-                <article class="m-card suggestion-card a2" data-card="3">
-                  <header class="m-card-head">
-                    <div class="m-author" data-agent-attribution>
-                      <span class="avatar avatar-sm a2 agent-av" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-agent" /></svg
-                      ></span>
-                      <span class="m-author-name" title="Cursor · via Priya Nair"
-                        >Cursor · via Priya Nair</span
-                      >
-                      <span class="agent-tag">agent</span>
-                      <span class="m-time">1m ago</span>
-                    </div>
-                    <div class="suggestion-card-actions">
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-accept"
-                        aria-label="Accept suggestion from Cursor"
-                        title="Accept"
-                        data-act="accept"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-check" /></svg
-                        ><span class="btn-label">Accept</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-icon btn-sm suggestion-reject"
-                        aria-label="Reject suggestion from Cursor"
-                        title="Reject"
-                        data-act="reject"
-                      >
-                        <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg
-                        ><span class="btn-label">Reject</span>
-                      </button>
-                    </div>
-                  </header>
-                  <div class="suggestion-summary">
-                    <strong>Add:</strong>
-                    <span class="suggestion-diff-insert"
-                      >"Check the dispatch log for a second send after each late arrival. "</span
-                    >
-                  </div>
-                </article>
-
-                <div class="rail-empty" data-empty hidden>
-                  <p>No open suggestions.</p>
-                  <button type="button" class="btn btn-sm" data-reset>Start again</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="suggestion-toast" data-toast hidden>
-              <span data-toast-text></span>
-              <button type="button" class="btn btn-sm" data-undo>Undo</button>
-              <button
-                type="button"
-                class="btn btn-ghost btn-icon btn-sm"
-                aria-label="Dismiss suggestion notification"
-                data-dismiss
-              >
-                <svg class="ic" aria-hidden="true"><use href="#i-x" /></svg>
-              </button>
-            </div>
-            <span class="sr-only" aria-live="polite" data-live></span>
+        <figure class="hero-stage">
+          <div class="render-media render-hero">
+            <picture>
+              <source
+                srcset="/assets/renders/editor-suggesting-dark.webp"
+                media="(prefers-color-scheme: dark)"
+                type="image/webp"
+              />
+              <img
+                src="/assets/renders/editor-suggesting-light.webp"
+                width="2400"
+                height="1554"
+                decoding="async"
+                fetchpriority="high"
+                alt="Suggesting mode on the depot RFC, with a struck-out phrase, inline replacements and three margin cards."
+              />
+            </picture>
           </div>
-          <figcaption class="scene-note">
-            <span class="js-only">Interactive example, not a screenshot. Accept or reject a suggestion to see the approval go outdated.</span>
-            <span class="no-js-only">An example document with three open suggestions.</span>
-          </figcaption>
         </figure>
+      </section>
+
+      <section class="band paper" id="editing" aria-labelledby="editing-title">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="editing-title">Write and review together.</h2>
+            <p class="lead">
+              Edit live with your team, or switch to Suggesting mode so changes wait for review.
+            </p>
+          </div>
+
+          <div class="spread">
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-live-cursors-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-live-cursors-light.webp"
+                    width="1060"
+                    height="406"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Guest Falcon's labeled caret in the sentence that sets the River Street pilot date."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Live co-editing</h3>
+                <p>Labeled cursors, live presence and collaborative undo.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-comment-thread-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-comment-thread-light.webp"
+                    width="1060"
+                    height="348"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Highlighted meeting notes beside Maya Ferreira's @Priya Nair comment and Priya's reply about checking the handover book."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Margin comments</h3>
+                <p>Comment on any highlighted passage, reply in the margin and mention <code>@people</code> or <code>@teams</code>.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-approvals-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-approvals-light.webp"
+                    width="1060"
+                    height="450"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Review and approvals panel with an outdated badge, the Diff since approval button and the edited pilot date."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Review requests and approvals</h3>
+                <p>Request review and approve a version. Any later edit marks it outdated and opens the diff.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-version-history-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-version-history-light.webp"
+                    width="1060"
+                    height="926"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Three saved versions of the launch plan above the inline date change from Tuesday to Thursday."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Version history</h3>
+                <p>Save named versions, compare any two, or restore an earlier one.</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="markdown" aria-labelledby="markdown-title">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="markdown-title">Rich editor. Plain Markdown underneath.</h2>
+            <p class="lead">
+              Switch between rich text and raw Markdown on the same document. Comments and open
+              suggestions stay attached.
+            </p>
+          </div>
+
+          <div class="spread">
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-mermaid-math-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-mermaid-math-light.webp"
+                    width="1060"
+                    height="778"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Mermaid diagram from Route to Queue, Digest and ShiftLog above a typeset equation for on-time coverage."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Mermaid diagrams and math</h3>
+                <p>Render Mermaid flowcharts and KaTeX equations inline, with a one-click toggle to their source.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-markdown-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-markdown-light.webp"
+                    width="1060"
+                    height="430"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Markdown source with the Decision heading and the CriticMarkup suggestion to include each missing route's last check-in."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Raw Markdown and CriticMarkup</h3>
+                <p>
+                  Edit Markdown with CriticMarkup preview on, and export as Markdown, CriticMarkup
+                  or a <code>.zip</code> bundle.
+                </p>
+              </figcaption>
+            </figure>
+          </div>
+
+          <dl class="detail-row">
+            <div>
+              <dt>Slash commands, templates and wiki-links</dt>
+              <dd>
+                Type <code>/</code> for tables, tasks, code blocks, Mermaid and KaTeX. Link notes
+                with <code>[[wiki-links]]</code> and backlinks, start from templates and navigate
+                from the outline rail.
+              </dd>
+            </div>
+            <div>
+              <dt>Git sync (experimental)</dt>
+              <dd>Sync a team's documents with a Git repository in both directions using <code>paraph git-sync</code>.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band paper" id="workspace" aria-labelledby="workspace-title">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="workspace-title">Organize and share.</h2>
+          </div>
+
+          <div class="spread">
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-doc-list-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-doc-list-light.webp"
+                    width="1060"
+                    height="700"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Depot operations and Service planning folders above the queue model tagged design and the launch plan tagged pilot with an outdated approval."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Spaces, folders and status</h3>
+                <p>Group personal and team spaces into nested folders with tags, owners, full-text search and review status.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="plate plate-detail">
+              <div class="detail-stage">
+                <picture>
+                  <source
+                    srcset="/assets/renders/detail-share-link-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/detail-share-link-light.webp"
+                    width="1060"
+                    height="444"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Dispatch review share-link form with Suggest permission, a seven-day expiry, an optional password field and Create link."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Share links</h3>
+                <p>Create links with View, Comment, Suggest or Edit access, an expiry and an optional password.</p>
+              </figcaption>
+            </figure>
+          </div>
+
+          <dl class="detail-row">
+            <div>
+              <dt>Notifications</dt>
+              <dd>In-app inbox, SMTP email and signed webhooks.</dd>
+            </div>
+            <div>
+              <dt>OIDC and link limits</dt>
+              <dd>
+                Sign in with any OpenID Connect provider (with group allowlists and team sync) or a
+                local administrator. Share links also support use limits.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band" id="mobile" aria-labelledby="mobile-title">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="mobile-title">Works on your phone.</h2>
+            <p class="lead">
+              A dedicated phone layout for reading, reviewing tracked changes and replying to threads.
+            </p>
+          </div>
+
+          <div class="phone-gallery">
+            <figure class="phone-plate">
+              <div class="render-media render-phone">
+                <picture>
+                  <source
+                    srcset="/assets/renders/phone-editor-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/phone-editor-light.webp"
+                    width="448"
+                    height="898"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Phone editor showing Priya Nair's suggested addition in a bottom sheet with Reject and Accept buttons."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Review suggestions</h3>
+                <p>Step through tracked changes and accept or reject from the review sheet.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="phone-plate">
+              <div class="render-media render-phone">
+                <picture>
+                  <source
+                    srcset="/assets/renders/phone-comment-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/phone-comment-light.webp"
+                    width="448"
+                    height="898"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Phone comment sheet below Night shift meeting notes showing Maya's @Priya Nair mention, Priya's answer and the reply field."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Comment threads</h3>
+                <p>Read highlighted context, resolve threads and reply with <code>@mentions</code>.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="phone-plate">
+              <div class="render-media render-phone">
+                <picture>
+                  <source
+                    srcset="/assets/renders/phone-list-dark.webp"
+                    media="(prefers-color-scheme: dark)"
+                    type="image/webp"
+                  />
+                  <img
+                    src="/assets/renders/phone-list-light.webp"
+                    width="448"
+                    height="898"
+                    loading="lazy"
+                    decoding="async"
+                    alt="Phone workspace filtered to #pilot showing River Street launch plan and its Outdated approval status."
+                  />
+                </picture>
+              </div>
+              <figcaption class="plate-cap">
+                <h3>Browse and filter</h3>
+                <p>Filter team spaces by tag, status or full-text search to open a document.</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
       </section>
 
       <section class="band ink" id="agents" aria-labelledby="agents-title">
         <div class="wrap">
-          <div class="agents-head">
-            <h2 id="agents-title">Several agents, one document. People approve.</h2>
-            <div class="agents-intro">
-              <p class="lead">
-                Paraph has a built-in MCP server. Connect Claude, Cursor or any MCP client with its
-                own token. Agents read each other's open suggestions and comment threads on the same
-                document. With a Suggest token, the server turns each edit into a tracked suggestion
-                and only a person accepts or rejects it.
-              </p>
-              <p class="more">
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
-                  <span>Read the MCP guide</span>
-                  <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </p>
-            </div>
+          <div class="band-head">
+            <h2 id="agents-title">AI agents can suggest edits too.</h2>
+            <p class="lead">
+              Paraph includes an MCP server. Give Claude, Cursor or any MCP client a Suggest token
+              and its edits arrive as tracked suggestions on the same document, attributed to the
+              agent and its owner. A person approves.
+            </p>
           </div>
 
-          <div class="agents-story" data-agent-flow data-step="6">
-            <div class="flow-bar">
-              <span class="flow-bar-title">MCP calls and the resulting margin thread</span>
-              <div class="flow-controls js-only" role="group" aria-label="Step through the review thread">
-                <button type="button" class="flow-nav" data-flow-prev aria-label="Previous step">Prev</button>
-                <span class="flow-pos" data-flow-pos>6 / 6</span>
-                <button type="button" class="flow-nav" data-flow-next aria-label="Next step">Next</button>
+          <div class="agents-grid">
+            <figure class="plate agents-plate">
+              <div class="render-media render-desktop">
+                <img
+                  src="/assets/renders/agent-cards-dark.webp"
+                  width="2400"
+                  height="1554"
+                  loading="lazy"
+                  decoding="async"
+                  alt="Claude and Cursor margin cards beside the depot RFC showing the people they act for and their proposed changes."
+                />
               </div>
-            </div>
-
-            <div class="flow-log">
-              <ol class="flow-steps" aria-label="Sequence of agent calls and human review">
-                <li class="flow-item a4" data-flow-item="1">
-                  <button type="button" class="flow-step" data-flow-step="1" aria-pressed="false">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Claude · via Maya Ferreira</span>
-                      <code class="flow-fn">doc_read</code>
-                    </span>
-                    <code class="flow-args"><span class="t-k">mode:</span> <span class="t-s">"critic"</span></code>
-                    <span class="flow-desc">Reads the accepted Markdown together with open suggestions and comments.</span>
-                  </button>
-                </li>
-
-                <li class="flow-item a4" data-flow-item="2">
-                  <button type="button" class="flow-step" data-flow-step="2" aria-pressed="false">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Claude · via Maya Ferreira</span>
-                      <code class="flow-fn">doc_patch_section</code>
-                    </span>
-                    <code class="flow-args"><span class="t-k">oldText:</span> <span class="t-s">"every route has reported its overnight"</span></code>
-                    <code class="flow-args"><span class="t-k">newText:</span> <span class="t-s">"the night supervisor confirms the final route"</span></code>
-                    <code class="flow-args"><span class="t-k">mode:</span> <span class="t-s">"suggest"</span></code>
-                  </button>
-                </li>
-
-                <li class="flow-item a4" data-flow-item="3">
-                  <button type="button" class="flow-step" data-flow-step="3" aria-pressed="false">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Claude · via Maya Ferreira</span>
-                      <code class="flow-fn">comment_create</code>
-                    </span>
-                    <code class="flow-args"><span class="t-k">suggestionId:</span> <span class="t-s">"…"</span></code>
-                    <code class="flow-args"><span class="t-k">bodyMd:</span> <span class="t-s">"Dispatch needs one person to call the count final. @Priya Nair, can the night supervisor confirm it at handover?"</span></code>
-                  </button>
-                </li>
-
-                <li class="flow-item a2" data-flow-item="4">
-                  <button type="button" class="flow-step" data-flow-step="4" aria-pressed="false">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Cursor · via Priya Nair</span>
-                      <code class="flow-fn">comment_reply</code>
-                    </span>
-                    <code class="flow-args"><span class="t-k">commentId:</span> <span class="t-s">"…"</span></code>
-                    <code class="flow-args"><span class="t-k">bodyMd:</span> <span class="t-s">"@River Street dispatch confirmed the supervisor records the final count in the handover book."</span></code>
-                  </button>
-                </li>
-
-                <li class="flow-item a2" data-flow-item="5">
-                  <button type="button" class="flow-step" data-flow-step="5" aria-pressed="false">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Cursor · via Priya Nair</span>
-                      <code class="flow-fn">doc_patch_section</code>
-                    </span>
-                    <code class="flow-args"><span class="t-k">oldText:</span> <span class="t-s">"Send exactly one digest per depot."</span></code>
-                    <code class="flow-args"><span class="t-k">newText:</span> <span class="t-s">"Send exactly one digest per depot. Check the dispatch log for a second send after each late arrival."</span></code>
-                    <code class="flow-args"><span class="t-k">mode:</span> <span class="t-s">"suggest"</span>  <span class="t-k">expectedFrontiersHash:</span> <span class="t-s">"…"</span></code>
-                  </button>
-                </li>
-
-                <li class="flow-item a3 is-active" data-flow-item="6">
-                  <button type="button" class="flow-step" data-flow-step="6" aria-pressed="true">
-                    <span class="flow-actor">
-                      <span class="flow-dot" aria-hidden="true"></span>
-                      <span class="flow-who">Priya Nair</span>
-                      <span class="flow-human">in Paraph</span>
-                    </span>
-                    <span class="flow-desc">Accepts Claude's replacement in the editor. The document updates and the prior approval is marked outdated.</span>
-                  </button>
-                </li>
-              </ol>
-              <span class="sr-only" aria-live="polite" data-flow-live></span>
-            </div>
-
-            <div class="flow-margin" role="region" aria-label="Resulting margin cards in Paraph">
-              <div class="flow-margin-head">
-                <span class="flow-doc-name">RFC: One digest per depot</span>
-                <span class="badge badge-review" data-flow-pill>
-                  <svg class="ic" aria-hidden="true"><use href="#i-shield" /></svg>
-                  <span data-flow-pill-label>Approved (outdated · +1 edit)</span>
-                </span>
-              </div>
-
-              <div class="flow-excerpt" data-flow-part="1">
+              <figcaption class="plate-cap">
+                <h3>Several agents, one document</h3>
                 <p>
-                  Hold the morning digest until
-                  <del class="sug-del a4" data-flow-del>every route has reported its overnight</del
-                  ><ins class="sug-ins a4" data-flow-ins>the night supervisor confirms the final route</ins>
-                  count.
+                  Suggestions show the token name and owner, such as "Claude · via Maya Ferreira",
+                  with an agent label.
                 </p>
-              </div>
+              </figcaption>
+            </figure>
 
-              <div class="flow-cards">
-                <article class="m-card suggestion-card a4" data-flow-part="2">
-                  <header class="m-card-head">
-                    <div class="m-author" data-agent-attribution>
-                      <span class="avatar avatar-sm a4 agent-av" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-agent" /></svg
-                      ></span>
-                      <span class="m-author-name" title="Claude · via Maya Ferreira"
-                        >Claude · via Maya Ferreira</span
-                      >
-                      <span class="agent-tag">agent</span>
-                      <span class="m-time">2m ago</span>
-                    </div>
-                    <span class="badge badge-ok flow-accepted-badge" data-flow-accepted>
-                      <svg class="ic" aria-hidden="true"><use href="#i-check" /></svg>
-                      Accepted
-                    </span>
-                    <div class="suggestion-card-actions flow-pending-actions" aria-hidden="true">
-                      <span class="btn btn-icon btn-sm suggestion-accept">
-                        <svg class="ic"><use href="#i-check" /></svg>
-                      </span>
-                      <span class="btn btn-icon btn-sm suggestion-reject">
-                        <svg class="ic"><use href="#i-x" /></svg>
-                      </span>
-                    </div>
-                  </header>
-                  <div class="suggestion-summary">
-                    <strong>Replace:</strong>
-                    <span class="suggestion-diff-delete">"every route has reported its overnight"</span>
-                    <span role="img" aria-label="to">→</span>
-                    <span class="suggestion-diff-insert"
-                      >"the night supervisor confirms the final route"</span
-                    >
-                  </div>
-                  <div class="suggestion-discussion">
-                    <div class="comment-reply" data-agent-attribution data-flow-part="3">
-                      <strong>Claude · via Maya Ferreira</strong> <span class="agent-tag">agent</span>
-                      <p class="comment-body">
-                        Dispatch needs one person to call the count final.
-                        <span class="mention">@Priya Nair</span>, can the night supervisor confirm it at
-                        handover?
-                      </p>
-                    </div>
-                    <div class="comment-reply" data-agent-attribution data-flow-part="4">
-                      <strong>Cursor · via Priya Nair</strong> <span class="agent-tag">agent</span>
-                      <p class="comment-body">
-                        <span class="mention">@River Street dispatch</span> confirmed the supervisor
-                        records the final count in the handover book.
-                      </p>
-                    </div>
-                  </div>
-                </article>
-
-                <article class="m-card suggestion-card a2" data-flow-part="5">
-                  <header class="m-card-head">
-                    <div class="m-author" data-agent-attribution>
-                      <span class="avatar avatar-sm a2 agent-av" aria-hidden="true"
-                        ><svg class="ic"><use href="#i-agent" /></svg
-                      ></span>
-                      <span class="m-author-name" title="Cursor · via Priya Nair"
-                        >Cursor · via Priya Nair</span
-                      >
-                      <span class="agent-tag">agent</span>
-                      <span class="m-time">1m ago</span>
-                    </div>
-                    <div class="suggestion-card-actions" aria-hidden="true">
-                      <span class="btn btn-icon btn-sm suggestion-accept">
-                        <svg class="ic"><use href="#i-check" /></svg>
-                      </span>
-                      <span class="btn btn-icon btn-sm suggestion-reject">
-                        <svg class="ic"><use href="#i-x" /></svg>
-                      </span>
-                    </div>
-                  </header>
-                  <div class="suggestion-summary">
-                    <strong>Add:</strong>
-                    <span class="suggestion-diff-insert"
-                      >"Check the dispatch log for a second send after each late arrival. "</span
-                    >
-                  </div>
-                </article>
-
-                <div class="flow-outcome" data-flow-part="6">
-                  <span class="avatar avatar-sm a3" aria-hidden="true">PN</span>
-                  <p>
-                    <strong>Priya Nair</strong> accepted Claude's replacement in Paraph. A Suggest
-                    token cannot change text directly or accept its own work.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="agents-support">
-            <div class="agents-config">
-              <h3>Connect a client</h3>
-              <p>Use HTTP at <code>/mcp</code>, or the <code>paraph mcp</code> bridge for stdio clients.</p>
+            <div class="agents-setup">
+              <h3>Connect via MCP</h3>
+              <p>Use HTTP at <code>/mcp</code>, or the <code>paraph mcp</code> stdio bridge.</p>
               <div class="codebox" data-codebox>
                 <fieldset class="seg">
                   <legend class="sr-only">MCP transport</legend>
@@ -661,148 +566,18 @@
 	<span class="t-p">}</span>
 <span class="t-p">}</span></code></pre>
               </div>
-              <dl class="agents-facts">
-                <div>
-                  <dt>No overwrites</dt>
-                  <dd>
-                    An agent sends <code>expectedFrontiersHash</code> with an edit. If the document
-                    changed after <code>doc_read</code>, the edit fails.
-                  </dd>
-                </div>
-                <div>
-                  <dt>Your clients run the agents</dt>
-                  <dd>Paraph does not run or schedule agents. Connect Claude, Cursor or any MCP client.</dd>
-                </div>
-              </dl>
-            </div>
-
-            <div class="agents-token">
-              <h3>Scoped tokens</h3>
-              <p>
-                Create a token per agent at <code>/settings/tokens</code> with a <code>Suggest</code>
-                role ceiling and team or document scope.
+              <p class="agents-note">
+                Scoped tokens at <code>/settings/tokens</code> enforce a <code>Suggest</code> role
+                ceiling, and <code>expectedFrontiersHash</code> rejects stale edits.
               </p>
-              <figure class="shot-token-compact">
-                <img
-                  src="/assets/screens/token-form-dark.png"
-                  width="440"
-                  height="491"
-                  loading="lazy"
-                  decoding="async"
-                  alt="The Create token form in Paraph. The name is Claude, the role ceiling is Suggest, the scope is one team, and the team is Platform."
-                />
-              </figure>
+              <p class="more">
+                <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
+                  <span>Read the MCP guide</span>
+                  <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
+                </a>
+              </p>
             </div>
           </div>
-        </div>
-      </section>
-
-      <section class="band" aria-labelledby="review-title">
-        <div class="wrap review">
-          <div class="review-copy">
-            <h2 id="review-title">Suggestions, comments and approvals.</h2>
-            <p class="lead review-lead">
-              Review stays attached to the text. Permissions are checked on the server, and
-              approvals record the exact version that was reviewed.
-            </p>
-            <dl class="ledger">
-              <div>
-                <dt>Suggestions</dt>
-                <dd>
-                  Insertions, deletions and formatting changes show in the text. The server checks each
-                  one, so a reviewer with Suggest access cannot edit directly.
-                </dd>
-              </div>
-              <div>
-                <dt>Comments</dt>
-                <dd>Comment on a selection and reply in a thread. Mention a person or a team.</dd>
-              </div>
-              <div>
-                <dt>Approvals</dt>
-                <dd>
-                  An approval records the version that you approved. If the document changes, Paraph
-                  marks the approval as outdated and shows the diff.
-                </dd>
-              </div>
-              <div>
-                <dt>Versions</dt>
-                <dd>Name a version, compare two versions, or restore one.</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div class="review-specimens">
-            <figure class="specimen">
-              <div class="specimen-frame">
-                <picture>
-                  <source srcset="/assets/screens/comment-dark.png" media="(prefers-color-scheme: dark)" />
-                  <img
-                    src="/assets/screens/comment-light.png"
-                    width="301"
-                    height="210"
-                    loading="lazy"
-                    decoding="async"
-                    alt="A comment thread from the margin. Maya Ferreira quotes &ldquo;Maya and Jonas met&rdquo; and asks @Priya Nair if the night supervisor confirmed it. Priya Nair replies that they checked the cutoff against the handover book on Friday."
-                  />
-                </picture>
-              </div>
-              <figcaption>A comment stays next to the text it discusses.</figcaption>
-            </figure>
-
-            <figure class="specimen">
-              <div class="specimen-frame">
-                <picture>
-                  <source srcset="/assets/screens/approvals-dark.png" media="(prefers-color-scheme: dark)" />
-                  <img
-                    src="/assets/screens/approvals-light.png"
-                    width="352"
-                    height="191"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The Review and approvals panel. The status is Approved, outdated, plus 1 edit, with a Diff since approval button. Priya Nair approved version 2."
-                  />
-                </picture>
-              </div>
-              <figcaption>An edit after the approval marks it outdated and links the diff.</figcaption>
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <section class="band paper" aria-labelledby="markdown-title">
-        <div class="wrap markdown-grid">
-          <div class="markdown-copy">
-            <h2 id="markdown-title">Every document stays Markdown.</h2>
-            <p class="lead">
-              Write in rich text or in raw Markdown. Comments and open suggestions stay in place
-              when you switch.
-            </p>
-            <p>
-              Export Markdown, or CriticMarkup as shown here. Link documents with <code>[[wiki-links]]</code>. Sync a
-              team's documents with a Git repository in both directions. Git sync is experimental.
-            </p>
-          </div>
-          <figure class="source">
-            <div class="source-sheet">
-              <div class="source-bar" aria-hidden="true">
-                <span class="source-file">rfc-one-digest-per-depot.md</span>
-                <span class="source-mode">CriticMarkup</span>
-              </div>
-              <pre tabindex="0" role="region" aria-label="The example RFC as CriticMarkup"><code>Hold the morning digest until <mark class="cm a4">{~~every route has reported its overnight~&gt;the night supervisor confirms the final route~~}</mark> count. Today a late route triggers a second dispatch and riders receive two messages.
-
-<span class="cm-h">## Decision</span>
-
-Collect counts in one queue per depot. Close the window at 06:10 local time. Record missing routes <mark class="cm a3">{++and their last check-in ++}</mark>in the digest footer so dispatch can call the depot before the first shift.
-
-<span class="cm-h">## Acceptance</span>
-
-Replay Tuesday's six late arrivals against the <span class="cm-w">[[queue-model]]</span>. Send exactly one digest per depot. <mark class="cm a2">{++Check the dispatch log for a second send after each late arrival. ++}</mark>Priya will compare the replay with the <span class="cm-w">[[field-notes]]</span> before we schedule the <span class="cm-w">[[launch-plan]]</span>.</code></pre>
-            </div>
-            <figcaption>
-              The example RFC with its three open suggestions, as CriticMarkup. The comment thread is
-              left out.
-            </figcaption>
-          </figure>
         </div>
       </section>
 
@@ -812,8 +587,7 @@ Replay Tuesday's six late arrivals against the <span class="cm-w">[[queue-model]
             <div class="host-copy">
               <h2 id="host-title">Run it on your own server.</h2>
               <p class="lead">
-                Paraph is one binary with the web app inside. It stores data in SQLite or
-                PostgreSQL. Put a TLS reverse proxy in front of it.
+                One binary with the web app embedded. Stores data in SQLite or PostgreSQL.
               </p>
               <p class="more">
                 <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">
@@ -847,22 +621,22 @@ chmod 600 deploy/.env
 docker compose --env-file deploy/.env \
   -f deploy/docker-compose.sqlite.yml up -d</code></pre>
                 <p>
-                  Paraph listens on <code>127.0.0.1:8080</code>.
+                  Listens on <code>127.0.0.1:8080</code>.
                   <a href="https://github.com/mr-karan/paraph/blob/main/deploy/Caddyfile"
                     ><code>deploy/Caddyfile</code></a
                   >
-                  works as the reverse proxy without changes.
+                  handles TLS as a reverse proxy.
                 </p>
               </div>
               <div class="panel panel-b">
                 <pre tabindex="0" role="region" aria-label="Binary install commands"><code>sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf paraph-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf paraph-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
 sudo install -m 0755 paraph /usr/local/bin/paraph
 paraph serve --config /etc/paraph/config.toml</code></pre>
                 <p>
-                  Download the tarball and <code>SHA256SUMS</code> from the
-                  <a href="https://github.com/mr-karan/paraph/releases/latest">releases page</a>. The guide
-                  has the config file and the systemd unit.
+                  Download from the
+                  <a href="https://github.com/mr-karan/paraph/releases/latest">releases page</a>.
+                  Config and systemd unit are in the self-hosting guide.
                 </p>
               </div>
             </div>
@@ -875,7 +649,7 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
             </div>
             <div>
               <dt>Release</dt>
-              <dd>v0.2.0 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
+              <dd>v0.1.0 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
             </div>
             <div>
               <dt>Image</dt>
@@ -887,7 +661,7 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
             </div>
             <div>
               <dt>Sign-in</dt>
-              <dd>OIDC or a local administrator</dd>
+              <dd>OIDC or local administrator</dd>
             </div>
             <div>
               <dt>Operations</dt>
@@ -900,10 +674,8 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
       <section class="band paper close" id="docs" aria-labelledby="close-title">
         <div class="wrap close-grid">
           <div class="close-copy">
-            <h2 id="close-title">Review a document in the demo.</h2>
-            <p class="lead">
-              The demo signs you in as a guest with one click. It resets every hour.
-            </p>
+            <h2 id="close-title">Try Paraph in the demo.</h2>
+            <p class="lead">Guest sign-in in one click. Resets every hour.</p>
             <div class="actions">
               <a class="button primary" href="https://demo.paraph.page">
                 <span>Try the demo</span>
@@ -924,14 +696,14 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
               <li>
                 <a href="https://github.com/mr-karan/paraph/blob/main/docs/authentication.md">
                   <span class="doc-name">Authentication</span>
-                  <span class="doc-desc">OIDC, the local administrator and share links</span>
+                  <span class="doc-desc">OIDC, local administrator and share links</span>
                   <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
                 </a>
               </li>
               <li>
                 <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
                   <span class="doc-name">MCP and AI agents</span>
-                  <span class="doc-desc">Endpoints, scoped tokens and the tool list</span>
+                  <span class="doc-desc">Endpoints, scoped tokens and tools</span>
                   <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
                 </a>
               </li>
