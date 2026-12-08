@@ -30,6 +30,7 @@ struct Asset {
 struct Assets {
     files: HashMap<String, Asset>,
     document_index: Option<Asset>,
+    session_document_index: Option<Asset>,
 }
 
 static ASSETS: OnceLock<Assets> = OnceLock::new();
@@ -90,22 +91,27 @@ impl Asset {
 
 pub(super) fn initialize() {
     ASSETS.get_or_init(|| {
-        let files: HashMap<_, _> = WebAssets::iter()
+        let mut files: HashMap<_, _> = WebAssets::iter()
             .map(|path| {
                 let asset = Asset::load(&path);
                 (path.into_owned(), asset)
             })
             .collect();
-        let document_index = files.get("index.html").map(|asset| {
-            let index = std::str::from_utf8(&asset.identity.bytes)
-                .expect("embedded index must be UTF-8")
-                .replacen("</head>", "<meta name=\"paraph-session-auth\"></head>", 1);
-            let etag = format!("\"{:x}\"", Sha256::digest(index.as_bytes()));
-            Asset::from_bytes("index.html", index.into(), etag.parse().unwrap())
-        });
+        let document_index = files.remove("document.html");
+        let session_document_index = document_index
+            .as_ref()
+            .or_else(|| files.get("index.html"))
+            .map(|asset| {
+                let index = std::str::from_utf8(&asset.identity.bytes)
+                    .expect("embedded index must be UTF-8")
+                    .replacen("</head>", "<meta name=\"paraph-session-auth\"></head>", 1);
+                let etag = format!("\"{:x}\"", Sha256::digest(index.as_bytes()));
+                Asset::from_bytes("document.html", index.into(), etag.parse().unwrap())
+            });
         Assets {
             files,
             document_index,
+            session_document_index,
         }
     });
 }
@@ -160,8 +166,13 @@ pub(super) async fn serve(
         let last = path.rsplit('/').next().unwrap_or(path);
         if last.contains('.') {
             None
-        } else if path.starts_with("d/") && !state.config.auth.dev_open_access {
-            assets.document_index.as_ref()
+        } else if path.starts_with("d/") {
+            let index = if state.config.auth.dev_open_access {
+                &assets.document_index
+            } else {
+                &assets.session_document_index
+            };
+            index.as_ref().or_else(|| assets.files.get("index.html"))
         } else {
             assets.files.get("index.html")
         }
