@@ -1,4 +1,5 @@
-use argon2::password_hash::Encoding;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine;
 use paraph_core::Role;
 use serde::{Deserialize, Serialize};
 
@@ -38,14 +39,13 @@ impl InitialSync {
         if value.len() > MAX_UPGRADE_STEP1_BYTES / 3 * 4 {
             return None;
         }
-        let mut buffer = [0; MAX_UPGRADE_STEP1_BYTES];
-        let frame = Encoding::B64.decode(value, &mut buffer).ok()?;
+        let frame = STANDARD_NO_PAD.decode(value).ok()?;
         let InboundWireFrame::SyncStep1 {
             snapshot_epoch,
             restore_epoch,
             has_unpushed_local_ops,
             vv_bytes,
-        } = decode_inbound_frame(frame).ok()?
+        } = decode_inbound_frame(&frame).ok()?
         else {
             return None;
         };
@@ -284,6 +284,46 @@ fn read_u64_be(slice: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_offer_accepts_only_unpadded_step1_within_the_cap() {
+        assert!(matches!(
+            InitialSync::from_query(""),
+            Some(InitialSync::Fresh)
+        ));
+
+        let step1 = encode_sync_step1(7, 3, true, &[1, 2, 3, 4]);
+        let Some(InitialSync::Resume {
+            snapshot_epoch,
+            restore_epoch,
+            has_unpushed_local_ops,
+            vv_bytes,
+        }) = InitialSync::from_query(&STANDARD_NO_PAD.encode(&step1))
+        else {
+            panic!("a valid offer resumes");
+        };
+        assert_eq!(
+            (
+                snapshot_epoch,
+                restore_epoch,
+                has_unpushed_local_ops,
+                vv_bytes
+            ),
+            (7, 3, true, vec![1, 2, 3, 4])
+        );
+
+        let padded = format!("{}=", STANDARD_NO_PAD.encode(&step1));
+        let oversized = encode_sync_step1(0, 0, false, &[0; MAX_UPGRADE_STEP1_BYTES]);
+        for value in [
+            "!!!".to_owned(),
+            padded,
+            STANDARD_NO_PAD.encode(encode_sync_update(1, &[2])),
+            STANDARD_NO_PAD.encode(&step1[..1]),
+            STANDARD_NO_PAD.encode(oversized),
+        ] {
+            assert!(InitialSync::from_query(&value).is_none(), "{value}");
+        }
+    }
 
     #[test]
     fn roundtrip_sync_and_ephemeral_frames() {

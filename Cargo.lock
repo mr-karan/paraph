@@ -2270,6 +2270,7 @@ version = "0.2.1"
 dependencies = [
  "argon2",
  "axum",
+ "base64 0.22.1",
  "clap",
  "loro",
  "openidconnect",

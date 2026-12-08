@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use argon2::password_hash::Encoding;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine;
 use loro::awareness::EphemeralStore;
 use loro::{
     Container, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroList, LoroMap, LoroText,
@@ -262,10 +263,7 @@ async fn open_with_sync_offer(
     addr: SocketAddr,
     step1: Option<&[u8]>,
 ) -> (RawWsClient, AuthStatusPayload, VersionVector, Vec<u8>) {
-    let mut buffer = [0; 1024];
-    let encoded = step1.map_or("", |frame| {
-        Encoding::B64.encode(frame, &mut buffer).unwrap()
-    });
+    let encoded = step1.map_or(String::new(), |frame| STANDARD_NO_PAD.encode(frame));
     let query = encoded.replace('+', "%2B").replace('/', "%2F");
     let mut ws =
         RawWsClient::connect(addr, &format!("/api/v1/docs/test-doc/ws?sync={query}")).await;
