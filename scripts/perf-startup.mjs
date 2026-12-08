@@ -121,8 +121,14 @@ async function measure(session, url, key, cold) {
   const onEvent = (msg) => {
     if (process.env.DEBUG_WS && msg.method && msg.method.startsWith("Network.webSocket")) console.error("WS", msg.method, JSON.stringify(msg.params).slice(0, 300));
     if (msg.method === "Network.requestWillBeSent" || msg.method === "Network.webSocketCreated") requests += 1;
-    if (msg.method === "Network.responseReceived" && msg.params.response.status >= 400) failed += 1;
-    if (msg.method === "Network.loadingFailed" && !msg.params.canceled) failed += 1;
+    if (msg.method === "Network.responseReceived" && msg.params.response.status >= 400) {
+      failed += 1;
+      if (process.env.DEBUG_FAIL) console.error("FAIL", url, msg.params.response.status, msg.params.response.url);
+    }
+    if (msg.method === "Network.loadingFailed" && !msg.params.canceled) {
+      failed += 1;
+      if (process.env.DEBUG_FAIL) console.error("FAIL", url, msg.params.errorText, msg.params.type, msg.params.requestId);
+    }
   };
   session.eventListeners.push(onEvent);
   await session.navigate(url);
