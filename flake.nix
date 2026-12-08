@@ -35,6 +35,7 @@
               sqlite
               postgresql
               zstd
+              caddy
               pkg-config
             ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               chromium

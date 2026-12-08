@@ -3,7 +3,6 @@
 # so warmup and machine drift favour neither, then print each side's medians.
 #   scripts/perf-ab.sh <binary-A> <binary-B> [rounds] [runs-per-round]
 set -euo pipefail
-export CADDY=${CADDY:-/nix/store/if5p5vj18bgy2bmg0f957cxp85a35ill-caddy-2.11.9/bin/caddy}
 A=$1 B=$2 ROUNDS=${3:-2} RUNS=${4:-4}
 DIR=$(cd "$(dirname "$0")" && pwd)
 OUT=$(mktemp -d)
@@ -13,6 +12,7 @@ for r in $(seq 1 "$ROUNDS"); do
     bun "$DIR/perf-startup.mjs" --bin "$bin" --runs "$RUNS" ${CASES:+--cases "$CASES"} 2>/dev/null | grep '"case"' | sed "s/^/$side /" >> "$OUT/samples"
   done
 done
+[ -s "$OUT/samples" ] || { echo "no samples; run perf-startup.mjs directly to see its error" >&2; exit 1; }
 python3 - "$OUT/samples" <<'PY'
 import json, sys, statistics as st
 rows = {}
