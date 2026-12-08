@@ -1473,13 +1473,67 @@ export interface CollabClientCallbacks {
   onEpochConflict?: (conflict: EpochConflict) => void;
 }
 
-export interface ConnectSessionOptions {
-  docId: string;
+type DevSocketIdentity = {
+  name: string;
+  role: DocRole;
+  colorIndex: number;
+};
+
+interface DocumentSocketHandlers {
+  open: () => void;
+  message: (event: MessageEvent) => void;
+  close: (event: CloseEvent) => void;
+}
+
+function documentSocketUrl(slug: string, devIdentity?: DevSocketIdentity): string {
+  const path = `/api/v1/docs/${encodeURIComponent(slug)}/ws`;
+  if (!devIdentity) return resolveWsUrl(path);
+  const params = new URLSearchParams({
+    name: devIdentity.name,
+    role: devIdentity.role,
+    color: String(devIdentity.colorIndex),
+  });
+  return resolveWsUrl(`${path}?${params.toString()}`);
+}
+
+export function openDocumentSocket(slug: string, devIdentity?: DevSocketIdentity) {
+  const socket = openSocket(documentSocketUrl(slug, devIdentity));
+  let handlers: DocumentSocketHandlers | null = null;
+  let pending: ((handlers: DocumentSocketHandlers) => void)[] | null = [];
+
+  function dispatch(deliver: (handlers: DocumentSocketHandlers) => void): void {
+    if (handlers) deliver(handlers);
+    else pending?.push(deliver);
+  }
+
+  socket.addEventListener("open", () => dispatch((next) => next.open()));
+  socket.addEventListener("message", (event) => dispatch((next) => next.message(event)));
+  socket.addEventListener("close", (event) => dispatch((next) => next.close(event)));
+
+  return {
+    socket,
+    attach(next: DocumentSocketHandlers): void {
+      const queued = pending;
+      pending = null;
+      handlers = next;
+      for (const deliver of queued ?? []) deliver(next);
+    },
+    cancel(): void {
+      if (!pending) return;
+      pending = null;
+      socket.close(1000, "session not mounted");
+    },
+  };
+}
+
+interface ConnectSessionOptions {
+  slug: string;
+  documentId: string | null;
   name: string;
   role: DocRole;
   colorIndex: number;
   mode: EditorInteractionMode;
-  devOpenAccess?: boolean;
+  devIdentity?: DevSocketIdentity;
   initialSnapshot?: Uint8Array;
   initialSnapshotEpoch?: number;
   initialRestoreEpoch?: number;
@@ -1819,7 +1873,11 @@ export class DocCollabClient {
     }
 
     this.emitPeersList();
-    this.connectWebSocket();
+  }
+
+  setDocumentId(id: string): void {
+    this.options.documentId = id;
+    if (this.idbDirty) this.schedulePersistOfflineState();
   }
 
   isHydrated(): boolean {
@@ -1835,7 +1893,7 @@ export class DocCollabClient {
   }
 
   getWsUrl(): string {
-    return this.buildWsUrl();
+    return documentSocketUrl(this.options.slug, this.options.devIdentity);
   }
 
   exportSnapshot(): Uint8Array {
@@ -1979,25 +2037,12 @@ export class DocCollabClient {
     return true;
   }
 
-  private offlineStorageKey(identity: string): string {
+  private offlineStorageKey(documentId: string, identity: string): string {
     const scope = this.offlineScope ? `${encodeURIComponent(this.offlineScope)}:` : "";
-    return `paraph:doc:${scope}${this.options.docId}:${identity}`;
+    return `paraph:doc:${scope}${documentId}:${identity}`;
   }
 
-  private buildWsUrl(): string {
-    const encodedDoc = encodeURIComponent(this.options.docId);
-    if (this.options.devOpenAccess) {
-      const params = new URLSearchParams({
-        name: this.options.name,
-        role: this.options.role,
-        color: String(this.options.colorIndex),
-      });
-      return resolveWsUrl(`/api/v1/docs/${encodedDoc}/ws?${params.toString()}`);
-    }
-    return resolveWsUrl(`/api/v1/docs/${encodedDoc}/ws`);
-  }
-
-  private connectWebSocket(): void {
+  connectWebSocket(pending?: ReturnType<typeof openDocumentSocket>): void {
     if (
       this.destroyed ||
       this.simulateOffline ||
@@ -2012,16 +2057,18 @@ export class DocCollabClient {
       this.reconnectAttempt > 0 ? "reconnecting" : "connecting",
     );
 
-    const socket = openSocket(this.buildWsUrl());
+    const connection = pending ?? openDocumentSocket(this.options.slug, this.options.devIdentity);
+    const { socket } = connection;
     this.ws = socket;
     this.awaitingSync = true;
     this.serverSyncVersion = null;
 
-    socket.addEventListener("open", () => {
+    const onOpen = (): void => {
       if (this.ws !== socket || this.destroyed || this.simulateOffline) {
         socket.close(1000, "superseded");
         return;
       }
+      if (socket.readyState !== WebSocket.OPEN) return;
       this.reconnectAttempt = 0;
       const version = this.doc.oplogVersion();
       const vvBytes = version.encode();
@@ -2034,9 +2081,9 @@ export class DocCollabClient {
           vvBytes,
         ),
       );
-    });
+    };
 
-    socket.addEventListener("message", (ev) => {
+    const onMessage = (ev: MessageEvent): void => {
       if (this.ws !== socket || this.destroyed) {
         return;
       }
@@ -2044,9 +2091,9 @@ export class DocCollabClient {
         return;
       }
       this.handleBinaryFrame(new Uint8Array(ev.data));
-    });
+    };
 
-    socket.addEventListener("close", (ev) => {
+    const onClose = (ev: CloseEvent): void => {
       if (this.ws !== socket) {
         return;
       }
@@ -2099,11 +2146,8 @@ export class DocCollabClient {
       }
       this.options.callbacks.onStatusChange("reconnecting");
       this.scheduleReconnect();
-    });
-
-    socket.addEventListener("error", () => {
-      // Handled uniformly by the subsequent close event.
-    });
+    };
+    connection.attach({ open: onOpen, message: onMessage, close: onClose });
   }
 
   private handleBinaryFrame(bytes: Uint8Array): void {
@@ -2355,7 +2399,9 @@ export class DocCollabClient {
     this.offlinePersistenceSuppressed = true;
     const identity = this.actorKey || this.options.name;
     try {
-      await clearOfflineDocState(this.offlineStorageKey(identity));
+      if (this.options.documentId) {
+        await clearOfflineDocState(this.offlineStorageKey(this.options.documentId, identity));
+      }
     } catch (err) {
       console.warn("Unable to clear offline document cache:", err);
     }
@@ -2485,7 +2531,8 @@ export class DocCollabClient {
       clearTimeout(this.idbPersistTimer);
       this.idbPersistTimer = null;
     }
-    if (!this.idbDirty || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
+    const documentId = this.options.documentId;
+    if (!documentId || !this.idbDirty || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
       if (closeDbAfter) {
         const pendingDb = this.idbPromise;
         this.idbPromise = null;
@@ -2499,7 +2546,7 @@ export class DocCollabClient {
     }
     this.idbDirty = false;
     const identitySegment = this.actorKey || this.options.name;
-    const key = this.offlineStorageKey(identitySegment);
+    const key = this.offlineStorageKey(documentId, identitySegment);
     let snap: Uint8Array;
     try {
       snap = this.doc.exportSnapshot();

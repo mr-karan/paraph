@@ -28,6 +28,7 @@ import {
   type EpochConflict,
   type MarkdownDiffStats,
   getDoc,
+  openDocumentSocket,
 } from "../api/client";
 import {
   applySuggestFormatOnSelection,
@@ -244,6 +245,7 @@ const imageUpload = {
   onError: (error: unknown) => showOperationError("Could not insert image", error),
 };
 let collabClient: DocCollabClient | null = null;
+let pendingSocket: ReturnType<typeof openDocumentSocket> | undefined;
 let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
 let metadataInFlightToken: number | null = null;
@@ -322,6 +324,7 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
       return;
     }
     session.applyDocRecord(record);
+    collabClient?.setDocumentId(record.id);
     document.title = `${record.title} · Paraph`;
     if (record.trashedAt !== null) {
       collabClient?.markDocTrashed();
@@ -353,11 +356,13 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
   }
 }
 
-async function mountDocumentSession(resetSeed?: {
+interface ResetSeed {
   snapshotBytes: Uint8Array;
   snapshotEpoch: number;
   restoreEpoch: number;
-}): Promise<void> {
+}
+
+async function mountDocumentSession(resetSeed?: ResetSeed): Promise<void> {
   teardownSession(!resetSeed);
   const seq = ++mountSequence;
   shareDialogOpen.value = false;
@@ -370,19 +375,39 @@ async function mountDocumentSession(resetSeed?: {
   const token = ++metadataRequestToken;
   session.resetDocMetadata(slug);
   document.title = `${slug} · Paraph`;
+  session.connectionStatus = "connecting";
   session.isHydrated = false;
+  session.role = "view";
+  session.mode = "viewing";
   session.wasmReady = false;
   session.simulateOffline = false;
   session.syncError = null;
 
+  const sessionAuth = auth.loaded
+    ? !auth.devOpenAccess
+    : document.querySelector('meta[name="paraph-session-auth"]') !== null;
+  const socket = sessionAuth ? openDocumentSocket(slug) : undefined;
+  pendingSocket = socket;
+  try {
+    await bindDocumentSession({ seq, slug, token, socket, resetSeed });
+  } finally {
+    socket?.cancel();
+    if (pendingSocket === socket) pendingSocket = undefined;
+  }
+}
+
+async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
+  seq: number;
+  slug: string;
+  token: number;
+  socket: ReturnType<typeof openDocumentSocket> | undefined;
+  resetSeed: ResetSeed | undefined;
+}): Promise<void> {
   const wasm = ensureParaphCoreWasm().then(
     (): { ready: true } => ({ ready: true }),
     (error: unknown): { ready: false; error: unknown } => ({ ready: false, error }),
   );
-  // In development, the WebSocket can create the document before metadata is available.
-  const metadata = !auth.loaded && document.querySelector('meta[name="paraph-session-auth"]')
-    ? getDoc(slug)
-    : null;
+  const metadata = socket ? getDoc(slug) : null;
   void metadata?.catch(() => undefined);
 
   if (!auth.loaded) {
@@ -397,9 +422,9 @@ async function mountDocumentSession(resetSeed?: {
   }
 
   let userName: string;
-  let userRole: DocRole;
+  let userRole: DocRole = "view";
   let userColor: number;
-  let initialMode: EditorInteractionMode;
+  let initialMode: EditorInteractionMode = "viewing";
   const devOpenAccess = auth.devOpenAccess;
 
   if (devOpenAccess) {
@@ -408,9 +433,7 @@ async function mountDocumentSession(resetSeed?: {
       typeof rawName === "string" && rawName.trim().length > 0
         ? rawName.trim()
         : "Alice";
-    userRole = parseRole(route.query["role"]);
     userColor = parseColorIndex(route.query["color"], userName);
-    initialMode = defaultModeForRole(userRole);
   } else {
     try {
       const record = await (metadata ?? getDoc(slug));
@@ -487,13 +510,17 @@ async function mountDocumentSession(resetSeed?: {
   session.colorIndex = userColor;
   session.mode = initialMode;
 
+  let awaitingDevRole = devOpenAccess;
   const client = new DocCollabClient({
-    docId: slug,
+    slug,
+    documentId: session.docUuid || null,
     name: userName,
     role: userRole,
     colorIndex: userColor,
     mode: initialMode,
-    devOpenAccess,
+    devIdentity: devOpenAccess
+      ? { name: userName, role: parseRole(route.query["role"]), colorIndex: userColor }
+      : undefined,
     initialSnapshot: resetSeed?.snapshotBytes,
     initialSnapshotEpoch: resetSeed?.snapshotEpoch,
     initialRestoreEpoch: resetSeed?.restoreEpoch,
@@ -527,7 +554,10 @@ async function mountDocumentSession(resetSeed?: {
           session.colorIndex = authMsg.colorIndex;
         }
 
-        const clampedMode = clampModeForRole(session.mode, authMsg.role);
+        const clampedMode = awaitingDevRole
+          ? defaultModeForRole(authMsg.role)
+          : clampModeForRole(session.mode, authMsg.role);
+        awaitingDevRole = false;
         if (clampedMode !== session.mode) {
           session.mode = clampedMode;
           collabClient?.setMode(clampedMode);
@@ -584,6 +614,7 @@ async function mountDocumentSession(resetSeed?: {
       onDocEvent: (event) => {
         if (event.type === "doc.updated") {
           session.applyDocRecord(event.data);
+          collabClient?.setDocumentId(event.data.id);
           document.title = `${event.data.title} · Paraph`;
           syncEditorEditable();
         } else if (event.type === "doc.trashed") {
@@ -765,9 +796,12 @@ async function mountDocumentSession(resetSeed?: {
     withdrawOwnSuggestion: (sugId: string) =>
       isSessionLocked() ? false : client.withdrawOwnSuggestion(sugId),
   };
+  client.connectWebSocket(devOpenAccess ? undefined : socket);
 }
 
 function teardownSession(saveSource = true): void {
+  pendingSocket?.cancel();
+  pendingSocket = undefined;
   clearTimeout(approvalRefreshTimer);
   blockedDeepLinks.clear();
   versions.reset();
