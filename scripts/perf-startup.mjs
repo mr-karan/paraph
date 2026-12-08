@@ -14,11 +14,12 @@
 // plus request and error counts so a "faster" run that skipped work shows up.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { launchChromiumBrowser, scratchDir } from "./verify-milestone-3.mjs";
+import tls from "node:tls";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -33,6 +34,12 @@ const CONNECT_MS = Number(arg("connect-ms", "40"));
 const RUNS = Number(arg("runs", "7"));
 const CASES = arg("cases", "doc-warm,home-warm,doc-cold").split(",");
 const WATERFALL = process.argv.includes("--waterfall");
+// By default the browser talks HTTP/2 over TLS to a local Caddy, the stand-in for a
+// nearby CDN edge, and Caddy reaches the server through the latency proxy over pooled
+// HTTP/1.1, the stand-in for the long haul to the origin. --http1 skips Caddy, which
+// leaves the browser's six-connections-per-host limit in the path.
+const HTTP1 = process.argv.includes("--http1");
+const CADDY = arg("caddy", process.env.CADDY || "caddy");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function freePort() {
@@ -112,11 +119,11 @@ async function measure(session, url, key, cold) {
   let requests = 0;
   let failed = 0;
   const onEvent = (msg) => {
+    if (process.env.DEBUG_WS && msg.method && msg.method.startsWith("Network.webSocket")) console.error("WS", msg.method, JSON.stringify(msg.params).slice(0, 300));
     if (msg.method === "Network.requestWillBeSent" || msg.method === "Network.webSocketCreated") requests += 1;
     if (msg.method === "Network.responseReceived" && msg.params.response.status >= 400) failed += 1;
     if (msg.method === "Network.loadingFailed" && !msg.params.canceled) failed += 1;
   };
-  session.eventListeners = session.eventListeners || [];
   session.eventListeners.push(onEvent);
   await session.navigate(url);
   let t;
@@ -126,27 +133,119 @@ async function measure(session, url, key, cold) {
   }
   session.eventListeners.pop();
   if (WATERFALL) {
-    const rows = await session.evaluate(`JSON.stringify(performance.getEntriesByType("resource").map((e) => [Math.round(e.startTime), Math.round(e.responseEnd), e.initiatorType, e.name.replace(location.origin, "")]))`);
+    const rows = await session.evaluate(`JSON.stringify(performance.getEntriesByType("resource").map((e) => [Math.round(e.startTime), Math.round(e.responseEnd), e.initiatorType, e.name.replace(location.origin, ""), e.transferSize]))`);
     console.error(`waterfall ${url} live=${t === undefined ? null : Math.round(t)}`);
-    for (const [s0, e0, kind, name] of JSON.parse(rows)) console.error(`  ${String(s0).padStart(5)} -> ${String(e0).padStart(5)}  ${kind.padEnd(14)} ${name}`);
+    for (const [s0, e0, kind, name, bytes] of JSON.parse(rows)) console.error(`  ${String(s0).padStart(5)} -> ${String(e0).padStart(5)}  ${kind.padEnd(14)} ${String(bytes).padStart(8)}B ${name}`);
   }
   return { ms: t === undefined ? null : Math.round(t), requests, failed };
+}
+
+async function startEdge(edgePort, upstreamPort, dir) {
+  const config = join(dir, "Caddyfile");
+  writeFileSync(config, `{
+  admin off
+  auto_https disable_redirects
+  skip_install_trust
+  storage file_system ${dir}/caddy
+}
+https://127.0.0.1:${edgePort} {
+  tls internal
+  reverse_proxy 127.0.0.1:${upstreamPort}
+}
+`);
+  const proc = spawn(CADDY, ["run", "--config", config, "--adapter", "caddyfile"], {
+    env: { ...process.env, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir, HOME: dir },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let log = "";
+  proc.stderr.on("data", (c) => { log += c; });
+  for (let i = 0; i < 100; i++) {
+    if (await new Promise((res) => { const s = net.connect(edgePort, "127.0.0.1", () => { s.end(); res(true); }); s.on("error", () => res(false)); })) return proc;
+    await sleep(100);
+  }
+  throw new Error("caddy did not start: " + log.slice(-500));
+}
+
+// The SHA-256 of the edge certificate's public key, so Chrome can trust it with
+// --ignore-certificate-errors-spki-list. Unlike ignoring errors, a trusted
+// certificate keeps Chrome's HTTP cache working, which the warm cases depend on.
+function edgeKeyPin(port) {
+  return new Promise((res, rej) => {
+    const sock = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => {
+      const spki = sock.getPeerX509Certificate().publicKey.export({ type: "spki", format: "der" });
+      sock.end();
+      res(createHash("sha256").update(spki).digest("base64"));
+    });
+    sock.on("error", rej);
+  });
+}
+
+// A small CDP client for one page target, enough for navigate, evaluate and events.
+async function launchBrowser(profileDir, extraArgs) {
+  const proc = spawn(process.env.CHROMIUM || "chromium", [
+    "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+    "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-dev-shm-usage",
+    "--window-size=1440,900", "--remote-debugging-port=0", `--user-data-dir=${profileDir}`, ...extraArgs, "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  const browserWs = await new Promise((res, rej) => {
+    proc.stderr.on("data", (c) => {
+      stderr += c;
+      const m = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) res(m[1]);
+    });
+    proc.on("exit", () => rej(new Error("chromium exited: " + stderr.slice(-400))));
+  });
+  const devtools = new URL(browserWs);
+  let target;
+  for (let i = 0; i < 50 && !target; i++) {
+    const list = await (await fetch(`http://${devtools.host}/json/list`)).json();
+    target = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+    if (!target) await sleep(100);
+  }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let nextId = 1;
+  const pending = new Map();
+  const session = {
+    ws,
+    eventListeners: [],
+    send(method, params = {}) {
+      const id = nextId++;
+      ws.send(JSON.stringify({ id, method, params }));
+      return new Promise((res, rej) => pending.set(id, { res, rej }));
+    },
+    navigate(url) { return session.send("Page.navigate", { url }); },
+    async evaluate(expression) {
+      const r = await session.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
+      return r.result?.value;
+    },
+  };
+  ws.addEventListener("message", (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { res, rej } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? rej(new Error(msg.error.message)) : res(msg.result);
+    } else if (msg.method) for (const fn of session.eventListeners) fn(msg);
+  });
+  return { session, shutdown: async () => { ws.close(); proc.kill("SIGTERM"); } };
 }
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 
 const serverPort = await freePort();
 const proxyPort = await freePort();
-const { proc, dataDir } = await startServer(serverPort, `http://127.0.0.1:${proxyPort}`);
+const edgePort = await freePort();
+const base = HTTP1 ? `http://127.0.0.1:${proxyPort}` : `https://127.0.0.1:${edgePort}`;
+const { proc, dataDir } = await startServer(serverPort, base);
 const proxy = await startLatencyProxy(proxyPort, serverPort, RTT);
-const base = `http://127.0.0.1:${proxyPort}`;
-const browser = await launchChromiumBrowser("perf", join(scratchDir, `perf-${Date.now()}`));
+const edge = HTTP1 ? null : await startEdge(edgePort, proxyPort, dataDir);
+const pin = HTTP1 ? null : await edgeKeyPin(edgePort);
+const browser = await launchBrowser(join(dataDir, "chrome"), pin ? [`--ignore-certificate-errors-spki-list=${pin}`] : []);
 const session = browser.session;
-// Fan CDP events out to the per-measurement listeners above.
-session.ws.addEventListener("message", (ev) => {
-  const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
-  if (msg.method) for (const fn of session.eventListeners || []) fn(msg);
-});
+await session.send("Page.enable");
 await session.send("Network.enable");
 await session.send("Page.addScriptToEvaluateOnNewDocument", { source: PROBE });
 
@@ -178,6 +277,7 @@ try {
 } finally {
   await browser.shutdown();
   proxy.close();
+  edge?.kill("SIGTERM");
   proc.kill("SIGTERM");
   rmSync(dataDir, { recursive: true, force: true });
 }
@@ -187,5 +287,5 @@ for (const [c, rs] of Object.entries(results)) {
   const ms = rs.map((r) => r.ms).filter((x) => x !== null);
   summary[c] = { median_ms: median(ms), min_ms: Math.min(...ms), max_ms: Math.max(...ms), samples: ms.length, requests_median: median(rs.map((r) => r.requests)), failed: rs.reduce((a, r) => a + r.failed, 0) };
 }
-console.log(JSON.stringify({ summary, rtt: RTT, connect_ms: CONNECT_MS, runs: RUNS, errors, bin: BIN }));
+console.log(JSON.stringify({ summary, rtt: RTT, connect_ms: CONNECT_MS, edge: HTTP1 ? "none" : "h2", runs: RUNS, errors, bin: BIN }));
 process.exit(errors ? 1 : 0);
