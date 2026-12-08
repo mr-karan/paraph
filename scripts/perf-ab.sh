@@ -10,7 +10,7 @@ OUT=$(mktemp -d)
 for r in $(seq 1 "$ROUNDS"); do
   for side in A B; do
     bin=$A; [ "$side" = B ] && bin=$B
-    bun "$DIR/perf-startup.mjs" --bin "$bin" --runs "$RUNS" 2>/dev/null | grep '"case"' | sed "s/^/$side /" >> "$OUT/samples"
+    bun "$DIR/perf-startup.mjs" --bin "$bin" --runs "$RUNS" ${CASES:+--cases "$CASES"} 2>/dev/null | grep '"case"' | sed "s/^/$side /" >> "$OUT/samples"
   done
 done
 python3 - "$OUT/samples" <<'PY'
