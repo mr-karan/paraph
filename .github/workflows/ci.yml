@@ -50,6 +50,7 @@ jobs:
           cargo install --locked --root "$RUNNER_TEMP/paraph-tools" --version '=0.2.129' wasm-bindgen-cli
           bash deploy/install-binaryen.sh "$RUNNER_TEMP/paraph-tools/bin"
           echo "$RUNNER_TEMP/paraph-tools/bin" >> "$GITHUB_PATH"
+      - run: scripts/check-version.sh
       - run: cargo fmt --all -- --check
       - run: bun install --frozen-lockfile
       - run: just web-typecheck
