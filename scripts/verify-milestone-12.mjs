@@ -385,6 +385,14 @@ try {
   assert(await alice.evaluate(`performance.timeOrigin === ${timeOrigin} &&
     document.querySelector(".ProseMirror")?.m12Sentinel === "mounted"`), "Review query cleanup remounted the editor");
   await alice.clickSelector(`${panel} .signoff-candidates input[value="${bobUser.id}"]`);
+  const filter = panel + ' input[aria-label="Filter reviewers"]';
+  await alice.setInputValue(filter, "No such person");
+  await alice.evaluate(`document.querySelector('${filter}').form.addEventListener("submit", () => window.filterSubmitted = true)`);
+  await alice.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await alice.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", windowsVirtualKeyCode: 13 });
+  assert(await alice.evaluate("!window.filterSubmitted"), "Enter in the filter submitted the review form");
+  await hasText(alice, panel, "No matching reviewers");
+  await hasText(alice, panel, "1 selected");
   await clickButton(alice, panel, "Request review");
   await hasText(alice, `${panel} .signoff-status`, "In review 0/1");
   await clickButton(alice, panel, "Close review");

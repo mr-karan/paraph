@@ -156,9 +156,10 @@ onMounted(() => {
 
           <form v-if="canRequest" class="signoff-card" @submit.prevent="request">
             <h3>Request review</h3>
-            <input v-model="filter" class="text-input" placeholder="Filter reviewers" aria-label="Filter reviewers" />
+            <input v-model="filter" class="text-input" placeholder="Filter reviewers" aria-label="Filter reviewers" @keydown.enter.prevent />
             <p v-if="approvals.memberError" class="history-muted" role="alert">{{ approvals.memberError }}</p>
-            <div class="signoff-candidates">
+            <p v-if="filter.trim() && !candidates.length && !teamCandidates.length" class="history-muted">No matching reviewers</p>
+            <div v-if="candidates.length" class="signoff-candidates">
               <label v-for="member in candidates" :key="member.userId" class="signoff-row">
                 <span class="signoff-person">
                   <input v-model="selected" type="checkbox" :value="member.userId" />
@@ -181,6 +182,7 @@ onMounted(() => {
             </div>
             <p class="history-muted">Requesting review replaces the active reviewer set and starts a new round.</p>
             <div class="signoff-actions">
+              <span class="history-muted" role="status">{{ requested.length + requestedTeams.length }} selected</span>
               <button class="btn btn-primary" type="submit" :disabled="(!requested.length && !requestedTeams.length) || approvals.saving">Request review</button>
             </div>
           </form>
