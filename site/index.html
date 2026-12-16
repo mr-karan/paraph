@@ -19,7 +19,7 @@
     <meta property="og:title" content="Paraph: Collaborative Markdown docs on your server" />
     <meta
       property="og:description"
-      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Every document stays Markdown."
+      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Export Markdown at any time."
     />
     <meta property="og:image" content="https://paraph.page/assets/og-card.png" />
     <meta property="og:image:type" content="image/png" />
@@ -33,7 +33,7 @@
     <meta name="twitter:title" content="Paraph: Collaborative Markdown docs on your server" />
     <meta
       name="twitter:description"
-      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Every document stays Markdown."
+      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Export Markdown at any time."
     />
     <meta name="twitter:image" content="https://paraph.page/assets/og-card.png" />
     <meta
@@ -63,7 +63,7 @@
         "description": "Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history.",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Linux, macOS",
-        "softwareVersion": "0.1.0",
+        "softwareVersion": "0.2.3",
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
         "codeRepository": "https://github.com/mr-karan/paraph"
       }
@@ -123,13 +123,27 @@
               </a>
               <a class="button" href="#self-host">Self-host</a>
             </div>
-            <p class="note">Guest sign-in. Resets every hour.</p>
+            <p class="note">A shared workspace with guest sign-in. Resets every hour.</p>
           </div>
         </div>
 
         <figure class="hero-stage">
           <div class="render-media render-hero">
             <picture>
+              <source
+                srcset="/assets/renders/hero-crop-dark.webp"
+                media="(max-width: 640px) and (prefers-color-scheme: dark)"
+                width="1170"
+                height="1218"
+                type="image/webp"
+              />
+              <source
+                srcset="/assets/renders/hero-crop-light.webp"
+                media="(max-width: 640px)"
+                width="1170"
+                height="1218"
+                type="image/webp"
+              />
               <source
                 srcset="/assets/renders/editor-suggesting-dark.webp"
                 media="(prefers-color-scheme: dark)"
@@ -141,7 +155,7 @@
                 height="1554"
                 decoding="async"
                 fetchpriority="high"
-                alt="Suggesting mode on the depot RFC, with a struck-out phrase, inline replacements and three margin cards."
+                alt="Suggesting mode on the depot RFC, with a struck-out phrase and three inline suggestions."
               />
             </picture>
           </div>
@@ -226,7 +240,7 @@
               </div>
               <figcaption class="plate-cap">
                 <h3>Review requests and approvals</h3>
-                <p>Request review and approve a version. Any later edit marks it outdated and opens the diff.</p>
+                <p>Request review and approve a version. If the document changes later, the approval shows as outdated, with a diff.</p>
               </figcaption>
             </figure>
 
@@ -250,7 +264,7 @@
               </div>
               <figcaption class="plate-cap">
                 <h3>Version history</h3>
-                <p>Save named versions, compare any two, or restore an earlier one.</p>
+                <p>Name a version, compare it with the current draft or the version before it, or restore it.</p>
               </figcaption>
             </figure>
           </div>
@@ -260,10 +274,10 @@
       <section class="band" id="markdown" aria-labelledby="markdown-title">
         <div class="wrap">
           <div class="band-head">
-            <h2 id="markdown-title">Rich editor. Plain Markdown underneath.</h2>
+            <h2 id="markdown-title">Rich text or Markdown source.</h2>
             <p class="lead">
-              Switch between rich text and raw Markdown on the same document. Comments and open
-              suggestions stay attached.
+              Both edit the same document. Comments and open suggestions stay attached when you
+              switch.
             </p>
           </div>
 
@@ -288,7 +302,7 @@
               </div>
               <figcaption class="plate-cap">
                 <h3>Mermaid diagrams and math</h3>
-                <p>Render Mermaid flowcharts and KaTeX equations inline, with a one-click toggle to their source.</p>
+                <p>Insert Mermaid flowcharts and KaTeX equations as blocks, and switch any block to its source.</p>
               </figcaption>
             </figure>
 
@@ -313,8 +327,8 @@
               <figcaption class="plate-cap">
                 <h3>Raw Markdown and CriticMarkup</h3>
                 <p>
-                  Edit Markdown with CriticMarkup preview on, and export as Markdown, CriticMarkup
-                  or a <code>.zip</code> bundle.
+                  Edit the source, or preview suggestions and comments as CriticMarkup. Export
+                  Markdown, CriticMarkup or a <code>.zip</code> bundle.
                 </p>
               </figcaption>
             </figure>
@@ -364,7 +378,7 @@
               </div>
               <figcaption class="plate-cap">
                 <h3>Spaces, folders and status</h3>
-                <p>Group personal and team spaces into nested folders with tags, owners, full-text search and review status.</p>
+                <p>Personal and team spaces with nested folders, tags, full-text search and review status.</p>
               </figcaption>
             </figure>
 
@@ -401,8 +415,9 @@
             <div>
               <dt>OIDC and link limits</dt>
               <dd>
-                Sign in with any OpenID Connect provider (with group allowlists and team sync) or a
-                local administrator. Share links also support use limits.
+                Sign in with an OpenID Connect provider that sends a verified email, or a local
+                administrator. Group allowlists and team sync are built in. Set use limits on share
+                links through the API.
               </dd>
             </div>
           </dl>
@@ -429,8 +444,8 @@
                   />
                   <img
                     src="/assets/renders/phone-editor-light.webp"
-                    width="448"
-                    height="898"
+                    width="672"
+                    height="1347"
                     loading="lazy"
                     decoding="async"
                     alt="Phone editor showing Priya Nair's suggested addition in a bottom sheet with Reject and Accept buttons."
@@ -453,8 +468,8 @@
                   />
                   <img
                     src="/assets/renders/phone-comment-light.webp"
-                    width="448"
-                    height="898"
+                    width="672"
+                    height="1347"
                     loading="lazy"
                     decoding="async"
                     alt="Phone comment sheet below Night shift meeting notes showing Maya's @Priya Nair mention, Priya's answer and the reply field."
@@ -477,8 +492,8 @@
                   />
                   <img
                     src="/assets/renders/phone-list-light.webp"
-                    width="448"
-                    height="898"
+                    width="672"
+                    height="1347"
                     loading="lazy"
                     decoding="async"
                     alt="Phone workspace filtered to #pilot showing River Street launch plan and its Outdated approval status."
@@ -501,7 +516,7 @@
             <p class="lead">
               Paraph includes an MCP server. Give Claude, Cursor or any MCP client a Suggest token
               and its edits arrive as tracked suggestions on the same document, attributed to the
-              agent and its owner. A person approves.
+              agent and its owner. A person accepts or rejects each one.
             </p>
           </div>
 
@@ -568,7 +583,8 @@
               </div>
               <p class="agents-note">
                 Scoped tokens at <code>/settings/tokens</code> enforce a <code>Suggest</code> role
-                ceiling, and <code>expectedFrontiersHash</code> rejects stale edits.
+                ceiling. Send <code>expectedFrontiersHash</code> to reject an edit made against an old
+                read. The demo has no tokens, so use your own server.
               </p>
               <p class="more">
                 <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
@@ -612,31 +628,37 @@
               <span class="sr-only" role="status" data-copy-status></span>
               <div class="panel panel-a">
                 <pre tabindex="0" role="region" aria-label="Docker Compose commands"><code>git clone https://github.com/mr-karan/paraph &amp;&amp; cd paraph
-cat &gt; deploy/.env &lt;&lt;'EOF'
+(umask 077; cat &gt; deploy/.env) &lt;&lt;EOF
 PARAPH__APP__PUBLIC_URL=https://docs.example.com
 PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD='replace-with-a-generated-password'
+PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$(head -c 24 /dev/urandom | base64)
 EOF
-chmod 600 deploy/.env
 docker compose --env-file deploy/.env \
   -f deploy/docker-compose.sqlite.yml up -d</code></pre>
                 <p>
-                  Listens on <code>127.0.0.1:8080</code>.
+                  Use your own domain. The generated admin password is in <code>deploy/.env</code>.
+                  Paraph listens on <code>127.0.0.1:8080</code>. For HTTPS, set the domain in
                   <a href="https://github.com/mr-karan/paraph/blob/main/deploy/Caddyfile"
                     ><code>deploy/Caddyfile</code></a
-                  >
-                  handles TLS as a reverse proxy.
+                  >.
                 </p>
               </div>
               <div class="panel panel-b">
-                <pre tabindex="0" role="region" aria-label="Binary install commands"><code>sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf paraph-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-sudo install -m 0755 paraph /usr/local/bin/paraph
-paraph serve --config /etc/paraph/config.toml</code></pre>
+                <pre tabindex="0" role="region" aria-label="Binary install commands"><code>V=v0.2.3
+A=paraph-$V-x86_64-unknown-linux-gnu.tar.gz
+R=https://github.com/mr-karan/paraph/releases/download/$V
+curl -fLO "$R/$A" &amp;&amp; curl -fLO "$R/SHA256SUMS" &amp;&amp;
+sha256sum --check --ignore-missing SHA256SUMS &amp;&amp;
+tar -xzf "$A" &amp;&amp;
+sudo install -m 0755 paraph /usr/local/bin/paraph</code></pre>
                 <p>
-                  Download from the
+                  Builds for arm64 and macOS are on the
                   <a href="https://github.com/mr-karan/paraph/releases/latest">releases page</a>.
-                  Config and systemd unit are in the self-hosting guide.
+                  Next, add the
+                  <a
+                    href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#single-binary-with-systemd"
+                    >config and systemd unit</a
+                  >.
                 </p>
               </div>
             </div>
@@ -649,15 +671,15 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
             </div>
             <div>
               <dt>Release</dt>
-              <dd>v0.1.0 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
+              <dd>v0.2.3 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
             </div>
             <div>
               <dt>Image</dt>
               <dd><code>ghcr.io/mr-karan/paraph</code></dd>
             </div>
             <div>
-              <dt>Database</dt>
-              <dd>SQLite, or PostgreSQL 15 and later</dd>
+              <dt>Storage</dt>
+              <dd>SQLite, or PostgreSQL 15 and later. Images on disk.</dd>
             </div>
             <div>
               <dt>Sign-in</dt>
@@ -675,7 +697,7 @@ paraph serve --config /etc/paraph/config.toml</code></pre>
         <div class="wrap close-grid">
           <div class="close-copy">
             <h2 id="close-title">Try Paraph in the demo.</h2>
-            <p class="lead">Guest sign-in in one click. Resets every hour.</p>
+            <p class="lead">One click to a shared guest workspace. Resets every hour.</p>
             <div class="actions">
               <a class="button primary" href="https://demo.paraph.page">
                 <span>Try the demo</span>

@@ -1116,6 +1116,17 @@ h3,
     padding-bottom: 48px;
   }
 
+  .hero-stage {
+    margin-inline: 0;
+  }
+
+  .render-hero img {
+    border-radius: 8px;
+    box-shadow:
+      0 0 0 1px var(--border-strong),
+      var(--shadow-xs);
+  }
+
   .hero-copy {
     gap: 14px;
     margin-bottom: 18px;
