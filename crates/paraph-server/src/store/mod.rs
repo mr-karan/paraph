@@ -509,11 +509,19 @@ impl DbStore {
 
     /// Opens an existing database for reading only: no file creation, migrations, or seeding.
     pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        Self::connect_existing(url, true).await
+    }
+
+    pub(crate) async fn connect_existing(url: &str, read_only: bool) -> Result<Self, ServerError> {
         let trimmed = url.trim();
         if trimmed.starts_with("sqlite:") {
-            Ok(Self::Sqlite(SqliteStore::connect_read_only(trimmed).await?))
+            Ok(Self::Sqlite(
+                SqliteStore::connect_existing(trimmed, read_only).await?,
+            ))
         } else if trimmed.starts_with("postgres://") || trimmed.starts_with("postgresql://") {
-            Ok(Self::Postgres(PgStore::connect_read_only(trimmed).await?))
+            Ok(Self::Postgres(
+                PgStore::connect_existing(trimmed, read_only).await?,
+            ))
         } else {
             Err(ServerError::ConfigInvalid {
                 field: "db.url",

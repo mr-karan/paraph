@@ -63,13 +63,19 @@ impl PgStore {
 
     /// Connects without migrating or seeding. Every transaction is read-only.
     pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        Self::connect_existing(url, true).await
+    }
+
+    pub(super) async fn connect_existing(url: &str, read_only: bool) -> Result<Self, ServerError> {
         let connect_error = |message: String| ServerError::DbConnect {
             backend: "postgres",
             message,
         };
-        let options = PgConnectOptions::from_str(url)
-            .map_err(|e| connect_error(e.to_string()))?
-            .options([("default_transaction_read_only", "on")]);
+        let mut options =
+            PgConnectOptions::from_str(url).map_err(|e| connect_error(e.to_string()))?;
+        if read_only {
+            options = options.options([("default_transaction_read_only", "on")]);
+        }
         let pool = PgPoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(10))

@@ -89,7 +89,6 @@ pub(super) async fn install_demo(target: &DbStore, reset: bool) -> ArchiveResult
 
 const FORMAT_VERSION: u32 = 7;
 const MAX_ROW_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_TABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_ATTACHMENT_FILES: usize = 100_000;
 const MAX_TRAILING_PADDING: u64 = 10_240;
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
@@ -144,7 +143,7 @@ struct Manifest {
     sha256: BTreeMap<String, String>,
 }
 
-pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> ArchiveResult<()> {
+pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> ArchiveResult<u64> {
     let mut tar = TarWriter::new(output)?;
     let staging = StagingDir::new(parent_dir(output))?;
     let mut manifest = Manifest {
@@ -182,7 +181,14 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
     for table in TABLES {
         let path = staging.path(&table.staging_name());
         let mut reader = BufReader::new(File::open(&path)?);
-        let checksum = hash_copy(&mut reader, &mut io::sink())?;
+        // Apply the same row bound as restore while hashing staged tables.
+        let mut digest = Sha256::new();
+        let mut line = Vec::new();
+        while read_row_line(&mut reader, &mut line, MAX_ROW_BYTES)? != 0 {
+            digest.update(&line);
+            line.clear();
+        }
+        let checksum = hex_encode(&digest.finalize());
         let member = table.member();
         tar.append(
             &member,
@@ -198,6 +204,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
         tar.append_bytes(&member, &bytes)?;
         manifest.sha256.insert(member, hash);
     }
+    let documents = manifest.row_counts["docs"];
     let manifest = serde_json::to_vec_pretty(&manifest)?;
     if manifest.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(invalid(
@@ -206,7 +213,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
     }
     tar.append_bytes("manifest.json", &manifest)?;
     tar.finish()?;
-    Ok(())
+    Ok(documents)
 }
 
 pub(super) struct VerifiedBackup {
@@ -253,7 +260,7 @@ pub(super) fn verify(
             }
             (None, MAX_MANIFEST_BYTES)
         } else if let Some(name) = table_members.get(&path) {
-            (Some(name.as_str()), MAX_TABLE_BYTES)
+            (Some(name.as_str()), remaining)
         } else if let Some(hash) = path
             .strip_prefix("attachments/")
             .filter(|hash| valid_sha256(hash))
@@ -274,14 +281,17 @@ pub(super) fn verify(
 
         let size = entry.size();
         if size > remaining {
-            return Err(invalid("backup exceeds --max-expanded-bytes"));
+            return Err(invalid("backup exceeds --max-expanded-bytes. Raise --max-expanded-bytes to restore this archive"));
         }
         if size > member_limit {
             return Err(invalid(format!(
                 "backup member {path} exceeds {member_limit} bytes"
             )));
         }
-        let mut reader = (&mut entry).take(size + 1);
+        let mut reader = (&mut entry).take(
+            size.checked_add(1)
+                .ok_or_else(|| invalid("invalid backup member size"))?,
+        );
         if let Some(name) = staging_name {
             let mut staged = BufWriter::new(staging.create(name)?);
             let checksum = hash_copy(&mut reader, &mut staged)?;
@@ -564,6 +574,9 @@ fn attachment_references(staging: &StagingDir) -> ArchiveResult<BTreeMap<String,
             return Err(invalid(format!(
                 "attachment rows disagree on metadata for {hash}"
             )));
+        }
+        if references.len() > MAX_ATTACHMENT_FILES {
+            return Err(invalid("backup exceeds the attachment file count limit"));
         }
     }
     Ok(references)

@@ -54,24 +54,33 @@ impl ArchiveCommand {
     pub async fn run(self) -> Result<(), ServerError> {
         match self {
             Self::SeedDemo { reset, config } => {
-                let (_, store) = connect(config.as_deref()).await?;
+                let config = Config::load(config.as_deref())?;
+                let store = DbStore::connect(&config.db.url).await?;
                 seed_demo(&store, reset).await?;
             }
             Self::Backup { out, config } => {
-                let (config, store) = connect(config.as_deref()).await?;
-                archive_result(
+                let config = Config::load(config.as_deref())?;
+                let (store, source) = archive_source(&config, true).await?;
+                let documents = archive_result(
                     &out,
                     backup::write(&store, &config.storage_data_dir(), &out).await,
                 )?;
-                tracing::info!(path = %out.display(), "backup written");
+                eprintln!(
+                    "backup written to {} from {source} ({documents} documents)",
+                    out.display()
+                );
             }
             Self::ExportAll { out, config } => {
-                let (config, store) = connect(config.as_deref()).await?;
-                archive_result(
+                let config = Config::load(config.as_deref())?;
+                let (store, source) = archive_source(&config, false).await?;
+                let documents = archive_result(
                     &out,
                     export_all::write(&store, &config.storage_data_dir(), &out).await,
                 )?;
-                tracing::info!(path = %out.display(), "document export written");
+                eprintln!(
+                    "document export written to {} from {source} ({documents} documents)",
+                    out.display()
+                );
             }
             Self::Restore {
                 input,
@@ -119,10 +128,38 @@ pub async fn seed_demo_and_lock(
     Ok(lock)
 }
 
-async fn connect(config: Option<&Path>) -> Result<(Config, DbStore), ServerError> {
-    let config = Config::load(config)?;
-    let store = DbStore::connect(&config.db.url).await?;
-    Ok((config, store))
+async fn archive_source(
+    config: &Config,
+    read_only: bool,
+) -> Result<(DbStore, String), ServerError> {
+    let store = DbStore::connect_existing(&config.db.url, read_only).await?;
+    // Probe the current schema without reading rows or running migrations.
+    let probe = "SELECT docs.restore_epoch, users.is_instance_admin, audit_logs.actor_agent_name
+                 FROM docs, users, audit_logs WHERE FALSE";
+    let (source, result) = match &store {
+        DbStore::Sqlite(db) => (
+            db.read_pool
+                .connect_options()
+                .get_filename()
+                .display()
+                .to_string(),
+            sqlx::query(probe).execute(&db.read_pool).await.map(|_| ()),
+        ),
+        DbStore::Postgres(db) => (
+            db.pool
+                .connect_options()
+                .get_database()
+                .unwrap_or("default PostgreSQL database")
+                .to_owned(),
+            sqlx::query(probe).execute(&db.pool).await.map(|_| ()),
+        ),
+    };
+    result.map_err(|e| {
+        ServerError::Storage(format!(
+            "{source}: cannot read the current Paraph schema: {e}"
+        ))
+    })?;
+    Ok((store, source))
 }
 
 type ArchiveResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;

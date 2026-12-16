@@ -118,37 +118,44 @@ impl SqliteStore {
 
     /// Opens an existing database without creating it, migrating it, or seeding it.
     pub async fn connect_read_only(url: &str) -> Result<Self, ServerError> {
+        Self::connect_existing(url, true).await
+    }
+
+    pub(super) async fn connect_existing(url: &str, read_only: bool) -> Result<Self, ServerError> {
         let connect_error = |message: String| ServerError::DbConnect {
             backend: "sqlite",
             message,
         };
         let opts = SqliteConnectOptions::from_str(url)
             .map_err(|e| connect_error(e.to_string()))?
-            .read_only(true)
             .create_if_missing(false)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
-        if is_memory_sqlite(url) || !opts.get_filename().is_file() {
+        let raw_path =
+            std::path::absolute(opts.get_filename()).map_err(|e| connect_error(e.to_string()))?;
+        if is_memory_sqlite(url) || !raw_path.is_file() {
             return Err(connect_error(format!(
-                "database {} does not exist. A dry run never creates one; check db.url",
-                opts.get_filename().display()
+                "database {} does not exist. Check db.url",
+                raw_path.display()
             )));
         }
         // Probe the canonical database's WAL sidecar (never an alias sidecar beside a symlink)
         // so closed databases stay immutable without creating -wal or -shm files on disk.
-        let raw_path = opts.get_filename().to_path_buf();
-        let canonical = fs::canonicalize(&raw_path).unwrap_or_else(|_| raw_path.clone());
+        let canonical = fs::canonicalize(&raw_path).unwrap_or(raw_path);
         let mut canonical_wal = canonical.as_os_str().to_owned();
         canonical_wal.push("-wal");
-        let opts = opts
-            .filename(&canonical)
-            .immutable(!Path::new(&canonical_wal).exists());
+        let mut opts = opts.filename(&canonical);
+        if read_only {
+            opts = opts
+                .read_only(true)
+                .immutable(!Path::new(&canonical_wal).exists());
+        }
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .acquire_timeout(Duration::from_secs(10))
             .connect_with(opts)
             .await
-            .map_err(|e| connect_error(e.to_string()))?;
+            .map_err(|e| connect_error(format!("{}: {e}", canonical.display())))?;
         Ok(Self {
             demo_history_limits: false,
             write_pool: pool.clone(),

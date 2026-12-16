@@ -8,7 +8,7 @@ use crate::export::{bundle_documents, persisted_doc, safe_filename};
 use crate::store::NewAuditLog;
 use crate::DbStore;
 
-pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> ArchiveResult<()> {
+pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> ArchiveResult<u64> {
     let mut tar = TarWriter::new(output)?;
     let mut after = None;
     let mut count = 0;
@@ -74,7 +74,7 @@ pub(super) async fn write(store: &DbStore, data_dir: &Path, output: &Path) -> Ar
             metadata: json!({ "documentCount": count }),
         })
         .await?;
-    Ok(())
+    Ok(count)
 }
 
 async fn active_doc_ids(store: &DbStore, after: Option<Uuid>) -> ArchiveResult<Vec<Uuid>> {

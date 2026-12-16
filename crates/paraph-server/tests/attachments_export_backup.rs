@@ -485,7 +485,9 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     }
 
     let export_all = temp.path.join("all.tar.zst");
-    source.run("export-all", "--out", &export_all, &[]);
+    assert!(source
+        .run("export-all", "--out", &export_all, &[])
+        .contains("2 documents"));
     let takeout = read_tar(&export_all);
     let prefix = format!("portable-{}", doc.id);
     assert_eq!(takeout.len(), 15);
@@ -579,7 +581,9 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     hub.shutdown_all().await;
 
     let backup = temp.path.join("backup.tar.zst");
-    source.run("backup", "--out", &backup, &[]);
+    assert!(source
+        .run("backup", "--out", &backup, &[])
+        .contains("4 documents"));
     let original = fs::read(&backup).unwrap();
     assert_failed(
         &source.invoke("backup", "--out", &backup, &[]),
@@ -1009,6 +1013,105 @@ async fn linking_doc(store: &DbStore, slug: &str) {
     hub.shutdown_all().await;
 }
 
+#[test]
+fn archive_commands_require_an_existing_sqlite_source() {
+    let temp = TempDir::new("archive-source");
+    let db = temp.path.join("wrong.db");
+    let output = temp.path.join("out.tar.zst");
+    for existing in [false, true] {
+        if existing {
+            fs::write(&db, []).unwrap();
+        }
+        for action in ["backup", "export-all"] {
+            let result = Command::new(env!("CARGO_BIN_EXE_paraph"))
+                .current_dir(&temp.path)
+                .env("PARAPH__DB__URL", "sqlite://wrong.db?mode=rwc")
+                .args([action, "--out"])
+                .arg(&output)
+                .output()
+                .unwrap();
+            assert_failed(&result, db.to_str().unwrap());
+            assert_failed(
+                &result,
+                if existing {
+                    "Paraph schema"
+                } else {
+                    "does not exist"
+                },
+            );
+            assert!(!output.exists());
+            assert_eq!(db.exists(), existing);
+            if existing {
+                assert_eq!(db.metadata().unwrap().len(), 0);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn archive_commands_require_a_postgres_schema() {
+    let db = EphemeralPostgres::start();
+    let temp = TempDir::new("archive-source");
+    let source = Settings::new(&temp.path, "source", db.url());
+    let output = temp.path.join("out.tar.zst");
+    for action in ["backup", "export-all"] {
+        assert_failed(
+            &source.invoke(action, "--out", &output, &[]),
+            "Paraph schema",
+        );
+        assert!(!output.exists());
+    }
+}
+
+#[test]
+fn restore_accepts_large_table_headers_within_the_total_budget() {
+    // A truncated member tests the header limit without staging a gigabyte in CI.
+    let temp = TempDir::new("large-table");
+    let target = Settings::new(&temp.path, "target", "sqlite::memory:");
+    let archive = temp.path.join("large.tar.zst");
+    let mut header = tar::Header::new_gnu();
+    header.set_path("tables/audit_logs.ndjson").unwrap();
+    header.set_size(1024 * 1024 * 1024 + 1);
+    header.set_cksum();
+    fs::write(
+        &archive,
+        zstd::encode_all(header.as_bytes().as_slice(), 1).unwrap(),
+    )
+    .unwrap();
+    let result = target.invoke(
+        "restore",
+        "--in",
+        &archive,
+        &[
+            "--confirm-empty-target",
+            "--max-expanded-bytes",
+            "4294967296",
+        ],
+    );
+    assert_failed(&result, "does not match its declared size");
+}
+
+#[tokio::test]
+async fn backup_rejects_rows_larger_than_restore_accepts() {
+    let db = EphemeralSqlite::create();
+    DbStore::connect(db.url()).await.unwrap().close().await;
+    let mut conn = sqlx::SqliteConnection::connect(db.url()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO audit_logs(action, user_agent) VALUES ('test', printf('%*s', 67108864, ''))",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let temp = TempDir::new("large-row");
+    let source = Settings::new(&temp.path, "source", db.url());
+    let output = temp.path.join("out.tar.zst");
+    assert_failed(
+        &source.invoke("backup", "--out", &output, &[]),
+        "backup NDJSON line exceeds 67108864 bytes",
+    );
+    assert!(!output.exists());
+}
+
 #[tokio::test]
 async fn restore_checks_archive_limits_before_opening_the_database() {
     let temp = TempDir::new("restore-limits");
@@ -1022,6 +1125,11 @@ async fn restore_checks_archive_limits_before_opening_the_database() {
         "target",
         &format!("sqlite://{}/target.db?mode=rwc", temp.path.display()),
     );
+    DbStore::connect(&format!("sqlite://{}/source.db", temp.path.display()))
+        .await
+        .unwrap()
+        .close()
+        .await;
     let backup = temp.path.join("source.tar.zst");
     source.run("backup", "--out", &backup, &[]);
     let rejected = target.invoke(
@@ -1221,7 +1329,7 @@ impl Settings {
             .unwrap()
     }
 
-    fn run(&self, action: &str, flag: &str, archive: &Path, extra: &[&str]) {
+    fn run(&self, action: &str, flag: &str, archive: &Path, extra: &[&str]) -> String {
         let output = self.invoke(action, flag, archive, extra);
         assert!(
             output.status.success(),
@@ -1229,6 +1337,7 @@ impl Settings {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
     }
 }
 
