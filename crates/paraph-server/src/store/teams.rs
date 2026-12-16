@@ -380,7 +380,12 @@ impl DbStore {
         })
     }
 
-    pub(crate) async fn set_admin(&self, user: Uuid, admin: bool) -> Result<(), ServerError> {
+    pub(crate) async fn set_admin(
+        &self,
+        user: Uuid,
+        admin: bool,
+        config: &crate::Config,
+    ) -> Result<(), ServerError> {
         if let Self::Postgres(db) = self {
             let current: Option<bool> =
                 sqlx::query_scalar("SELECT is_instance_admin FROM users WHERE id=$1")
@@ -392,6 +397,13 @@ impl DbStore {
                 return Ok(());
             }
         }
+        let local_email = config
+            .auth
+            .local_admin_email
+            .as_deref()
+            .filter(|_| config.auth.local_admin_enabled())
+            .map(str::trim);
+        let issuer = config.oidc.as_ref().map(|oidc| oidc.issuer_url.trim());
         let lock = match self {
             Self::Postgres(_) => "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE",
             Self::Sqlite(_) => "UPDATE users SET is_instance_admin=is_instance_admin WHERE FALSE",
@@ -402,8 +414,26 @@ impl DbStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(team_db_error)?;
-            let result=sqlx::query("UPDATE users SET is_instance_admin=$1 WHERE id=$2 AND ($1 OR NOT is_instance_admin OR EXISTS(SELECT 1 FROM users WHERE id<>$2 AND is_instance_admin))")
-                .bind(admin).bind(id(user)).execute(&mut *tx).await.map_err(team_db_error)?;
+            let result = sqlx::query(
+                "UPDATE users SET is_instance_admin=$1 WHERE id=$2
+                 AND ($1 OR NOT is_instance_admin OR EXISTS (
+                     SELECT 1 FROM users WHERE id<>$2 AND is_instance_admin AND (
+                         (id=$3 AND $4)
+                         OR (lower(email)=lower($5) AND password_hash <> ''
+                             AND oidc_issuer IS NULL AND oidc_subject IS NULL)
+                         OR (oidc_issuer=$6 AND oidc_subject <> '')
+                     )
+                 ))",
+            )
+            .bind(admin)
+            .bind(id(user))
+            .bind(id(super::DEFAULT_OWNER_ID))
+            .bind(config.auth.dev_open_access)
+            .bind(local_email)
+            .bind(issuer)
+            .execute(&mut *tx)
+            .await
+            .map_err(team_db_error)?;
             if result.rows_affected() == 0 {
                 let exists: bool =
                     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)")

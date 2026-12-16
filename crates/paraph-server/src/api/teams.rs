@@ -232,7 +232,10 @@ async fn set_admin(
     Path(user): Path<Uuid>,
     Json(input): Json<AdminInput>,
 ) -> Reply {
-    state.store.set_admin(user, input.is_instance_admin).await?;
+    state
+        .store
+        .set_admin(user, input.is_instance_admin, &state.config)
+        .await?;
     audit(
         &state,
         &ctx,

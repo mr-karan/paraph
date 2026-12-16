@@ -479,7 +479,7 @@ async fn finish_oidc_login(
     if let Some(cfg) = &state.config.oidc {
         if !cfg.admin_groups.is_empty() {
             let admin = verified.groups.iter().any(|g| cfg.admin_groups.contains(g));
-            if let Err(err) = state.store.set_admin(user.id, admin).await {
+            if let Err(err) = state.store.set_admin(user.id, admin, &state.config).await {
                 if !matches!(
                     err,
                     ServerError::Conflict {

@@ -1881,6 +1881,22 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         let alice_session_hash = Sha256::digest(alice_session_raw.as_bytes()).to_vec();
         backdate_session_last_active(db_url, &alice_session_hash).await;
 
+        let stream = openidconnect::reqwest::Client::new()
+            .get(format!("http://{addr}/api/v1/notifications/stream"))
+            .header(
+                "cookie",
+                format!("__Host-paraph_session={alice_session_raw}"),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stream.status().as_u16(), 200);
+        assert!(
+            !stream.headers().contains_key("set-cookie"),
+            "stream slid the session"
+        );
+        drop(stream);
+
         let slide_resp = http_req(addr, "GET", "/api/v1/auth/me", Some(&mut alice_jar), None).await;
         assert_eq!(slide_resp.status, 200);
         let set_cookies = slide_resp.set_cookies();
@@ -2506,6 +2522,103 @@ async fn sqlite_auth_oidc_share_links_acl_and_audit_logs() {
 async fn postgres_auth_oidc_share_links_acl_and_audit_logs() {
     let pg = EphemeralPostgres::start();
     run_full_auth_and_acl_suite(pg.url(), "postgres").await;
+}
+
+#[tokio::test]
+async fn sqlite_last_sign_in_admin() {
+    let db = EphemeralSqlite::create();
+    last_sign_in_admin(db.url()).await;
+}
+
+#[tokio::test]
+async fn postgres_last_sign_in_admin() {
+    let db = EphemeralPostgres::start();
+    last_sign_in_admin(db.url()).await;
+}
+
+async fn last_sign_in_admin(url: &str) {
+    let (issuer_url, provider) = start_mock_oidc_provider("paraph-client").await;
+    let issuer = issuer_url.strip_prefix("http://").unwrap().parse().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut cfg = Config::default();
+    cfg.app.public_url = format!("http://{addr}");
+    cfg.oidc = Some(OidcConfig {
+        issuer_url,
+        client_id: "paraph-client".into(),
+        client_secret: Some("paraph-secret".into()),
+        groups_claim: "realm_access.roles".into(),
+        admin_groups: vec!["admins".into()],
+        ..Default::default()
+    });
+    let store = DbStore::connect(url).await.unwrap();
+    // A password left over from a previous configuration is also unusable.
+    cfg.auth.local_admin_email = Some("old@example.com".into());
+    cfg.auth.local_admin_password = Some("previous-password".into());
+    bootstrap_local_admin(&cfg, &store).await.unwrap();
+    cfg.auth.disable_local = true;
+    let (app, _) = build_app(cfg, store.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut jar = CookieJar::default();
+    provider
+        .next_identity
+        .lock()
+        .unwrap()
+        .groups
+        .push("admins".into());
+    assert_eq!(
+        perform_oidc_login(addr, issuer, &mut jar, None)
+            .await
+            .status,
+        303
+    );
+    let me = http_req(addr, "GET", "/api/v1/auth/me", Some(&mut jar), None)
+        .await
+        .json();
+    let id = me["data"]["user"]["id"].as_str().unwrap();
+    let path = format!("/api/v1/admin/users/{id}");
+    let demote = json!({"isInstanceAdmin":false});
+    let manual = http_req(addr, "PATCH", &path, Some(&mut jar), Some(&demote)).await;
+    // Reapply the admin group so the next login tests sync independently of PATCH.
+    assert_eq!(
+        perform_oidc_login(addr, issuer, &mut jar, None)
+            .await
+            .status,
+        303
+    );
+    provider.next_identity.lock().unwrap().groups = vec!["paraph-users".into()];
+    let login = perform_oidc_login(addr, issuer, &mut jar, None).await;
+    assert_eq!(login.status, 303);
+    let still_admin = store
+        .get_user_by_id(id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap()
+        .is_instance_admin;
+    assert_eq!((manual.status, still_admin), (409, true));
+    assert_eq!(manual.json()["error"]["code"], "LAST_ADMIN");
+
+    // A second administrator at the configured issuer allows the demotion.
+    {
+        let mut other = provider.next_identity.lock().unwrap();
+        other.sub = "sub-bob".into();
+        other.email = "bob@example.com".into();
+        other.groups.push("admins".into());
+    }
+    assert_eq!(
+        perform_oidc_login(addr, issuer, &mut CookieJar::default(), None)
+            .await
+            .status,
+        303
+    );
+    assert_eq!(
+        http_req(addr, "PATCH", &path, Some(&mut jar), Some(&demote))
+            .await
+            .status,
+        200
+    );
+    server.abort();
 }
 
 #[tokio::test]
