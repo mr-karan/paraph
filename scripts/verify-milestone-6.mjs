@@ -76,7 +76,18 @@ await verify("Milestone 6 verified with zero console/page errors", async (login)
       })()`);
       assert(mobile[0] === 390 && mobile[1] <= 0 && mobile[2] <= 0 &&
         mobile.length === 5 && mobile.slice(3).every((size) => size >= 44), `Mobile layout: ${JSON.stringify(mobile)}`);
+      const layout = await owner.evaluate(`(() => {
+        const tools = document.querySelector(".formatting-tools");
+        const modes = document.querySelector(".surface-tools").getBoundingClientRect();
+        return { width: tools.clientWidth, overflow: tools.scrollWidth > tools.clientWidth,
+          separate: tools.getBoundingClientRect().bottom <= modes.top,
+          clear: document.querySelector(".mob-sheet").getBoundingClientRect().bottom <= tools.getBoundingClientRect().top };
+      })()`);
+      assert(layout.width >= 360 && layout.overflow && layout.separate && layout.clear,
+        `Phone toolbar must have its own unobstructed row: ${JSON.stringify(layout)}`);
       await screenshot(owner, "PARAPH_REVIEW_PREVIEW_DIR", "suggestions-mobile");
+      await owner.clickSelector('.scroll-tools[aria-label="More formatting tools"]');
+      await waitFor(owner, "formatting tools scroll", 'document.querySelector(".formatting-tools").scrollLeft > 0');
       await owner.send("Emulation.clearDeviceMetricsOverride");
       await cards(owner, 2);
     }

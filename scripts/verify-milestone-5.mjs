@@ -103,7 +103,7 @@ export async function selectText(session, text, start = 0, end = text.length) {
 }
 
 export async function key(session, key, modifiers = 0) {
-  const codes = { Enter: 13, Backspace: 8, Delete: 46, z: 90, Z: 90 };
+  const codes = { Tab: 9, ArrowRight: 39, ArrowDown: 40, Enter: 13, Backspace: 8, Delete: 46, z: 90, Z: 90 };
   const data = { key, modifiers, code: key.toLowerCase() === "z" ? "KeyZ" : key, windowsVirtualKeyCode: codes[key] };
   await session.send("Input.dispatchKeyEvent", { type: "keyDown", ...data });
   await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...data });
@@ -183,10 +183,56 @@ export async function screenshot(session, env, name) {
   writeFileSync(join(dir, `${name}.png`), Buffer.from(data, "base64"));
 }
 
+async function verifyTableExit(owner, writer) {
+  await createDocument(owner, ["Before", ""], [[writer, "suggest"]]);
+  await owner.evaluate(`(() => {
+    const editor = window.__PARAPH_TEST_HOOK__.editor;
+    editor.view.focus();
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  })()`);
+  await owner.clickSelector('[data-testid="btn-table"]');
+  await owner.waitForSelector(".ProseMirror:focus table");
+  for (let i = 0; i < 8; i++) await key(owner, "Tab");
+  await type(owner, "End");
+  const last = "window.__PARAPH_TEST_HOOK__.editor.state.doc.lastChild";
+  await waitFor(writer, "Tab reaches the last cell", `${last}.lastChild?.lastChild?.textContent === "End"`);
+  await writer.navigate(await writer.evaluate("location.href"));
+  await writer.waitForEditorLive();
+  assert(await writer.evaluate('window.__PARAPH_TEST_HOOK__.editor.state.doc.lastChild.type.name === "table"'),
+    "Opening the document added a trailing block");
+  await selectText(owner, "End", 3, 3);
+  await key(owner, "ArrowDown");
+  await type(owner, "After");
+  const below = `${last}.type.name === "paragraph" && ${last}.textContent`;
+  assert(await owner.evaluate(`${below} === "After"`), "Down did not create a paragraph after the final table");
+  await selectText(owner, "End", 3, 3);
+  await key(owner, "ArrowRight");
+  assert(await owner.evaluate(`(() => {
+    const { doc, selection } = window.__PARAPH_TEST_HOOK__.editor.state;
+    return doc.childCount === 3 && selection.$from.parent === doc.lastChild && selection.$from.parentOffset === 0;
+  })()`), "Right did not reuse the existing paragraph");
+
+  await owner.evaluate(`(() => {
+    const editor = window.__PARAPH_TEST_HOOK__.editor;
+    const doc = editor.state.doc;
+    editor.commands.deleteRange({ from: doc.content.size - doc.lastChild.nodeSize, to: doc.content.size });
+  })()`);
+  await waitFor(writer, "final table", 'window.__PARAPH_TEST_HOOK__.editor.state.doc.lastChild.type.name === "table"');
+  const baseline = (await snapshot(writer)).markdown;
+  await selectText(writer, "End", 3, 3);
+  await key(writer, "ArrowRight");
+  await type(writer, "Proposed");
+  await waitFor(owner, "server accepted the Suggest-role paragraph", `${below} === "Proposed"`);
+  assert((await snapshot(owner)).markdown === baseline, "Suggested paragraph changed the accepted Markdown");
+  await clickButton(owner, ".review-strip", "Accept all");
+  await converge([owner, writer], baseline.trimEnd() + "\n\nProposed", 0);
+}
+
 if (import.meta.main) await verify("Milestone 5 verified with zero console/page errors", async (login) => {
   const owner = await login("Owner");
   const writer = await login("Writer");
   const reader = await login("Reader");
+  await verifyTableExit(owner, writer);
   const original = [
     "We should ship soon.",
     "Remove the temporary flag.",
@@ -199,8 +245,15 @@ if (import.meta.main) await verify("Milestone 5 verified with zero console/page 
 
   console.log("[1/5] Suggesting inserts, deletes, replaces, formats, and coalesces contiguous typing");
   await selectText(writer, "soon.", 0, 0);
-  await type(writer, "very ");
-  await type(writer, "very ");
+  for (const letter of "very very ") await type(writer, letter);
+  const extraWidth = await writer.evaluate(`(() => {
+    const range = document.createRange();
+    return [...document.querySelectorAll(".ProseMirror .sug-ins")].reduce((extra, span) => {
+      range.selectNodeContents(span);
+      return extra + span.getBoundingClientRect().width - range.getBoundingClientRect().width;
+    }, 0);
+  })()`);
+  assert(Math.abs(extraWidth) < 1, `Suggestion fragments added ${extraWidth}px to typed text`);
   await selectText(writer, "temporary ");
   await key(writer, "Backspace");
   await selectText(writer, "Postgres 14");

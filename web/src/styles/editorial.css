@@ -1032,7 +1032,6 @@ body,
 .sug-ins {
   background: var(--abg, var(--a1-bg));
   border-bottom: 2px solid var(--afg, var(--a1-fg));
-  padding: 0 2px;
   border-radius: 2px;
 }
 
@@ -1042,14 +1041,16 @@ body,
   text-decoration: line-through;
   text-decoration-color: var(--afg, var(--a1-fg));
   text-decoration-thickness: 2px;
-  padding: 0 2px;
   opacity: 0.72;
 }
 
 .sug-fmt {
   background: var(--abg, var(--a1-bg));
   border-bottom: 2px dotted var(--afg, var(--a1-fg));
-  padding: 0 2px;
+}
+
+.sug-del + .sug-ins {
+  margin-left: 3px;
 }
 
 .viewing-clean .remote-cursor,
@@ -2697,6 +2698,7 @@ body,
   font-weight: 600;
 }
 
+.scroll-tools,
 .mobile-add-comment {
   display: none;
 }
@@ -2865,26 +2867,48 @@ body,
     display: none;
   }
 
-  .app-header .home-new-doc {
-    padding-inline: 8px;
+  .app-header .header-right .home-new-doc {
+    padding-inline: 12px;
+  }
+
+  :root {
+    --toolbar-height: 89px;
+  }
+
+  :root:has(.source-toolbar) {
+    --toolbar-height: 45px;
   }
 
   .editor-toolbar {
     order: 1;
-    height: 45px;
+    height: var(--toolbar-height);
+    flex-direction: column;
     padding: 0 8px;
-    gap: 4px;
+    gap: 0;
     border-top: 1px solid var(--border-subtle);
     border-bottom: 0;
     background: var(--bg-subtle);
   }
 
+  .editor-toolbar .surface-tools {
+    margin-inline-start: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .scroll-tools {
+    display: inline-flex;
+    position: sticky;
+    right: 0;
+    border-left: 1px solid var(--border-subtle);
+    border-radius: 0;
+    background: var(--bg-subtle);
+  }
+
   .formatting-tools {
-    min-width: 0;
+    width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
-    padding-inline-end: 16px;
-    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
   }
 
   .formatting-tools > * {
@@ -2917,7 +2941,7 @@ body,
 
   .mob-sheet {
     position: fixed;
-    inset: auto 0 45px;
+    inset: auto 0 var(--toolbar-height);
     z-index: 10;
     max-height: 54dvh;
     overflow: auto;
@@ -3199,7 +3223,7 @@ body,
 @media (width < 768px) {
   .review-strip {
     gap: 0 8px;
-    padding: 2px 8px;
+    padding: 8px 8px 2px;
   }
 
   .review-actions .btn {
@@ -3209,7 +3233,7 @@ body,
 
   .editor-toolbar .show-suggestions {
     min-height: 44px;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   .mob-sheet > .suggestion-card {
@@ -3230,7 +3254,7 @@ body,
   }
 
   .suggestion-toast {
-    inset-block-end: 54px;
+    inset-block-end: calc(var(--toolbar-height) + 9px);
   }
 }
 
@@ -3436,12 +3460,6 @@ body,
 
   .surface-toggle .seg-btn {
     padding-inline: 6px;
-  }
-
-  .source-toolbar .surface-tools {
-    margin-inline-start: 0;
-    width: 100%;
-    justify-content: space-between;
   }
 
   .palette-dialog {
@@ -4359,7 +4377,6 @@ body,
 /* === Mobile Capacitor iOS === */
 :root[data-native] {
   --keyboard-height: 0px;
-  --native-toolbar-height: 89px;
   --native-chrome: #F7F5F0;
   --native-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--keyboard-height)));
   background: var(--native-chrome);
@@ -4403,34 +4420,14 @@ body,
     display: none;
   }
 
-  [data-native] .editor-toolbar:not(.source-toolbar) {
-    height: var(--native-toolbar-height);
-    flex-direction: column;
-    gap: 0;
-  }
-
-  [data-native] .editor-toolbar .formatting-tools {
-    width: 100%;
-  }
-
-  [data-native] .editor-toolbar .surface-tools {
-    margin-inline-start: 0;
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  :root[data-native]:has(.source-toolbar) {
-    --native-toolbar-height: 45px;
-  }
-
   [data-native] .palette-dialog {
     top: calc(env(safe-area-inset-top) + 12px);
   }
 
   [data-native] .mob-sheet {
     inset-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-    bottom: calc(var(--native-toolbar-height) + var(--keyboard-height) + var(--native-bottom));
-    max-height: min(54dvh, calc(100dvh - env(safe-area-inset-top) - var(--keyboard-height) - var(--native-toolbar-height) - 48px));
+    bottom: calc(var(--toolbar-height) + var(--keyboard-height) + var(--native-bottom));
+    max-height: min(54dvh, calc(100dvh - env(safe-area-inset-top) - var(--keyboard-height) - var(--toolbar-height) - 48px));
   }
 
   [data-native] .resolved-drawer {

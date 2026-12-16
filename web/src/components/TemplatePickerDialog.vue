@@ -114,7 +114,7 @@ async function createFromTemplate() {
 function closeFocus(event: Event) {
   event.preventDefault();
   emit("close");
-  if (destination) void router.push({ name: "document", params: { slug: destination } });
+  if (destination) void router.push({ name: "document", params: { slug: destination }, state: { focusEditor: true } });
   else if (props.returnFocus?.isConnected) props.returnFocus.focus();
 }
 </script>

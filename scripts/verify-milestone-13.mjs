@@ -121,6 +121,26 @@ async function verifyNewDocument(session, network) {
   await hasText(session, docTitle, "Untitled");
   assert(await session.evaluate("window.__PARAPH_TEST_HOOK__.editor.isEmpty"),
     "One-click New doc should open an empty editor");
+  const focused = 'document.activeElement.matches(".ProseMirror")';
+  const autofocus = await session.evaluate(focused);
+  await session.send("Emulation.setDeviceMetricsOverride", phone);
+  await session.navigate(await session.evaluate("location.href"));
+  await session.waitForEditorLive();
+  assert(!await session.evaluate(focused), "Reopening a document stole focus");
+  const taps = [];
+  for (const size of ["phone", "desktop"]) {
+    if (size === "desktop") await session.send("Emulation.clearDeviceMetricsOverride");
+    const point = await session.evaluate(`(() => {
+      document.activeElement.blur();
+      const rect = document.querySelector(".reading-col").getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.bottom - 20 };
+    })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await session.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    }
+    taps.push(await session.evaluate(focused));
+  }
+  assert(autofocus && taps.every(Boolean), `New doc focus: ${autofocus}, empty sheet taps (phone, desktop): ${taps}`);
   await absent(session, outline);
   await session.clickSelector(`${outlineToggle}[aria-expanded="false"]`);
   await hasText(session, `${outline} .outline-empty`, "No headings yet.");

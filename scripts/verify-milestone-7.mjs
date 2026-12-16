@@ -112,6 +112,15 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   mkdirSync(previewDir, { recursive: true });
   // Chromium pointer flags: coarse = 2, fine = 4. Model a laptop with a trackpad and touch.
   const owner = await login("Morgan", ["--blink-settings=primaryPointerType=4,availablePointerTypes=6"]);
+
+  await openPalette(owner);
+  await paletteOption(owner, "new document", "New Document");
+  await key(owner, "Enter");
+  await owner.waitForEditorLive();
+  await owner.waitForSelector(".ProseMirror:focus");
+  await type(owner, "First draft");
+  await waitFor(owner, "typing immediately after palette creation", 'document.querySelector(".ProseMirror").textContent === "First draft"');
+
   const writer = await login("Taylor");
   const reader = await login("Casey");
   const outsider = await login("Riley");

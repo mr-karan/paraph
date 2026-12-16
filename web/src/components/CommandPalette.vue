@@ -33,7 +33,7 @@ async function newDocument() {
   creating = true;
   try {
     const doc = await createDoc({ title: "Untitled" });
-    await router.push({ name: "document", params: { slug: doc.slug } });
+    await router.push({ name: "document", params: { slug: doc.slug }, state: { focusEditor: true } });
   } finally {
     creating = false;
   }

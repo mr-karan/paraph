@@ -42,7 +42,7 @@ import {
 } from "loro-prosemirror";
 import { Fragment, Slice } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
-import { Plugin, PluginKey } from "prosemirror-state";
+import { Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import type {
   WasmSuggestFormatMarkType,
@@ -699,6 +699,30 @@ export const SuggestionFormatMark = TiptapMark.create<SuggestionColorOptions>({
   },
 });
 
+function leaveTable(view: EditorView, down: boolean, controller?: SuggestModeController): boolean {
+  const { selection, schema, doc, tr } = view.state;
+  const { $from } = selection;
+  if (!view.editable || !selection.empty || $from.depth < 4 || $from.node(1).type.name !== "table") return false;
+  // Leave only from the final textblock of the final cell.
+  for (let depth = 1; depth < $from.depth; depth++) {
+    if ($from.indexAfter(depth) !== $from.node(depth).childCount) return false;
+  }
+  if (down ? !view.endOfTextblock("down") : $from.parentOffset !== $from.parent.content.size) return false;
+
+  const after = $from.after(1);
+  const next = doc.nodeAt(after);
+  if (next && next.type !== schema.nodes.paragraph) return false;
+  if (!next) {
+    const paragraph = schema.node("paragraph");
+    if (controller?.getMode() === "suggesting") {
+      return suggestRangeEdit(view, controller, after, after, new Slice(Fragment.from(paragraph), 0, 0));
+    }
+    tr.insert(after, paragraph);
+  }
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+  return true;
+}
+
 export function createLoroCollabExtension(
   doc: LoroDocType,
   ephemeralStore: CursorEphemeralStore,
@@ -718,6 +742,8 @@ export function createLoroCollabExtension(
         LoroUndoPlugin({ doc, mergeInterval: 500 }),
         LoroEphemeralCursorPlugin(ephemeralStore),
         keymap({
+          ArrowDown: (_state, _dispatch, view) => !!view && leaveTable(view, true, suggestController),
+          ArrowRight: (_state, _dispatch, view) => !!view && leaveTable(view, false, suggestController),
           "Mod-z": undo,
           "Mod-y": redo,
           "Mod-Shift-z": redo,

@@ -3,6 +3,8 @@ import type { Editor } from "@tiptap/vue-3";
 import {
   Bold,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Code,
   Eye,
   FileCode,
@@ -51,6 +53,19 @@ const linkOpen = ref(false);
 const linkAddress = ref("");
 const linkError = ref(false);
 const editorTick = ref(0);
+const tools = ref<HTMLElement>();
+const atEnd = ref(false);
+
+function updateOverflow() {
+  const row = tools.value;
+  atEnd.value = !!row && row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+}
+
+function scrollTools() {
+  const row = tools.value;
+  if (!row) return;
+  row.scrollLeft = atEnd.value ? 0 : row.scrollLeft + row.clientWidth - 44;
+}
 
 watch(
   () => props.editor,
@@ -202,7 +217,7 @@ function setBlockStyle(event: Event): void {
 
 <template>
   <div class="editor-toolbar" :class="{ 'source-toolbar': markdown }" role="toolbar" aria-label="Formatting">
-    <div v-if="!markdown" class="tool-group formatting-tools">
+    <div v-if="!markdown" ref="tools" class="tool-group formatting-tools" @scroll="updateOverflow">
       <button
         v-if="canAddComment"
         type="button"
@@ -409,6 +424,16 @@ function setBlockStyle(event: Event): void {
         @click="insertDefaultTable"
       >
         <TableIcon :size="13" />
+      </button>
+      <button
+        class="tool-btn scroll-tools"
+        type="button"
+        :aria-label="atEnd ? 'First formatting tools' : 'More formatting tools'"
+        @pointerdown.prevent
+        @click="scrollTools"
+      >
+        <ChevronLeft v-if="atEnd" :size="18" />
+        <ChevronRight v-else :size="18" />
       </button>
     </div>
 

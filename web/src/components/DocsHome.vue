@@ -405,7 +405,7 @@ async function handleCreateDoc(): Promise<void> {
   try {
     const created = await createDoc({ title: "Untitled", teamId: activeTeamId.value });
     if (isMounted) {
-      await router.push({ name: "document", params: { slug: created.slug } });
+      await router.push({ name: "document", params: { slug: created.slug }, state: { focusEditor: true } });
     }
   } catch (err) {
     errorMessage.value = formatError(err);
@@ -449,7 +449,7 @@ async function handleImportDoc(event: Event): Promise<void> {
       }
       throw new Error(message);
     }
-    if (isMounted) await router.push({ name: "document", params: { slug: created.slug } });
+    if (isMounted) await router.push({ name: "document", params: { slug: created.slug }, state: { focusEditor: true } });
   } catch (error) {
     if (isMounted) errorMessage.value = formatError(error);
   } finally {
