@@ -14,7 +14,7 @@ import type {
   EditorInteractionMode,
   LoroDocType,
 } from "loro-prosemirror";
-import { apiFetch, getServerUrl, HTTPS_REQUIRED, isNativeMobile, openSocket, probeServer, resolveWsUrl, shareApiDownload } from "../mobile/native";
+import { apiFetch, HTTPS_REQUIRED, isNativeMobile, openSocket, probeServer, resolveWsUrl, shareApiDownload } from "../mobile/native";
 import {
   clampModeForRole,
   type ConnectionStatus,
@@ -38,9 +38,6 @@ const SYNC_FULL_RESET = 0x03;
 const SYNC_INITIAL_OFFER_ACCEPTED = 0x02;
 const MAX_UPGRADE_STEP1_BYTES = 768;
 
-const IDB_NAME = "paraph_offline_v1";
-const IDB_STORE = "doc_snapshots";
-const IDB_DEBOUNCE_MS = 500;
 const WASM_INSPECTION_DEBOUNCE_MS = 200;
 const WS_CLOSE_ACCESS_REVOKED = 4401;
 const WS_CLOSE_WRITE_REJECTED = 4403;
@@ -1572,7 +1569,6 @@ export function openDocumentSocket(
 
 interface ConnectSessionOptions {
   slug: string;
-  documentId: string | null;
   name: string;
   role: DocRole;
   colorIndex: number;
@@ -1705,92 +1701,10 @@ function encodeEphemeralFrame(ephemeralBytes: Uint8Array): Uint8Array {
   return frame;
 }
 
-function openOfflineDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === "undefined") {
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    let blocked = false;
-    req.onblocked = () => {
-      blocked = true;
-      reject(new Error("The offline cache is blocked"));
-    };
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE);
-      }
-    };
-    req.onsuccess = () => {
-      if (blocked) req.result.close();
-      else resolve(req.result);
-    };
-    req.onerror = () => reject(req.error ?? new Error("Unable to open offline cache"));
-  });
-}
-
-function writeSnapshotToIdb(
-  db: IDBDatabase,
-  storageKey: string,
-  snapshot: Uint8Array,
-): Promise<void> {
-  return new Promise<void>((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put(snapshot, storageKey);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
-
-async function clearOfflineDocState(storageKey: string): Promise<void> {
-  const db = await openOfflineDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).delete(storageKey);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error ?? new Error("Unable to clear offline document"));
-    });
-  } finally {
-    db.close();
-  }
-}
-
 const activeCollabClients = new Set<DocCollabClient>();
-let offlineWritesSuppressed = false;
-let offlineWriteEpoch = 0;
 
-export function resumeOfflineSnapshotWrites(): void {
-  offlineWritesSuppressed = false;
-}
-
-export async function clearOfflineSnapshotsOnSignOut(): Promise<void> {
-  offlineWritesSuppressed = true;
-  offlineWriteEpoch += 1;
-  for (const client of activeCollabClients) {
-    client.onSignOut();
-  }
-  const db = await openOfflineDb();
-  if (!db) {
-    return;
-  }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error("Unable to clear offline snapshots"));
-      tx.onabort = () => reject(tx.error ?? new Error("Offline snapshot clear was aborted"));
-    });
-  } finally {
-    db.close();
-  }
+export function disconnectOnSignOut(): void {
+  for (const client of activeCollabClients) client.onSignOut();
 }
 
 export class DocCollabClient {
@@ -1803,7 +1717,6 @@ export class DocCollabClient {
   private actorKey = "";
   private displayName: string;
   private ws: ReturnType<typeof openSocket> | null = null;
-  private readonly offlineScope = getServerUrl();
   private destroyed = false;
   private docTrashed = false;
   private accessRevoked = false;
@@ -1822,14 +1735,6 @@ export class DocCollabClient {
   private readonly wasmVersion = paraphCoreVersion();
   private activeSugId: string | null = null;
   private activeSugUpdatedAtMs: number | null = null;
-
-  private idbPromise: Promise<IDBDatabase | null> | null = null;
-  private idbPersistTimer: ReturnType<typeof setTimeout> | null = null;
-  private idbDirty = false;
-  private offlinePersistenceSuppressed = false;
-  private readonly handlePageHide = (): void => {
-    this.flushOfflineState();
-  };
 
   private readonly unsubLocalDoc: Subscription;
   private readonly unsubDocSummary: Subscription;
@@ -1882,7 +1787,6 @@ export class DocCollabClient {
         return;
       }
       this.sendOrQueueUpdate(bytes);
-      this.schedulePersistOfflineState();
     });
 
     this.unsubDocSummary = this.doc.subscribe(() => {
@@ -1907,10 +1811,6 @@ export class DocCollabClient {
       }
     });
 
-    if (typeof window !== "undefined") {
-      window.addEventListener("pagehide", this.handlePageHide);
-    }
-
     if (this.hydrated) {
       this.inspectWasm();
       this.options.callbacks.onHydrationChange(true);
@@ -1919,9 +1819,8 @@ export class DocCollabClient {
     this.emitPeersList();
   }
 
-  setDocumentId(id: string): void {
-    this.options.documentId = id;
-    if (this.idbDirty) this.schedulePersistOfflineState();
+  hasUnsentEdits(): boolean {
+    return this.hasUnpushedLocalOps;
   }
 
   isHydrated(): boolean {
@@ -2079,11 +1978,6 @@ export class DocCollabClient {
       this.activeSugUpdatedAtMs = null;
     }
     return true;
-  }
-
-  private offlineStorageKey(documentId: string, identity: string): string {
-    const scope = this.offlineScope ? `${encodeURIComponent(this.offlineScope)}:` : "";
-    return `paraph:doc:${scope}${documentId}:${identity}`;
   }
 
   connectWebSocket(pending?: ReturnType<typeof openDocumentSocket>): void {
@@ -2286,7 +2180,6 @@ export class DocCollabClient {
           if (this.hydrated && this.options.callbacks.onFullReset) {
             // Rebind onto a fresh LoroDoc so a diverged/shallow snapshot never
             // collides with an older local history.
-            this.offlinePersistenceSuppressed = true;
             this.options.callbacks.onFullReset(
               snapshotBytes.slice(),
               nextSnapshotEpoch,
@@ -2384,7 +2277,6 @@ export class DocCollabClient {
         parsed.role,
         this.options.mode,
       );
-      if (this.hydrated) this.schedulePersistOfflineState();
       this.options.callbacks.onAuthStatus(parsed);
       this.emitPeersList();
       return;
@@ -2457,16 +2349,6 @@ export class DocCollabClient {
   }
 
   async discardLocalStateAndResync(rebind: () => Promise<void>): Promise<void> {
-    this.offlinePersistenceSuppressed = true;
-    const identity = this.actorKey || this.options.name;
-    try {
-      if (this.options.documentId) {
-        await clearOfflineDocState(this.offlineStorageKey(this.options.documentId, identity));
-      }
-    } catch (err) {
-      console.warn("Unable to clear offline document cache:", err);
-    }
-    this.idbDirty = false;
     this.hasUnpushedLocalOps = false;
     this.snapshotEpoch = 0;
     this.restoreEpoch = 0;
@@ -2494,7 +2376,6 @@ export class DocCollabClient {
     } finally {
       this.isImportingRemote = false;
     }
-    this.schedulePersistOfflineState();
   }
 
   setMode(mode: EditorInteractionMode): void {
@@ -2566,88 +2447,6 @@ export class DocCollabClient {
     this.options.callbacks.onPeersChange(items);
   }
 
-  private getOfflineDb(): Promise<IDBDatabase | null> {
-    if (!this.idbPromise) {
-      this.idbPromise = openOfflineDb().catch(() => null);
-    }
-    return this.idbPromise;
-  }
-
-  private schedulePersistOfflineState(): void {
-    if (this.destroyed || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
-      return;
-    }
-    this.idbDirty = true;
-    if (this.idbPersistTimer !== null) {
-      clearTimeout(this.idbPersistTimer);
-    }
-    this.idbPersistTimer = setTimeout(() => {
-      this.idbPersistTimer = null;
-      this.flushOfflineState();
-    }, IDB_DEBOUNCE_MS);
-  }
-
-  private flushOfflineState(closeDbAfter = false): void {
-    if (this.idbPersistTimer !== null) {
-      clearTimeout(this.idbPersistTimer);
-      this.idbPersistTimer = null;
-    }
-    const documentId = this.options.documentId;
-    if (!documentId || !this.idbDirty || this.offlinePersistenceSuppressed || offlineWritesSuppressed) {
-      if (closeDbAfter) {
-        const pendingDb = this.idbPromise;
-        this.idbPromise = null;
-        if (pendingDb) {
-          void pendingDb.then((db) => {
-            db?.close();
-          });
-        }
-      }
-      return;
-    }
-    this.idbDirty = false;
-    const identitySegment = this.actorKey || this.options.name;
-    const key = this.offlineStorageKey(documentId, identitySegment);
-    let snap: Uint8Array;
-    try {
-      snap = this.doc.exportSnapshot();
-    } catch {
-      if (closeDbAfter) {
-        const pendingDb = this.idbPromise;
-        this.idbPromise = null;
-        if (pendingDb) {
-          void pendingDb.then((db) => {
-            db?.close();
-          });
-        }
-      }
-      return;
-    }
-    const dbPromise = this.getOfflineDb();
-    const writeEpoch = offlineWriteEpoch;
-    if (closeDbAfter) {
-      this.idbPromise = null;
-    }
-    void dbPromise.then((db) => {
-      if (
-        !db ||
-        this.offlinePersistenceSuppressed ||
-        writeEpoch !== offlineWriteEpoch ||
-        (!closeDbAfter && this.destroyed)
-      ) {
-        if (closeDbAfter) {
-          db?.close();
-        }
-        return;
-      }
-      return writeSnapshotToIdb(db, key, snap).finally(() => {
-        if (closeDbAfter) {
-          db.close();
-        }
-      });
-    });
-  }
-
   private scheduleWasmInspection(): void {
     if (this.destroyed || !this.hydrated) return;
     if (this.wasmSummaryTimer !== null) clearTimeout(this.wasmSummaryTimer);
@@ -2701,37 +2500,15 @@ export class DocCollabClient {
     socket?.close(1000, "signed out");
     this.options.callbacks.onAccessRevoked?.("Signed out");
     this.options.callbacks.onStatusChange("offline");
-
-    this.offlinePersistenceSuppressed = true;
-    this.idbDirty = false;
-    if (this.idbPersistTimer !== null) {
-      clearTimeout(this.idbPersistTimer);
-      this.idbPersistTimer = null;
-    }
-    const pendingDb = this.idbPromise;
-    this.idbPromise = null;
-    if (pendingDb) {
-      void pendingDb.then((db) => {
-        db?.close();
-      });
-    }
   }
 
   destroy(): void {
     activeCollabClients.delete(this);
-    this.flushOfflineState(true);
     this.destroyed = true;
     this.clearReconnectTimer();
     if (this.wasmSummaryTimer !== null) {
       clearTimeout(this.wasmSummaryTimer);
       this.wasmSummaryTimer = null;
-    }
-    if (this.idbPersistTimer !== null) {
-      clearTimeout(this.idbPersistTimer);
-      this.idbPersistTimer = null;
-    }
-    if (typeof window !== "undefined") {
-      window.removeEventListener("pagehide", this.handlePageHide);
     }
     this.unsubLocalDoc.unsubscribe();
     this.unsubDocSummary.unsubscribe();

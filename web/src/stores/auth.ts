@@ -2,10 +2,9 @@ import { defineStore } from "pinia";
 import { onScopeDispose, ref } from "vue";
 import {
   type AuthMeResponse,
-  clearOfflineSnapshotsOnSignOut,
+  disconnectOnSignOut,
   fetchAuthMe,
   logout,
-  resumeOfflineSnapshotWrites,
   type UserRecord,
 } from "../api/client";
 import { useDocSessionStore } from "./session";
@@ -28,9 +27,7 @@ export const useAuthStore = defineStore("auth", () => {
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (data === "sign-out") {
-        void clearSignedOutState().catch((err: unknown) => {
-          console.error("Unable to clear offline snapshots after sign-out", err);
-        });
+        clearSignedOutState();
       }
     };
     onScopeDispose(() => channel.close());
@@ -93,21 +90,20 @@ export const useAuthStore = defineStore("auth", () => {
 
   function setAuthenticatedUser(nextUser: UserRecord): void {
     inFlightLoad = null;
-    resumeOfflineSnapshotWrites();
     authenticated.value = true;
     if (user.value?.id !== nextUser.id) useTeamsStore().reset();
     user.value = nextUser;
     loaded.value = true;
   }
 
-  function clearSignedOutState(): Promise<void> {
+  function clearSignedOutState(): void {
     inFlightLoad = null;
     authenticated.value = false;
     user.value = null;
     loaded.value = true;
     useDocSessionStore().resetAll();
     useTeamsStore().reset();
-    return clearOfflineSnapshotsOnSignOut();
+    disconnectOnSignOut();
   }
 
   function resetForServerChange(): void {
@@ -117,14 +113,13 @@ export const useAuthStore = defineStore("auth", () => {
       localAuthEnabled: false, devOpenAccess: false,
     });
     loaded.value = false;
-    resumeOfflineSnapshotWrites();
     useDocSessionStore().resetAll();
   }
 
   async function signOut(): Promise<void> {
     await logout();
     channel?.postMessage("sign-out");
-    await clearSignedOutState();
+    clearSignedOutState();
   }
 
   return {

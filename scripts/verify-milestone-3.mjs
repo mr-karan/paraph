@@ -1038,31 +1038,7 @@ async function holdNextResponse(session, method, pathPattern) {
   };
 }
 
-async function countOfflineSnapshots(session) {
-  return await session.evaluate(`new Promise((resolve, reject) => {
-    const request = indexedDB.open("paraph_offline_v1", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("doc_snapshots");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      try {
-        const tx = db.transaction("doc_snapshots", "readonly");
-        const count = tx.objectStore("doc_snapshots").count();
-        tx.oncomplete = () => {
-          db.close();
-          resolve(count.result);
-        };
-        tx.onabort = () => {
-          db.close();
-          reject(tx.error);
-        };
-      } catch (err) {
-        db.close();
-        reject(err);
-      }
-    };
-  })`);
-}
+const noOfflineCache = 'indexedDB.databases().then(dbs => !dbs.some(db => db.name === "paraph_offline_v1"))';
 
 async function main() {
   console.log("=== Milestone 3 E2E Verification: OIDC, Share Links, Live ACL & Audit Log ===");
@@ -1466,9 +1442,15 @@ async function main() {
       "a document created after DocsHome unmounts must not navigate away from the editor",
     );
 
+    await browserC.session.evaluate(`new Promise((resolve, reject) => {
+      const request = indexedDB.open("paraph_offline_v1", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("doc_snapshots");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => { request.result.close(); resolve(true); };
+    })`);
     await browserC.session.navigate(docUrl);
     await browserC.session.waitForEditorLive();
-    await pollUntil("editor persists an offline snapshot", () => countOfflineSnapshots(otherEditor));
+    assert(await otherEditor.evaluate(noOfflineCache), "Legacy offline database survived startup");
     await otherEditor.evaluate("window.__PARAPH_TEST_HOOK__.setOffline(true)");
     await browserC.session.clickSelector('[data-testid="btn-sign-out"]');
     await browserC.session.waitForSelector('[data-testid="local-login-email"]');
@@ -1482,8 +1464,8 @@ async function main() {
     await otherEditor.navigate(`${server.baseUrl}/`);
     await otherEditor.waitForSelector('[data-testid="local-login-email"]');
     assert(
-      await countOfflineSnapshots(browserC.session) === 0,
-      "both editor tabs must leave the offline snapshot store empty after sign-out",
+      await browserC.session.evaluate(noOfflineCache),
+      "Editing or signing out recreated the offline database",
     );
     otherEditor.assertZeroErrors();
 

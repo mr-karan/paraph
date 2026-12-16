@@ -110,7 +110,7 @@ const statusLabel = computed(() => {
     case "connected":
       return "Live";
     case "offline":
-      return "Offline · saved in browser";
+      return "Offline · keep this tab open";
     case "reconnecting":
       return "Reconnecting";
     case "connecting":

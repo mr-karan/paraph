@@ -630,7 +630,7 @@ async function runVerification() {
         bob.evaluate(`document.querySelector('[data-testid="connection-pill"]')?.textContent?.trim()`),
         alice.evaluate(`Boolean(document.querySelector('.ProseMirror .remote-cursor[data-user="Bob"]'))`),
       ]);
-      return bobStatus === "Offline · saved in browser" && !aliceHasBobCursor;
+      return bobStatus === "Offline · keep this tab open" && !aliceHasBobCursor;
     });
 
     await Promise.all([

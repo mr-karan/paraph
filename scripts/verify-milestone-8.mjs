@@ -165,9 +165,17 @@ try {
   await offline(alice, true);
   await replace(alice, "an embedded", "a local");
   await hasProse(alice, "a local database");
+  const unloadAllowed = 'window.dispatchEvent(new Event("beforeunload", { cancelable: true }))';
+  assert(!await alice.evaluate(unloadAllowed), "Unsent edits did not block reload");
+  await alice.evaluate(`window.confirm = () => { window.leavePrompted = true; return false; }`);
+  await alice.clickSelector('[data-testid="nav-docs-home"]');
+  assert(await alice.evaluate("window.leavePrompted && location.pathname.startsWith('/d/')"),
+    "Leaving with unsent edits must ask first");
+  await alice.evaluate("delete window.confirm");
   await offline(alice, false);
   await alice.waitForEditorLive();
   await hasProse(owner, "a local database");
+  assert(await alice.evaluate(unloadAllowed), "Synced editor still blocks reload");
   await key(alice, "z", 2);
   await hasProse(owner, baseline);
 
@@ -259,7 +267,6 @@ try {
   await api(owner, `${recoveryPath}/members/${aliceUser.id}`, "PATCH", { role: "view" });
   await offline(alice, false);
   await hasText(alice, rescue, "permission to edit changed");
-  await alice.evaluate(`indexedDB.open = () => { throw new DOMException("Storage denied", "SecurityError"); }`);
   await alice.evaluate(`setTimeout(() => {
     [...document.querySelectorAll(${JSON.stringify(`${rescue} button`)})]
       .find(el => el.textContent.trim() === "Discard local edits & reload").click();

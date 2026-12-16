@@ -21,7 +21,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { LoroDoc } from "loro-prosemirror/wasm";
 import type { EditorState } from "prosemirror-state";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
+import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from "vue-router";
 import {
   ApiClientError,
   DocCollabClient,
@@ -249,6 +249,7 @@ let pendingSocket: ReturnType<typeof openDocumentSocket> | undefined;
 let activeSuggestController: SuggestModeController | null = null;
 let metadataRequestToken = 0;
 let metadataInFlightToken: number | null = null;
+let focusOnHydration = false;
 let mountSequence = 0;
 let isUnmounted = false;
 let approvalRefreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -324,7 +325,6 @@ async function loadDocMetadata(slug: string, token: number): Promise<void> {
       return;
     }
     session.applyDocRecord(record);
-    collabClient?.setDocumentId(record.id);
     document.title = `${record.title} · Paraph`;
     if (record.trashedAt !== null) {
       collabClient?.markDocTrashed();
@@ -365,6 +365,10 @@ interface ResetSeed {
 async function mountDocumentSession(resetSeed?: ResetSeed): Promise<void> {
   teardownSession(!resetSeed);
   const seq = ++mountSequence;
+  focusOnHydration = window.history.state?.focusEditor === true;
+  if (focusOnHydration) {
+    window.history.replaceState({ ...window.history.state, focusEditor: false }, "");
+  }
   shareDialogOpen.value = false;
 
   const slug =
@@ -515,7 +519,6 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
   let awaitingDevRole = devOpenAccess;
   const client = new DocCollabClient({
     slug,
-    documentId: session.docUuid || null,
     name: userName,
     role: userRole,
     colorIndex: userColor,
@@ -616,7 +619,6 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
       onDocEvent: (event) => {
         if (event.type === "doc.updated") {
           session.applyDocRecord(event.data);
-          collabClient?.setDocumentId(event.data.id);
           document.title = `${event.data.title} · Paraph`;
           syncEditorEditable();
         } else if (event.type === "doc.trashed") {
@@ -940,6 +942,17 @@ watch(
   { flush: "post" },
 );
 
+watch([editorRef, () => session.isHydrated], ([editor, hydrated]) => {
+  if (!focusOnHydration || !editor || !hydrated) return;
+  focusOnHydration = false;
+  if (editor.isEditable && document.activeElement === document.body) editor.view.focus();
+}, { flush: "post" });
+
+function focusEmptySheet() {
+  const editor = editorRef.value;
+  if (editor?.isEditable && editor.isEmpty) editor.view.focus();
+}
+
 function handleCanvasClick(event: MouseEvent) {
   if (!window.getSelection()?.isCollapsed) return;
   const target = event.target instanceof Element ? event.target : null;
@@ -1172,26 +1185,35 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   }
 }
 
+function confirmLeave(): boolean {
+  return !collabClient?.hasUnsentEdits() || window.confirm("Leave and lose unsent edits?");
+}
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (!collabClient?.hasUnsentEdits()) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function sessionKey(location: RouteLocationNormalized) {
+  const { name, role, color } = location.query;
+  return JSON.stringify([location.params.slug, name, role, color]);
+}
+
+onBeforeRouteLeave(confirmLeave);
+onBeforeRouteUpdate((to, from) => sessionKey(to) === sessionKey(from) || confirmLeave());
+watch(() => sessionKey(route), () => { void mountDocumentSession(); });
+
 onMounted(() => {
+  window.addEventListener("beforeunload", warnBeforeUnload);
   isUnmounted = false;
   session.setTheme(session.theme);
   window.addEventListener("keydown", handleEditorKeydown, true);
   void mountDocumentSession();
 });
 
-watch(
-  [
-    () => route.params["slug"],
-    () => route.query["name"],
-    () => route.query["role"],
-    () => route.query["color"],
-  ],
-  () => {
-    void mountDocumentSession();
-  },
-);
-
 onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", warnBeforeUnload);
   unregisterPalette();
   isUnmounted = true;
   mountSequence += 1;
@@ -1309,7 +1331,7 @@ onBeforeUnmount(() => {
         @jump="jumpToHeading($event, false)" @close="toggleOutline" />
       <div v-show="!markdown" ref="outlineViewport" class="workspace-split">
         <div class="document-sheet">
-          <section class="reading-col">
+          <section class="reading-col" @click.self="focusEmptySheet">
             <div class="reading-measure">
               <DocumentTitle in-page />
               <h1 class="print-document-title">{{ session.docTitle || session.docId }}</h1>

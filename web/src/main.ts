@@ -18,6 +18,13 @@ async function mountApp(): Promise<void> {
     initNativeKeyboard();
   }
 
+  // Earlier versions cached snapshots that the editor never restored.
+  try {
+    window.indexedDB?.deleteDatabase("paraph_offline_v1");
+  } catch {
+    // Storage can be disabled.
+  }
+
   const app = createApp(App);
   const pinia = createPinia();
   app.use(pinia);
