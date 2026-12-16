@@ -20,9 +20,9 @@ Open **API & MCP** at `/settings/tokens` and create a token. Each token has:
 - **Role ceiling**: `View`, `Comment`, `Suggest`, `Edit`, or `Owner`. The agent acts with the lower of this ceiling and your own role on each document. A `Suggest` token can never write directly, even on documents you own.
 - **Scope**: all documents you can reach, one team, or one document.
 - **Expiry**: 1 to 3650 days, or none.
-- **Admin access**: only for instance administrators, with an `Owner` ceiling and full scope. It unlocks the user search and audit log tools.
+- **Admin access**: only for instance administrators, with an `Owner` ceiling and full scope. It unlocks the user search and audit log tools. The same token can also change users, teams, tokens and webhooks through the REST API, so do not give it to a client that only needs to read.
 
-Paraph shows the token once and stores only its hash. Revoke tokens at `/settings/tokens`. Administrators can list and revoke every token at `/admin`.
+Paraph shows the token once. It stores a hash, and the first 16 characters so you can recognize the token in the list. Revoke tokens at `/settings/tokens`. Administrators can list and revoke every token at `/admin`.
 
 ## Client setup
 
@@ -69,11 +69,13 @@ Each tool checks the owner’s document access and the token’s scope and role 
 
 | Tool | Purpose |
 | :--- | :--- |
-| `docs_list` | Search documents by text, status, team, scope, or tag |
+| `docs_list` | Search documents by text, status, team, folder, scope, or tag |
+| `list_folders` | List personal and team folders |
+| `get_backlinks` | List the documents that link to a document |
 | `templates_list` | List document templates |
 | `doc_read` | Read Markdown. `mode: "accepted"` (default) or `"critic"` for CriticMarkup with open suggestions and comments |
 | `doc_outline` | Heading hierarchy |
-| `doc_create` | Create a document from Markdown or a template |
+| `doc_create` | Create a document from Markdown or a template, optionally in a folder |
 | `doc_update_meta` | Change title or tags, or move to trash |
 | `doc_edit_markdown` | Replace the whole body. `mode: "suggest"` needs `Suggest`, `mode: "edit"` needs `Edit` |
 | `doc_patch_section` | Replace one section by `heading`, or one exact substring by `oldText`. Same modes as above |
@@ -116,13 +118,29 @@ An agent with a `Suggest` token reviewing an RFC:
 ```
 docs_list          { "q": "RFC caching" }
 doc_read           { "docId": "…", "mode": "critic" }
-doc_patch_section  { "docId": "…", "heading": "Rollout", "newText": "…", "mode": "suggest" }
+doc_patch_section  { "docId": "…", "heading": "Rollout", "newText": "…", "mode": "suggest",
+                     "expectedFrontiersHash": "<frontiersHash from doc_read>" }
 comment_create     { "docId": "…", "bodyMd": "Proposed a staged rollout.", "suggestionId": "…" }
 ```
 
 The author sees the redline and the comment in the margin and accepts or rejects it.
 
+## Several agents on one document
+
+Give each agent its own token. They coordinate through the document, where each one reads the open suggestions and comment threads from the others and from people.
+
+| Who | Token | What it does |
+| :--- | :--- | :--- |
+| Drafting agent | `Edit` | Writes the first draft with `doc_create`. Asks people for review with `review_request`. |
+| Review agent | `Suggest` | Reads with `doc_read` in `critic` mode. Suggests changes with `doc_patch_section`. |
+| Reply agent | `Suggest` | Reads the threads with `comments_list`. Answers each one with `comment_reply`. |
+| People | `Edit` or `Owner` | Accept or reject each suggestion. Approve the document. |
+
+Paraph does not run or schedule agents. You run them in your own MCP clients.
+
 ## Limits and monitoring
+
+- A request to `/mcp` can be up to 4 MiB. Use `doc_patch_section` for large documents.
 
 - MCP requests share the HTTP listener and the same per-document authorization as the REST API.
 - `paraph_mcp_requests_total` and `paraph_mcp_tool_calls_total` on `/metrics` count traffic. See [self-hosting.md](self-hosting.md#prometheus-metrics).

@@ -23,15 +23,18 @@ Paraph ships as one binary with the web app embedded, and as a multi-arch contai
 
 The repository ships two Compose templates in [`deploy/`](../deploy). Both read settings from `deploy/.env` and bind Paraph to `127.0.0.1:8080` on the host, so a reverse proxy terminates TLS.
 
-Create `deploy/.env` with mode `0600`:
+Clone the repository and create `deploy/.env`, readable only by you. Use your own domain and email. The command generates the admin password.
 
-```dotenv
+```sh
+git clone https://github.com/mr-karan/paraph && cd paraph
+(umask 077; cat > deploy/.env) <<EOF
 PARAPH__APP__PUBLIC_URL=https://docs.example.com
 PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD='replace-with-a-generated-password'
-# Pin a release instead of latest:
-# PARAPH_IMAGE=ghcr.io/mr-karan/paraph:v0.1.0
+PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$(head -c 24 /dev/urandom | base64)
+EOF
 ```
+
+To pin a release instead of `latest`, add `PARAPH_IMAGE=ghcr.io/mr-karan/paraph:v0.2.3`.
 
 ### SQLite
 
@@ -43,13 +46,27 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d
 
 ### PostgreSQL
 
-Add `POSTGRES_PASSWORD` to `deploy/.env`. The template puts it in a connection URL, so use a URL-safe value such as the output of `openssl rand -hex 32`.
+Add `POSTGRES_PASSWORD` to `deploy/.env`. The template puts it in a connection URL, so use a URL-safe value such as 64 hex characters:
+
+```sh
+echo "POSTGRES_PASSWORD=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> deploy/.env
+```
+
+Then start both containers:
 
 ```sh
 docker compose --env-file deploy/.env -f deploy/docker-compose.postgres.yml up -d
 ```
 
 PostgreSQL data and Paraph attachments use separate volumes (`paraph-pgdata`, `paraph-attachments`).
+
+### First sign-in
+
+Check that Paraph is up, then open your public URL and sign in with the email and password from `deploy/.env`:
+
+```sh
+curl http://127.0.0.1:8080/api/v1/health
+```
 
 ### Image details
 
@@ -61,11 +78,19 @@ PostgreSQL data and Paraph attachments use separate volumes (`paraph-pgdata`, `p
 
 ## Single binary with systemd
 
-1. Download the tarball for your platform from [GitHub Releases](https://github.com/mr-karan/paraph/releases) and check it:
+These steps are for Linux with glibc 2.34 or newer. For arm64, use `aarch64-unknown-linux-gnu` in the archive name.
+
+1. Download the release, check it and install the binary. The config and systemd unit come from the same tag.
 
    ```sh
-   sha256sum --check --ignore-missing SHA256SUMS
-   tar -xzf paraph-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+   V=v0.2.3
+   A=paraph-$V-x86_64-unknown-linux-gnu.tar.gz
+   R=https://github.com/mr-karan/paraph/releases/download/$V
+   S=https://raw.githubusercontent.com/mr-karan/paraph/$V
+   curl -fLO "$R/$A" && curl -fLO "$R/SHA256SUMS" &&
+   curl -fLO "$S/config.sample.toml" && curl -fLO "$S/deploy/paraph.service" &&
+   sha256sum --check --ignore-missing SHA256SUMS &&
+   tar -xzf "$A" &&
    sudo install -m 0755 paraph /usr/local/bin/paraph
    ```
 
@@ -105,7 +130,7 @@ PostgreSQL data and Paraph attachments use separate volumes (`paraph-pgdata`, `p
 4. Install and start the unit. [`deploy/paraph.service`](../deploy/paraph.service) uses `StateDirectory=paraph` and a hardened sandbox.
 
    ```sh
-   sudo install -m 0644 deploy/paraph.service /etc/systemd/system/paraph.service
+   sudo install -m 0644 paraph.service /etc/systemd/system/paraph.service
    sudo systemctl daemon-reload
    sudo systemctl enable --now paraph.service
    journalctl -u paraph -f
@@ -119,7 +144,7 @@ The proxy must pass WebSocket upgrades (`/api/v1/docs/{id}/ws`), keep Server-Sen
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile) handles TLS, WebSockets, and SSE, and hides `/metrics` from the public:
+[`deploy/Caddyfile`](../deploy/Caddyfile) handles TLS, WebSockets, and SSE, and hides `/metrics` from the public. Change the domain to yours:
 
 ```caddy
 docs.example.com {
@@ -188,7 +213,7 @@ In the environment, use a comma-separated list: `PARAPH__SERVER__TRUSTED_PROXIES
 | `app.public_url` | `http://127.0.0.1:8080` | Use `https://` in production. Enables `__Host-` `Secure` cookies. |
 | `server.listen` | `127.0.0.1:8080` | The container image sets `0.0.0.0:8080`. |
 | `server.trusted_proxies` | `[]` | See [Trusted proxies](#trusted-proxies). |
-| `db.url` | `sqlite://paraph.db` | `sqlite://...` or `postgres://...`. Add `?mode=rwc` to let SQLite create the file. |
+| `db.url` | `sqlite://paraph.db` | `sqlite://...` or `postgres://...`. A relative SQLite path starts from the working directory of the process, so use an absolute one. |
 | `storage.data_dir` | `paraph-data` beside the database | Set a durable absolute path for PostgreSQL. |
 | `storage.max_attachment_bytes` | `20971520` | Per upload. |
 | `auth.session_ttl_days` | `14` | Sliding session lifetime, 1 to 365. |
@@ -218,11 +243,13 @@ Scrape the main listener from inside your network (`http://paraph:8080/metrics` 
 | Endpoint | Response |
 | :--- | :--- |
 | `GET /healthz` | `ok` while the process is up. |
-| `GET /api/v1/health` | `{"data":{"status":"ok","version":"0.1.0","db":"sqlite"}}`, or `503 DB_UNAVAILABLE` when the database is unreachable. |
+| `GET /api/v1/health` | `{"data":{"status":"ok","version":"0.2.3","db":"sqlite"}}`, or `503 DB_UNAVAILABLE` when the database is unreachable. |
 
 ## Backup, restore, and export
 
-Run these with the same configuration and environment as the service, as a user that can read the database and attachments. Each command refuses to overwrite an existing output path.
+A backup holds the database and the attachments. Copying only the database leaves the images behind.
+
+Run these commands with the same configuration and environment as the service, as the same user. Each one stops if the source database does not exist or the output file already does, and prints the number of documents it saved.
 
 ```sh
 # Database rows and attachments in one portable archive.
@@ -232,27 +259,62 @@ paraph backup --config /etc/paraph/config.toml --out /backups/paraph-2026-12-01.
 paraph export-all --config /etc/paraph/config.toml --out /backups/paraph-documents.tar.zst
 ```
 
-In the container, run them with `docker compose exec`:
+Single documents export from the editor or from `GET /api/v1/docs/{id}/export?format=md|critic|zip`.
+
+### Back up from Compose
+
+Write the archive inside the container, then move it off the data volume:
 
 ```sh
-docker compose -f deploy/docker-compose.sqlite.yml exec paraph \
-  paraph backup --out /data/paraph-backup.tar.zst
+compose() { docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml "$@"; }
+name=paraph-$(date +%Y%m%d-%H%M%S).tar.zst
+compose exec paraph paraph backup --out "/data/$name" &&
+compose cp "paraph:/data/$name" "./$name" &&
+compose exec paraph rm "/data/$name"
 ```
 
-Backups are portable between SQLite and PostgreSQL. To restore, point a configuration at an empty database and an empty attachment directory, keep the target service stopped, and run:
+Keep a copy on another machine.
+
+### Restore
+
+Restore needs an empty database and an empty attachment directory. Backups move between SQLite and PostgreSQL in both directions.
 
 ```sh
 paraph restore --config /path/to/empty-target.toml \
   --in paraph-backup.tar.zst --confirm-empty-target
 ```
 
-`--max-expanded-bytes` caps the uncompressed size staged during restore (2 GiB by default).
+In Compose, use a new project so the running one stays untouched, and leave its `paraph` service stopped:
 
-Single documents export from the editor or from `GET /api/v1/docs/{id}/export?format=md|critic|zip`.
+```sh
+compose() { docker compose -p paraph-restore --env-file deploy/.env -f deploy/docker-compose.sqlite.yml "$@"; }
+compose run -T --rm --no-deps --entrypoint sh paraph -ec \
+  'umask 077; cat > /tmp/in.tar.zst; paraph restore --in /tmp/in.tar.zst --confirm-empty-target' < paraph-backup.tar.zst
+```
+
+For PostgreSQL, start the new database first with `compose up -d --wait postgres`.
+
+Restore stages the archive uncompressed and stops at 2 GiB. Raise `--max-expanded-bytes` for a larger one, and leave that much free disk.
+
+A restore also brings back the access that existed when the backup was taken. Sessions signed out since then work again, and so do revoked tokens and share links, old roles and old webhooks. Before you let anyone in, revoke sessions and review tokens and webhooks in `/admin`, and check the share links on sensitive documents.
+
+Try a restore before you need one: restore to a new target, open a document and check that its images load.
 
 ## Upgrades
 
-Migrations run automatically at startup. Take a `paraph backup` before upgrading, then replace the binary or pull the new image and restart. Release notes call out any change that needs manual steps.
+Take a backup first. Migrations run when the new version starts, and an older version may not open the database afterwards. Release notes call out any change that needs manual steps.
+
+With Compose, set the new tag in `PARAPH_IMAGE` if you pin one, then pull and recreate the container. `restart` keeps the old image.
+
+```sh
+compose() { docker compose --env-file deploy/.env -f deploy/docker-compose.sqlite.yml "$@"; }
+compose pull paraph && compose up -d --wait paraph
+curl http://127.0.0.1:8080/api/v1/health
+```
+
+With systemd, repeat step 1 of the [binary install](#single-binary-with-systemd) and run `sudo systemctl restart paraph`.
+
+The health response shows the running version. To go back to the older version, restore the backup into a new target with that version.
 
 ## Public demo
 

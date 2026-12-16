@@ -71,7 +71,7 @@ PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
 PARAPH__AUTH__LOCAL_ADMIN_PASSWORD='a-long-generated-password'
 ```
 
-- Paraph hashes the password with Argon2id at startup and stores only the hash. Changing the value and restarting rotates it.
+- Paraph hashes the password with Argon2id at startup and stores only the hash. Change the value and restart to rotate it. In Compose, run `up -d` to recreate the container, because `restart` keeps the old environment.
 - Login attempts are rate limited per client IP and per email. Set `server.trusted_proxies` behind a reverse proxy so the limit applies to real client addresses.
 - `auth.disable_local = true` (`PARAPH__AUTH__DISABLE_LOCAL=true`) turns local sign-in off entirely. The endpoint then returns `403`.
 
