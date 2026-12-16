@@ -789,7 +789,7 @@ async fn request_context_middleware(
         &state.trusted_proxies,
         state.cookie_policy,
         &state.store,
-        state.config.auth.session_ttl_days,
+        (path != notifications::STREAM_PATH).then_some(state.config.auth.session_ttl_days),
     )
     .await
     {

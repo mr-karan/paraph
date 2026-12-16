@@ -196,6 +196,53 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert_eq!(stream.headers()["content-type"], "text/event-stream");
+    // Invalidate two other streams for the same user before publishing.
+    let signed_out = cookie(&store, &s.url, editor).await;
+    let mut logged_out_stream = Client::new()
+        .get(format!("{}{inbox}/stream", s.url))
+        .header("cookie", &signed_out)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    api(
+        &s,
+        "/api/v1/auth/logout",
+        Method::POST,
+        &signed_out,
+        Value::Null,
+        200,
+    )
+    .await;
+    let token = api(
+        &s,
+        "/api/v1/tokens",
+        Method::POST,
+        &member,
+        json!({"name":"inbox","roleCeiling":"edit"}),
+        201,
+    )
+    .await;
+    let mut revoked_stream = Client::new()
+        .get(format!("{}{inbox}/stream", s.url))
+        .bearer_auth(token["data"]["rawToken"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let key = token["data"]["token"]["id"].as_str().unwrap();
+    api(
+        &s,
+        &format!("/api/v1/tokens/{key}"),
+        Method::DELETE,
+        &member,
+        Value::Null,
+        200,
+    )
+    .await;
+
     let base = format!("/api/v1/docs/{}", doc.id);
     let comment = api(
         &s,
@@ -212,6 +259,13 @@ async fn exercise(url: &str) {
         .unwrap()
         .unwrap()
         .unwrap();
+    for closed in [&mut logged_out_stream, &mut revoked_stream] {
+        let chunk = tokio::time::timeout(Duration::from_secs(2), closed.chunk())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(chunk.is_none(), "notification delivered after revocation");
+    }
     let text = std::str::from_utf8(&event).unwrap();
     assert!(
         text.contains("event: notification") && text.contains(thread),

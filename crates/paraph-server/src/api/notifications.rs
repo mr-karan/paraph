@@ -4,6 +4,10 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use std::{collections::BTreeSet, convert::Infallible};
 use tokio::sync::{broadcast, mpsc};
 
+use tokio_stream::StreamExt;
+
+pub(super) const STREAM_PATH: &str = "/api/v1/notifications/stream";
+
 pub(super) type Broadcast = broadcast::Sender<(Uuid, String)>;
 
 pub(super) fn routes(state: AppState) -> Router<AppState> {
@@ -12,7 +16,7 @@ pub(super) fn routes(state: AppState) -> Router<AppState> {
         .route("/api/v1/notifications/unread-count", get(count))
         .route("/api/v1/notifications/{id}/read", post(read))
         .route("/api/v1/notifications/read-all", post(read_all))
-        .route("/api/v1/notifications/stream", get(stream))
+        .route(STREAM_PATH, get(stream))
         .route_layer(middleware::from_fn_with_state(state, authorize))
 }
 async fn authorize(
@@ -85,6 +89,7 @@ async fn read_all(State(s): State<AppState>, Extension(uid): Extension<Uuid>) ->
 }
 async fn stream(
     State(s): State<AppState>,
+    Extension(ctx): Extension<RequestContext>,
     Extension(uid): Extension<Uuid>,
 ) -> Result<Response, HistoryApiError> {
     let mut events = s.notifications.subscribe();
@@ -113,7 +118,29 @@ async fn stream(
             }
         }
     });
-    Ok(Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
+    // Check at dequeue time so a slow reader cannot drain queued events after logout.
+    let session = ctx.session_token_hash;
+    let token = ctx.api_token.map(|t| t.hash);
+    let dev = s.config.auth.dev_open_access;
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx)
+        .then(move |event| {
+            let store = s.store.clone();
+            let session = session.clone();
+            let token = token.clone();
+            async move {
+                let active = if let Some(hash) = session {
+                    matches!(store.lookup_active_session(&hash).await, Ok(Some((user, _))) if user.id == uid)
+                } else if let Some(hash) = token {
+                    matches!(store.authenticate_token(&hash).await, Ok(Some((owner, token)))
+                        if owner == uid && token.team_id.is_none() && token.doc_id.is_none())
+                } else {
+                    dev && uid == DEFAULT_OWNER_ID
+                };
+                active.then_some(event)
+            }
+        })
+        .map_while(std::convert::identity);
+    Ok(Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response())
 }

@@ -23,7 +23,9 @@ async function verifyWriteRoutes(baseUrl, full = false) {
     const source = await Bun.file(file).text();
     assert(!/\.\s*(?:nest|nest_service|route_service)\s*\(/.test(source),
       `Unsupported router registration in ${file}; extend the demo route verifier`);
-    for (const declaration of source.split(".route(").slice(1)) {
+    const paths = new Map([...source.matchAll(/const (\w+): &str = ("[^"]+");/g)].map(([, key, path]) => [key, path]));
+    const routes = source.replace(/\.route\((\w+),/g, (match, name) => paths.has(name) ? ".route(" + paths.get(name) + "," : match);
+    for (const declaration of routes.split(".route(").slice(1)) {
       let depth = 1;
       let end = 0;
       for (; end < declaration.length && depth; end++) {

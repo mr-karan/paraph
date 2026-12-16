@@ -118,7 +118,7 @@ pub async fn extract_request_context(
     trusted_proxies: &[IpCidr],
     cookie_policy: CookiePolicy,
     store: &DbStore,
-    session_ttl_days: u64,
+    session_ttl_days: Option<u64>,
 ) -> Result<RequestContext, ServerError> {
     let ip_addr = extract_client_ip(headers, peer_addr, trusted_proxies);
     let user_agent = headers
@@ -162,10 +162,17 @@ pub async fn extract_request_context(
     let (session_user, session_token_hash, raw_session_token, session_slid, session_expires_at) =
         if let Some(raw_token) = get_cookie(headers, cookie_policy.session_cookie_name()) {
             let token_hash = sha256_bytes(&raw_token);
-            match store
-                .get_session_user(&token_hash, session_ttl_days)
-                .await?
-            {
+            let session = match session_ttl_days {
+                Some(days) => store.get_session_user(&token_hash, days).await?,
+                None => store.lookup_active_session(&token_hash).await?.map(
+                    |(user, session_expires_at)| crate::store::SessionUserRecord {
+                        user,
+                        session_expires_at,
+                        slid: false,
+                    },
+                ),
+            };
+            match session {
                 Some(session) => (
                     Some(session.user),
                     Some(token_hash),
