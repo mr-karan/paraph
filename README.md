@@ -9,7 +9,7 @@
 Edit together in real time with suggesting mode, margin comments, approvals and version history.
 Write in rich text or Markdown source, and export Markdown at any time.
 
-[Website](https://paraph.page) · [Live demo](https://demo.paraph.page) · [Self-hosting](docs/self-hosting.md) · [MCP and agents](docs/mcp-agents.md)
+[Website](https://paraph.page) · [Live demo](https://demo.paraph.page) · [Docs](https://paraph.page/docs/) · [Self-hosting](docs/self-hosting.md) · [MCP and agents](docs/mcp-agents.md)
 
 [![CI](https://github.com/mr-karan/paraph/actions/workflows/ci.yml/badge.svg)](https://github.com/mr-karan/paraph/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/mr-karan/paraph)](https://github.com/mr-karan/paraph/releases/latest)

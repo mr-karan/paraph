@@ -2,6 +2,23 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://paraph.page/</loc>
-    <changefreq>weekly</changefreq>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/</loc>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/self-hosting/</loc>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/authentication/</loc>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/mcp-agents/</loc>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/git-sync/</loc>
+  </url>
+  <url>
+    <loc>https://paraph.page/docs/architecture/</loc>
   </url>
 </urlset>

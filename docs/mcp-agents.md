@@ -109,7 +109,7 @@ The safest setup gives an agent a `Suggest` token. The agent then sends Markdown
 2. `paraph-core` diffs it block by block against the accepted baseline on a staged fork of the document and writes the difference as suggestion marks attributed to the token's actor. Baseline text is marked for deletion, never removed.
 3. The staged result must stay within `server.max_doc_bytes`. Only then is it committed to the WAL and broadcast to open editors. On any error nothing changes.
 
-A `Suggest` token cannot request `mode: "edit"`, resolve suggestions or submit a review decision. Human peers in Suggesting mode, who send raw CRDT updates over the WebSocket, go through the stricter `validate_suggest_update` check described in [architecture.md](architecture.md#crdt-and-rooms).
+A `Suggest` token cannot request `mode: "edit"`, resolve suggestions or submit a review decision. Human peers in Suggesting mode, who send raw CRDT updates over the WebSocket, go through the stricter `validate_suggest_update` check described in [Architecture](architecture.md#crdt-and-rooms).
 
 Pass `expectedFrontiersHash` from a previous `doc_read` to `doc_edit_markdown` or `doc_patch_section` to make the write fail if someone edited the document in between.
 
@@ -147,5 +147,5 @@ Paraph does not run or schedule agents. You run them in your own MCP clients.
 - A request to `/mcp` can be up to 4 MiB. Use `doc_patch_section` for large documents.
 
 - MCP requests share the HTTP listener and the same per-document authorization as the REST API.
-- `paraph_mcp_requests_total` and `paraph_mcp_tool_calls_total` on `/metrics` count traffic. See [self-hosting.md](self-hosting.md#prometheus-metrics).
+- `paraph_mcp_requests_total` and `paraph_mcp_tool_calls_total` on `/metrics` count traffic. See [Self-hosting](self-hosting.md#prometheus-metrics).
 - Every write through MCP is recorded in the audit log with `via: mcp` and the token id.

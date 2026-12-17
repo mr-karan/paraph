@@ -97,4 +97,4 @@ Every request then acts as the document owner. Paraph refuses this setting unles
 
 ## API tokens
 
-Agents and scripts authenticate with scoped bearer tokens instead of sessions. See [mcp-agents.md](mcp-agents.md).
+Agents and scripts authenticate with scoped bearer tokens instead of sessions. See [MCP and AI agents](mcp-agents.md).

@@ -5,6 +5,8 @@ on:
     branches: ["main"]
     paths:
       - "site/**"
+      - "docs/*.md"
+      - "scripts/build-docs.mjs"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -24,6 +26,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+      - name: Build the docs pages
+        run: bun scripts/build-docs.mjs
       - name: Set custom domain
         run: printf 'paraph.page\n' > site/CNAME
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

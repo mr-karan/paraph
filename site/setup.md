@@ -2,7 +2,7 @@
 
 Instructions for an AI agent that installs Paraph for its user. Paraph is a self-hosted collaborative Markdown editor. These steps run it with Docker Compose and SQLite, behind HTTPS.
 
-If you are a person, paste this into your agent: `Set up Paraph on my server. Follow https://paraph.page/setup.md`. To do it by hand, read the [self-hosting guide](https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md).
+If you are a person, paste this into your agent: `Set up Paraph on my server. Follow https://paraph.page/setup.md`. To do it by hand, read the [self-hosting guide](https://paraph.page/docs/self-hosting/).
 
 ## Rules
 
