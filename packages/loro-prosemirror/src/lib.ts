@@ -250,7 +250,14 @@ export function resolvePmRangeToLoroText(
   return null;
 }
 
+export interface TextBlockChange {
+  from: number;
+  oldEnd: number;
+  newEnd: number;
+}
+
 function applyTextStep(
+  root: LoroNode,
   doc: LoroDocType,
   mapping: LoroNodeMapping,
   tr: Transaction,
@@ -286,10 +293,15 @@ function applyTextStep(
       $oldFrom.depth !== 1 || $newFrom.depth !== 1 ||
       !$oldFrom.parent.sameMarkup($newFrom.parent)) return false;
   const blockId = WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get($oldFrom.parent);
-  const block = blockId && doc.getContainerById(blockId);
-  if (!(block instanceof LoroMap)) return false;
+  const block = getLoroMapChildren(root).get($oldFrom.index(0));
+  if (!(block instanceof LoroMap) || block.id !== blockId) return false;
   updateLoroMap(block, $newFrom.parent, mapping);
-  return true;
+  // The block is already synchronized. Record the new root so the final
+  // reconciliation skips its unchanged siblings.
+  const rootId = root.id;
+  mapping.set(rootId, after);
+  WEAK_NODE_TO_LORO_CONTAINER_MAPPING.set(after, rootId);
+  return { from: $oldFrom.before(), oldEnd: $oldFrom.after(), newEnd: $newFrom.after() };
 }
 
 export function updateLoroToPmState(
@@ -298,7 +310,7 @@ export function updateLoroToPmState(
   editorState: EditorState,
   containerId?: ContainerID,
   transactions: readonly Transaction[] = [],
-): void {
+): TextBlockChange | null {
   const node = editorState.doc;
   let map: LoroNode;
   if (containerId) {
@@ -320,12 +332,16 @@ export function updateLoroToPmState(
 
   // Replay text steps at their exact offsets so equal substrings and disjoint
   // replacements preserve the identities of untouched characters.
+  let singleChange: TextBlockChange | null = null;
   if (!isInit) {
     for (const tr of transactions) {
       tr.docs.forEach((before, index) => {
         const after = tr.docs[index + 1] ?? tr.doc;
-        if (!applyTextStep(doc, mapping, tr, index, before, after)) {
+        const change = applyTextStep(map, doc, mapping, tr, index, before, after);
+        if (!change) {
           updateLoroMap(map, after, mapping);
+        } else if (transactions.length === 1 && tr.steps.length === 1 && after === node) {
+          singleChange = change;
         }
       });
     }
@@ -336,6 +352,7 @@ export function updateLoroToPmState(
   } else {
     doc.commit("loroSyncPlugin");
   }
+  return singleChange;
 }
 
 export function getSuggestionBlock(value: unknown) {

@@ -12,6 +12,7 @@ import {
   createNodeFromLoroObj,
   type LoroNode,
   type LoroNodeMapping,
+  type TextBlockChange,
   ROOT_DOC_KEY,
   safeSetSelection,
   updateLoroToPmState,
@@ -41,9 +42,19 @@ function getRootLoroMap(state: LoroSyncPluginState): LoroNode {
   return state.doc.getMap(ROOT_DOC_KEY);
 }
 
-function mountedTextblocks(doc: Node, sync: LoroSyncPluginState): Map<ContainerID, MountedText> {
+function mountedTextblocks(
+  doc: Node, sync: LoroSyncPluginState, change: TextBlockChange | null,
+): Map<ContainerID, MountedText> {
   const offsets = new Map<ContainerID, MountedText>();
-  doc.descendants((node, pos) => {
+  // Comment selection depends on document order. Keep the prefix, remount the
+  // edited block (including inline atoms), then shift the untouched suffix.
+  if (change) {
+    for (const [id, part] of sync.textblocks) {
+      if (part.from >= change.from) break;
+      offsets.set(id, part);
+    }
+  }
+  doc.nodesBetween(change?.from ?? 0, change?.newEnd ?? doc.content.size, (node, pos) => {
     if (!node.isTextblock) return true;
     const id = WEAK_NODE_TO_LORO_CONTAINER_MAPPING.get(node);
     const block = id && sync.doc.getContainerById(id);
@@ -63,6 +74,15 @@ function mountedTextblocks(doc: Node, sync: LoroSyncPluginState): Map<ContainerI
     }
     return false;
   });
+  if (change) {
+    const delta = change.newEnd - change.oldEnd;
+    for (const [id, part] of sync.textblocks) {
+      if (part.from < change.oldEnd) continue;
+      offsets.set(id, delta === 0 ? part : {
+        text: part.text, from: part.from + delta, to: part.to + delta,
+      });
+    }
+  }
   return offsets;
 }
 
@@ -108,9 +128,10 @@ export const LoroSyncPlugin = (
             meta?.type === "non-local-updates" ? meta.changedBy : "local",
         };
 
+        let change: TextBlockChange | null = null;
         switch (meta?.type) {
           case "doc-changed":
-            updateLoroToPmState(
+            change = updateLoroToPmState(
               nextState.doc,
               nextState.mapping,
               newEditorState,
@@ -126,7 +147,7 @@ export const LoroSyncPlugin = (
         }
         // Local edits are synchronized by the appended transaction.
         if (meta?.type === "doc-changed" || (meta && tr.docChanged)) {
-          nextState.textblocks = mountedTextblocks(tr.doc, nextState);
+          nextState.textblocks = mountedTextblocks(tr.doc, nextState, change);
         }
         return nextState;
       },
