@@ -1,27 +1,40 @@
-// Paraph landing page: copy buttons on the MCP and self-host code boxes.
-(() => {
-  "use strict";
+const review = document.querySelector(".suggestion");
+const controls = review.querySelector(".decision");
+const inserted = review.querySelector("ins");
+const undo = controls.querySelector('[data-action="undo"]');
+let lastChoice;
 
-  for (const box of document.querySelectorAll("[data-codebox]")) {
-    const button = box.querySelector("[data-copy]");
-    const label = box.querySelector("[data-copy-label]");
-    const status = box.querySelector("[data-copy-status]");
-    let timer;
-    button.addEventListener("click", async () => {
-      const panel = [...box.querySelectorAll("pre")].find((pre) => getComputedStyle(pre).visibility === "visible");
-      let done = "Copied";
-      try {
-        await navigator.clipboard.writeText(panel.textContent.trim() + "\n");
-      } catch {
-        done = "Copy failed";
-      }
-      label.textContent = done;
-      status.textContent = done === "Copied" ? "Copied to the clipboard" : "Could not copy. Select the text instead.";
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        label.textContent = "Copy";
-        status.textContent = "";
-      }, 1800);
-    });
+controls.hidden = false;
+controls.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+
+  const action = button.dataset.action;
+  const decided = action !== "undo";
+  if (decided) lastChoice = button;
+  inserted.hidden = action === "reject";
+  review.classList.toggle("resolved", decided);
+  for (const control of controls.querySelectorAll("button")) {
+    control.hidden = control === undo ? !decided : decided;
   }
-})();
+  controls.querySelector('[role="status"]').textContent =
+    { accept: "Accepted", reject: "Rejected", undo: "" }[action];
+  (decided ? undo : lastChoice).focus({ preventScroll: true });
+});
+
+const copy = document.querySelector(".copy");
+const label = copy.querySelector("span");
+const commands = document.querySelector(".terminal pre");
+let timer;
+copy.hidden = false;
+copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(commands.textContent + "\n");
+    label.textContent = "Copied";
+  } catch {
+    window.getSelection().selectAllChildren(commands);
+    label.textContent = "Selected";
+  }
+  clearTimeout(timer);
+  timer = setTimeout(() => { label.textContent = "Copy"; }, 2200);
+});

@@ -3,23 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Paraph: Collaborative Markdown docs on your server</title>
+    <title>Paraph | Collaborative Markdown. On your own server.</title>
     <meta
       name="description"
-      content="Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history."
+      content="Collaborative Markdown. On your own server. Write in real time, suggest edits and leave comments just like in Google Docs."
     />
     <link rel="canonical" href="https://paraph.page/" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#F3F0E8" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0E1013" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101315" media="(prefers-color-scheme: dark)" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Paraph" />
     <meta property="og:url" content="https://paraph.page/" />
-    <meta property="og:title" content="Paraph: Collaborative Markdown docs on your server" />
+    <meta property="og:title" content="Paraph | Collaborative Markdown. On your own server." />
     <meta
       property="og:description"
-      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Export Markdown at any time."
+      content="Collaborative Markdown. On your own server. Write in real time, suggest edits and leave comments just like in Google Docs."
     />
     <meta property="og:image" content="https://paraph.page/assets/og-card.png" />
     <meta property="og:image:type" content="image/png" />
@@ -27,18 +27,18 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Paraph. Collaborative Markdown docs on your server, showing the editor in suggesting mode."
+      content="Paraph. Collaborative Markdown. On your own server. A team reviews suggested edits to a Postgres proposal."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Paraph: Collaborative Markdown docs on your server" />
+    <meta name="twitter:title" content="Paraph | Collaborative Markdown. On your own server." />
     <meta
       name="twitter:description"
-      content="Edit together in real time with suggesting mode, margin comments, approvals and version history. Export Markdown at any time."
+      content="Collaborative Markdown. On your own server. Write in real time, suggest edits and leave comments just like in Google Docs."
     />
     <meta name="twitter:image" content="https://paraph.page/assets/og-card.png" />
     <meta
       name="twitter:image:alt"
-      content="Paraph. Collaborative Markdown docs on your server, showing the editor in suggesting mode."
+      content="Paraph. Collaborative Markdown. On your own server. A team reviews suggested edits to a Postgres proposal."
     />
 
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
@@ -50,17 +50,18 @@
       type="font/woff2"
       crossorigin
     />
+    <link rel="preload" as="image" href="/assets/renders/hero-crop-light.webp" media="(width <= 740px) and (prefers-color-scheme: light)" />
+    <link rel="preload" as="image" href="/assets/renders/hero-crop-dark.webp" media="(width <= 740px) and (prefers-color-scheme: dark)" />
+    <link rel="preload" as="image" href="/assets/renders/editor-suggesting-light.webp" media="(width > 740px) and (prefers-color-scheme: light)" />
+    <link rel="preload" as="image" href="/assets/renders/editor-suggesting-dark.webp" media="(width > 740px) and (prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/styles.css" />
-    <script>
-      document.documentElement.classList.add("js");
-    </script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "Paraph",
         "url": "https://paraph.page/",
-        "description": "Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history.",
+        "description": "Collaborative Markdown. On your own server. Write in real time, suggest edits and leave comments just like in Google Docs.",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Linux, macOS",
         "softwareVersion": "0.3.0",
@@ -85,697 +86,200 @@
         />
         <path class="flourish" d="M4.2 19.7C8.2 17.9 13.7 17.8 19.8 19.3" stroke-width="2.05" />
       </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-3" /></symbol>
     </svg>
 
     <a class="skip" href="#main">Skip to content</a>
 
     <header class="site-head wrap">
-      <div class="site-head-inner">
-        <a class="brand" href="/" aria-label="Paraph home">
-          <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
-          <span>Paraph</span>
+      <a class="brand" href="/" aria-label="Paraph home">
+        <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
+        Paraph
+      </a>
+      <nav aria-label="Main">
+        <a href="#self-host">Self-host</a>
+        <a href="#docs">Docs</a>
+        <a href="https://github.com/mr-karan/paraph">
+          GitHub <svg class="ic external" aria-hidden="true"><use href="#i-arrow" /></svg>
         </a>
-        <nav aria-label="Main">
-          <ul class="nav">
-            <li><a href="#editing">Features</a></li>
-            <li class="nav-wide"><a href="#mobile">Mobile</a></li>
-            <li class="nav-wide"><a href="#agents">AI agents</a></li>
-            <li><a href="#self-host">Self-host</a></li>
-            <li><a href="https://github.com/mr-karan/paraph">GitHub</a></li>
-          </ul>
-        </nav>
-      </div>
+      </nav>
     </header>
 
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <h1 id="hero-title">Collaborative Markdown docs on your server.</h1>
-          <div class="hero-side">
-            <p class="lead">
-              Edit together in real time with suggesting mode, margin comments, approvals and
-              version history.
-            </p>
-            <div class="actions">
-              <a class="button primary" href="https://demo.paraph.page">
-                <span>Try the demo</span>
-                <svg class="ic btn-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-              </a>
-              <a class="button" href="#self-host">Self-host</a>
-            </div>
-            <p class="note">A shared workspace with guest sign-in. Resets every hour.</p>
-          </div>
+        <h1 id="hero-title">Collaborative Markdown. <span>On your own server.</span></h1>
+        <p>Write in real time, suggest edits and leave comments just like in Google Docs.</p>
+        <div class="actions">
+          <a class="button primary" href="https://demo.paraph.page">
+            Try the demo <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
+          <a class="button" href="#self-host">Self-host</a>
         </div>
+        <p class="note">The shared demo resets every hour.</p>
 
-        <figure class="hero-stage">
-          <div class="render-media render-hero">
+        <div class="frame hero-frame">
+          <picture class="document">
+            <source srcset="/assets/renders/hero-crop-dark.webp" media="(max-width: 740px) and (prefers-color-scheme: dark)" width="820" height="788" />
+            <source srcset="/assets/renders/hero-crop-light.webp" media="(max-width: 740px)" width="820" height="788" />
+            <source srcset="/assets/renders/editor-suggesting-dark.webp" media="(prefers-color-scheme: dark)" />
+            <img src="/assets/renders/editor-suggesting-light.webp" width="2236" height="1104" fetchpriority="high"
+              alt="The team reviews a proposal to run background jobs in Postgres. Priya suggests replacing “Nobody noticed for two hours” with “Customers told us two hours later” and Jonas crosses out “already”." />
+          </picture>
+        </div>
+      </section>
+
+      <section class="writing wrap" aria-labelledby="writing-title">
+        <div>
+          <h2 id="writing-title">Rich text or Markdown.</h2>
+          <p>Switch between the editor and Markdown source. Comments and suggestions stay in place.</p>
+
+          <fieldset class="example">
+            <legend class="sr-only">View the proposal in rich text or Markdown</legend>
+            <div class="toolbar">
+              <div class="switch">
+                <input type="radio" name="mode" id="rich" checked />
+                <label for="rich">Rich</label>
+                <input type="radio" name="mode" id="markdown" />
+                <label for="markdown">Markdown</label>
+              </div>
+            </div>
+            <div class="excerpt">
+              <div class="prose">
+                <h3>Proposal</h3>
+                <p>Add one <code>jobs</code> table. Workers claim rows with <code>FOR UPDATE SKIP LOCKED</code>, so two workers never pick up the same job.</p>
+              </div>
+              <pre class="source"><code>## Proposal
+
+Add one `jobs` table. Workers claim rows with `FOR UPDATE SKIP LOCKED`, so two workers never pick up the same job.</code></pre>
+            </div>
+          </fieldset>
+
+          <h2>Review on your phone.</h2>
+          <p>Reply to a comment or accept a suggestion without leaving the document.</p>
+        </div>
+        <picture class="phone">
+          <source srcset="/assets/renders/phone-comment-dark.webp" media="(prefers-color-scheme: dark)" />
+          <img src="/assets/renders/phone-comment-light.webp" width="672" height="1348" loading="lazy" decoding="async"
+            alt="On a phone, Maya asks whether any of the 312 customers got two receipts. Priya replies below the highlighted passage." />
+        </picture>
+      </section>
+
+      <section class="workspace wrap" aria-labelledby="approval-title">
+        <h2 id="approval-title">See what changed since approval.</h2>
+        <p>Request a review and approve a version. If the document changes, Paraph marks the approval as outdated.</p>
+
+        <div class="frame comparison">
+          <picture>
+            <source srcset="/assets/screens/approvals-dark.png" media="(prefers-color-scheme: dark)" />
+            <img src="/assets/screens/approvals-light.png" width="704" height="382" loading="lazy" decoding="async"
+              alt="The approval is outdated. The diff shows the spring launch moving from 18 to 19 March." />
+          </picture>
+          <div class="history">
+            <h3>Version history</h3>
+            <p>Name, compare and restore versions.</p>
             <picture>
-              <source
-                srcset="/assets/renders/hero-crop-dark.webp"
-                media="(max-width: 640px) and (prefers-color-scheme: dark)"
-                width="1170"
-                height="1218"
-                type="image/webp"
-              />
-              <source
-                srcset="/assets/renders/hero-crop-light.webp"
-                media="(max-width: 640px)"
-                width="1170"
-                height="1218"
-                type="image/webp"
-              />
-              <source
-                srcset="/assets/renders/editor-suggesting-dark.webp"
-                media="(prefers-color-scheme: dark)"
-                type="image/webp"
-              />
-              <img
-                src="/assets/renders/editor-suggesting-light.webp"
-                width="2400"
-                height="1554"
-                decoding="async"
-                fetchpriority="high"
-                alt="The Postgres jobs RFC in Suggesting mode, with tracked edits from the Fernway team and six open suggestions."
-              />
+              <source srcset="/assets/renders/versions-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="/assets/renders/versions-light.webp" width="1024" height="486" loading="lazy" decoding="async"
+                alt="Three saved versions of the launch plan. The approved version sits between the 18 March and 19 March drafts." />
             </picture>
           </div>
-        </figure>
-      </section>
-
-      <section class="band paper" id="editing" aria-labelledby="editing-title">
-        <div class="wrap">
-          <div class="band-head">
-            <h2 id="editing-title">Write and review together.</h2>
-            <p class="lead">
-              Edit live with your team, or switch to Suggesting mode so changes wait for review.
-            </p>
-          </div>
-
-          <div class="spread">
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-live-cursors-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-live-cursors-light.webp"
-                    width="1060"
-                    height="406"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Guest Finch’s cursor beside the 19 March opening date in Spring launch plan."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Live co-editing</h3>
-                <p>Labeled cursors, live presence and collaborative undo.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-comment-thread-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-comment-thread-light.webp"
-                    width="1060"
-                    height="348"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Maya asks Priya whether any of the 312 customers received duplicate receipts. Priya replies in the margin."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Margin comments</h3>
-                <p>Comment on any highlighted passage, reply in the margin and mention <code>@people</code> or <code>@teams</code>.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-approvals-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-approvals-light.webp"
-                    width="1060"
-                    height="450"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The outdated approval and the change to the spring launch date in the review panel."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Review requests and approvals</h3>
-                <p>Request review and approve a version. If the document changes later, the approval shows as outdated, with a diff.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-version-history-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-version-history-light.webp"
-                    width="1060"
-                    height="926"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Three saved versions of the spring launch plan, with the approved date of 18 March changed to 19 March."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Version history</h3>
-                <p>Name a version, compare it with the current draft or the version before it, or restore it.</p>
-              </figcaption>
-            </figure>
-          </div>
         </div>
-      </section>
 
-      <section class="band" id="markdown" aria-labelledby="markdown-title">
-        <div class="wrap">
-          <div class="band-head">
-            <h2 id="markdown-title">Rich text or Markdown source.</h2>
-            <p class="lead">
-              Both edit the same document. Comments and open suggestions stay attached when you
-              switch.
-            </p>
-          </div>
-
-          <div class="spread">
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-mermaid-math-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-mermaid-math-light.webp"
-                    width="1060"
-                    height="778"
-                    loading="lazy"
-                    decoding="async"
-                    alt="A Mermaid flowchart follows a checkout through payment and card retries. A formula gives the completion rate."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Mermaid diagrams and math</h3>
-                <p>Insert Mermaid flowcharts and KaTeX equations as blocks, and switch any block to its source.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-markdown-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-markdown-light.webp"
-                    width="1060"
-                    height="430"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The Postgres RFC in Markdown with Priya’s proposed replacement marked in CriticMarkup."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Raw Markdown and CriticMarkup</h3>
-                <p>
-                  Edit the source, or preview suggestions and comments as CriticMarkup. Export
-                  Markdown, CriticMarkup or a <code>.zip</code> bundle.
-                </p>
-              </figcaption>
-            </figure>
-          </div>
-
-          <dl class="detail-row">
-            <div>
-              <dt>Slash commands, templates and wiki-links</dt>
-              <dd>
-                Type <code>/</code> for tables, tasks, code blocks, Mermaid and KaTeX. Link notes
-                with <code>[[wiki-links]]</code> and backlinks, start from templates and navigate
-                from the outline rail.
-              </dd>
-            </div>
-            <div>
-              <dt>Git sync (experimental)</dt>
-              <dd>Sync a team's documents with a Git repository in both directions using <code>paraph git-sync</code>.</dd>
-            </div>
-          </dl>
+        <div class="library">
+          <h3>Personal and team spaces</h3>
+          <p>Organize documents in folders. Search the text or filter by tag and review status.</p>
         </div>
+        <picture class="documents">
+          <source media="(max-width: 740px) and (prefers-color-scheme: dark)" srcset="/assets/renders/documents-mobile-dark.webp" width="764" height="1764" />
+          <source media="(max-width: 740px)" srcset="/assets/renders/documents-mobile-light.webp" width="764" height="1764" />
+          <source media="(prefers-color-scheme: dark)" srcset="/assets/renders/documents-dark.webp" />
+          <img src="/assets/renders/documents-light.webp" width="1928" height="1170" loading="lazy" decoding="async"
+            alt="Fernway’s Engineering and Launches folders. The on-call runbook is approved and the launch plan has an outdated approval." />
+        </picture>
       </section>
 
-      <section class="band paper" id="workspace" aria-labelledby="workspace-title">
-        <div class="wrap">
-          <div class="band-head">
-            <h2 id="workspace-title">Organize and share.</h2>
-          </div>
-
-          <div class="spread">
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-doc-list-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-doc-list-light.webp"
-                    width="1060"
-                    height="700"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Fernway documents grouped under Engineering and Launches, with tags and review status."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Spaces, folders and status</h3>
-                <p>Personal and team spaces with nested folders, tags, full-text search and review status.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="plate plate-detail">
-              <div class="detail-stage">
-                <picture>
-                  <source
-                    srcset="/assets/renders/detail-share-link-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/detail-share-link-light.webp"
-                    width="1060"
-                    height="444"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Spring launch review link with Suggest access, a seven-day expiry and an optional password."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Share links</h3>
-                <p>Create links with View, Comment, Suggest or Edit access, an expiry and an optional password.</p>
-              </figcaption>
-            </figure>
-          </div>
-
-          <dl class="detail-row">
-            <div>
-              <dt>Notifications</dt>
-              <dd>In-app inbox, SMTP email and signed webhooks.</dd>
-            </div>
-            <div>
-              <dt>OIDC and link limits</dt>
-              <dd>
-                Sign in with an OpenID Connect provider that sends a verified email, or a local
-                administrator. Group allowlists and team sync are built in. Set use limits on share
-                links through the API.
-              </dd>
-            </div>
-          </dl>
+      <section class="agents wrap" aria-labelledby="agents-title">
+        <div>
+          <h2 id="agents-title">AI agents can suggest edits.</h2>
+          <p>Connect an agent via MCP with a Suggest token. You accept or reject each edit.</p>
+          <a class="more" href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
+            Read the MCP guide <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
         </div>
-      </section>
-
-      <section class="band" id="mobile" aria-labelledby="mobile-title">
-        <div class="wrap">
-          <div class="band-head">
-            <h2 id="mobile-title">Works on your phone.</h2>
-            <p class="lead">
-              A dedicated phone layout for reading, reviewing tracked changes and replying to threads.
-            </p>
-          </div>
-
-          <div class="phone-gallery">
-            <figure class="phone-plate">
-              <div class="render-media render-phone">
-                <picture>
-                  <source
-                    srcset="/assets/renders/phone-editor-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/phone-editor-light.webp"
-                    width="672"
-                    height="1347"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Priya Nair’s replacement in a phone review sheet with Reject and Accept buttons."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Review suggestions</h3>
-                <p>Step through tracked changes and accept or reject from the review sheet.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="phone-plate">
-              <div class="render-media render-phone">
-                <picture>
-                  <source
-                    srcset="/assets/renders/phone-comment-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/phone-comment-light.webp"
-                    width="672"
-                    height="1347"
-                    loading="lazy"
-                    decoding="async"
-                    alt="Maya and Priya discuss duplicate receipts below the highlighted customer count in the incident review."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Comment threads</h3>
-                <p>Read highlighted context, resolve threads and reply with <code>@mentions</code>.</p>
-              </figcaption>
-            </figure>
-
-            <figure class="phone-plate">
-              <div class="render-media render-phone">
-                <picture>
-                  <source
-                    srcset="/assets/renders/phone-list-dark.webp"
-                    media="(prefers-color-scheme: dark)"
-                    type="image/webp"
-                  />
-                  <img
-                    src="/assets/renders/phone-list-light.webp"
-                    width="672"
-                    height="1347"
-                    loading="lazy"
-                    decoding="async"
-                    alt="The phone workspace filtered to #launch shows Spring launch plan with an outdated approval."
-                  />
-                </picture>
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Browse and filter</h3>
-                <p>Filter team spaces by tag, status or full-text search to open a document.</p>
-              </figcaption>
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <section class="band ink" id="agents" aria-labelledby="agents-title">
-        <div class="wrap">
-          <div class="band-head">
-            <h2 id="agents-title">AI agents can suggest edits too.</h2>
-            <p class="lead">
-              Paraph includes an MCP server. Give Claude, Cursor or any MCP client a Suggest token
-              and its edits arrive as tracked suggestions on the same document, attributed to the
-              agent and its owner. A person accepts or rejects each one.
-            </p>
-          </div>
-
-          <div class="agents-grid">
-            <figure class="plate agents-plate">
-              <div class="render-media render-desktop">
-                <img
-                  src="/assets/renders/agent-cards-dark.webp"
-                  width="2400"
-                  height="1554"
-                  loading="lazy"
-                  decoding="async"
-                  alt="Claude suggests spacing out retries in the Postgres RFC. Cursor corrects the length of the load test."
-                />
-              </div>
-              <figcaption class="plate-cap">
-                <h3>Several agents, one document</h3>
-                <p>
-                  Each suggestion names the agent and its owner. Claude suggests a change for Maya Ferreira and Cursor for Priya Nair.
-                </p>
-              </figcaption>
-            </figure>
-
-            <div class="agents-setup">
-              <h3>Connect via MCP</h3>
-              <p>Use HTTP at <code>/mcp</code>, or the <code>paraph mcp</code> stdio bridge.</p>
-              <div class="codebox" data-codebox>
-                <fieldset class="seg">
-                  <legend class="sr-only">MCP transport</legend>
-                  <input type="radio" name="mcp" id="mcp-http" checked />
-                  <label for="mcp-http">HTTP</label>
-                  <input type="radio" name="mcp" id="mcp-stdio" />
-                  <label for="mcp-stdio">stdio</label>
-                </fieldset>
-                <button type="button" class="copy js-only" data-copy>
-                  <svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg>
-                  <span data-copy-label>Copy</span>
-                </button>
-                <span class="sr-only" role="status" data-copy-status></span>
-                <pre class="panel panel-a" tabindex="0" role="region" aria-label="MCP client config for HTTP"><code><span class="t-p">{</span>
-	<span class="t-k">"mcpServers"</span><span class="t-p">: {</span>
-		<span class="t-k">"paraph"</span><span class="t-p">: {</span>
-			<span class="t-k">"type"</span><span class="t-p">:</span> <span class="t-s">"http"</span><span class="t-p">,</span>
-			<span class="t-k">"url"</span><span class="t-p">:</span> <span class="t-s">"https://docs.example.com/mcp"</span><span class="t-p">,</span>
-			<span class="t-k">"headers"</span><span class="t-p">: {</span>
-				<span class="t-k">"Authorization"</span><span class="t-p">:</span> <span class="t-s">"Bearer ${PARAPH_TOKEN}"</span>
-			<span class="t-p">}</span>
-		<span class="t-p">}</span>
-	<span class="t-p">}</span>
-<span class="t-p">}</span></code></pre>
-                <pre class="panel panel-b" tabindex="0" role="region" aria-label="MCP client config for stdio"><code><span class="t-p">{</span>
-	<span class="t-k">"mcpServers"</span><span class="t-p">: {</span>
-		<span class="t-k">"paraph"</span><span class="t-p">: {</span>
-			<span class="t-k">"command"</span><span class="t-p">:</span> <span class="t-s">"paraph"</span><span class="t-p">,</span>
-			<span class="t-k">"args"</span><span class="t-p">: [</span><span class="t-s">"mcp"</span><span class="t-p">],</span>
-			<span class="t-k">"env"</span><span class="t-p">: {</span>
-				<span class="t-k">"PARAPH_URL"</span><span class="t-p">:</span> <span class="t-s">"https://docs.example.com"</span><span class="t-p">,</span>
-				<span class="t-k">"PARAPH_TOKEN"</span><span class="t-p">:</span> <span class="t-s">"&lt;scoped-token&gt;"</span>
-			<span class="t-p">}</span>
-		<span class="t-p">}</span>
-	<span class="t-p">}</span>
-<span class="t-p">}</span></code></pre>
-              </div>
-              <p class="agents-note">
-                Scoped tokens at <code>/settings/tokens</code> enforce a <code>Suggest</code> role
-                ceiling. Send <code>expectedFrontiersHash</code> to reject an edit made against an old
-                read. The demo has no tokens, so use your own server.
-              </p>
-              <p class="more">
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
-                  <span>Read the MCP guide</span>
-                  <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </p>
+        <div class="frame review" role="group" aria-label="Try reviewing a suggestion">
+          <div class="suggestion">
+            <p class="author"><span class="avatar" aria-hidden="true">MF</span> <strong>Maya Ferreira</strong> via Claude</p>
+            <p class="sentence">A failed job retries five times<ins> with a growing delay</ins>.</p>
+            <div class="decision" hidden>
+              <button type="button" data-action="reject"><svg class="ic" aria-hidden="true"><use href="#i-x" /></svg>Reject</button>
+              <button type="button" class="primary" data-action="accept"><svg class="ic" aria-hidden="true"><use href="#i-check" /></svg>Accept</button>
+              <button type="button" data-action="undo" hidden><svg class="ic" aria-hidden="true"><use href="#i-undo" /></svg>Undo</button>
+              <span role="status"></span>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="band" id="self-host" aria-labelledby="host-title">
-        <div class="wrap">
-          <div class="host-layout">
-            <div class="host-copy">
-              <h2 id="host-title">Run it on your own server.</h2>
-              <p class="lead">
-                One binary with the web app embedded. Stores data in SQLite or PostgreSQL.
-              </p>
-              <p class="more">
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">
-                  <span>Read the self-hosting guide</span>
-                  <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </p>
-            </div>
-
-            <div class="codebox install" data-codebox>
-              <fieldset class="seg">
-                <legend class="sr-only">Install method</legend>
-                <input type="radio" name="install" id="install-docker" checked />
-                <label for="install-docker">Docker Compose</label>
-                <input type="radio" name="install" id="install-binary" />
-                <label for="install-binary">Binary</label>
-              </fieldset>
-              <button type="button" class="copy js-only" data-copy>
+      <section id="self-host" aria-labelledby="install-title">
+        <div class="wrap install">
+          <h2 id="install-title">Run Paraph on your server.</h2>
+          <p>Start with Docker Compose and SQLite, or <a href="https://github.com/mr-karan/paraph/releases/latest">download the binary</a>.</p>
+          <div class="terminal">
+            <div class="command-head">
+              <code>ghcr.io/mr-karan/paraph</code>
+              <button type="button" class="copy" hidden>
                 <svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg>
-                <span data-copy-label>Copy</span>
+                <span role="status">Copy</span>
               </button>
-              <span class="sr-only" role="status" data-copy-status></span>
-              <div class="panel panel-a">
-                <pre tabindex="0" role="region" aria-label="Docker Compose commands"><code>git clone https://github.com/mr-karan/paraph &amp;&amp; cd paraph
+            </div>
+            <pre><code><span>git clone</span> https://github.com/mr-karan/paraph &amp;&amp; cd paraph
 (umask 077; cat &gt; deploy/.env) &lt;&lt;EOF
-PARAPH__APP__PUBLIC_URL=https://docs.example.com
-PARAPH__AUTH__LOCAL_ADMIN_EMAIL=admin@example.com
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$(head -c 24 /dev/urandom | base64)
+PARAPH__APP__PUBLIC_URL=<b>https://docs.example.com</b>
+PARAPH__AUTH__LOCAL_ADMIN_EMAIL=<b>admin@example.com</b>
+PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=<wbr>$(head -c 24 /dev/urandom | base64)
 EOF
-docker compose --env-file deploy/.env \
-  -f deploy/docker-compose.sqlite.yml up -d</code></pre>
-                <p>
-                  Use your own domain. The generated admin password is in <code>deploy/.env</code>.
-                  Paraph listens on <code>127.0.0.1:8080</code>. For HTTPS, set the domain in
-                  <a href="https://github.com/mr-karan/paraph/blob/main/deploy/Caddyfile"
-                    ><code>deploy/Caddyfile</code></a
-                  >.
-                </p>
-              </div>
-              <div class="panel panel-b">
-                <pre tabindex="0" role="region" aria-label="Binary install commands"><code>V=v0.3.0
-A=paraph-$V-x86_64-unknown-linux-gnu.tar.gz
-R=https://github.com/mr-karan/paraph/releases/download/$V
-curl -fLO "$R/$A" &amp;&amp; curl -fLO "$R/SHA256SUMS" &amp;&amp;
-sha256sum --check --ignore-missing SHA256SUMS &amp;&amp;
-tar -xzf "$A" &amp;&amp;
-sudo install -m 0755 paraph /usr/local/bin/paraph</code></pre>
-                <p>
-                  Builds for arm64 and macOS are on the
-                  <a href="https://github.com/mr-karan/paraph/releases/latest">releases page</a>.
-                  Next, add the
-                  <a
-                    href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#single-binary-with-systemd"
-                    >config and systemd unit</a
-                  >.
-                </p>
-              </div>
-            </div>
+<span>docker compose</span> --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d</code></pre>
           </div>
-
-          <dl class="specs">
-            <div>
-              <dt>License</dt>
-              <dd>AGPL-3.0</dd>
-            </div>
-            <div>
-              <dt>Release</dt>
-              <dd>v0.3.0 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
-            </div>
-            <div>
-              <dt>Image</dt>
-              <dd><code>ghcr.io/mr-karan/paraph</code></dd>
-            </div>
-            <div>
-              <dt>Storage</dt>
-              <dd>SQLite, or PostgreSQL 15 and later. Images on disk.</dd>
-            </div>
-            <div>
-              <dt>Sign-in</dt>
-              <dd>OIDC or local administrator</dd>
-            </div>
-            <div>
-              <dt>Operations</dt>
-              <dd>Prometheus metrics, audit log, backup and restore</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-
-      <section class="band paper close" id="docs" aria-labelledby="close-title">
-        <div class="wrap close-grid">
-          <div class="close-copy">
-            <h2 id="close-title">Try Paraph in the demo.</h2>
-            <p class="lead">One click to a shared guest workspace. Resets every hour.</p>
-            <div class="actions">
-              <a class="button primary" href="https://demo.paraph.page">
-                <span>Try the demo</span>
-                <svg class="ic btn-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-              </a>
-              <a class="button" href="https://github.com/mr-karan/paraph">View on GitHub</a>
-            </div>
-          </div>
-          <nav aria-label="Documentation">
-            <ul class="doclist">
-              <li>
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">
-                  <span class="doc-name">Self-hosting</span>
-                  <span class="doc-desc">Compose, systemd, reverse proxies, backup and restore</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/authentication.md">
-                  <span class="doc-name">Authentication</span>
-                  <span class="doc-desc">OIDC, local administrator and share links</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">
-                  <span class="doc-name">MCP and AI agents</span>
-                  <span class="doc-desc">Endpoints, scoped tokens and tools</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/git-sync.md">
-                  <span class="doc-name">Git sync</span>
-                  <span class="doc-desc">File layout, conflicts and scheduling (experimental)</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/mr-karan/paraph/blob/main/docs/architecture.md">
-                  <span class="doc-name">Architecture</span>
-                  <span class="doc-desc">Rust server, shared WASM core and Loro CRDT</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/mr-karan/paraph#how-it-compares">
-                  <span class="doc-name">How it compares</span>
-                  <span class="doc-desc">Paraph beside HedgeDoc, Outline and Google Docs</span>
-                  <svg class="ic doc-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-                </a>
-              </li>
-            </ul>
-            <p class="more">
-              <a href="https://demo.paraph.page/d/self-hosting">
-                <span>Read these docs in Paraph</span>
-                <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
-              </a>
-            </p>
-          </nav>
+          <p class="install-note">
+            Use your own domain and email. The admin password is in <code>deploy/.env</code>.
+            <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#reverse-proxy">Set up HTTPS</a> with <a href="https://github.com/mr-karan/paraph/blob/main/deploy/Caddyfile">Caddy</a> or another reverse proxy.
+          </p>
+          <a class="more" href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">
+            Self-hosting guide <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </a>
         </div>
       </section>
     </main>
 
-    <footer class="site-foot wrap">
-      <div class="site-foot-inner">
-        <p class="colophon">
+    <footer class="wrap" id="docs">
+      <div class="foot-brand">
+        <a class="brand" href="/" aria-label="Paraph home">
           <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
-          <span>A paraph is the flourish after a signature. It shows that someone reviewed the document.</span>
-        </p>
-        <ul class="nav">
-          <li><a href="https://github.com/mr-karan/paraph">GitHub</a></li>
-          <li><a href="https://github.com/mr-karan/paraph/releases/latest">Releases</a></li>
-          <li><a href="https://github.com/mr-karan/paraph/blob/main/SECURITY.md">Security</a></li>
-          <li><a href="https://github.com/mr-karan/paraph/blob/main/LICENSE">AGPL-3.0</a></li>
-        </ul>
+          Paraph
+        </a>
+        <a class="more" href="https://demo.paraph.page">Try the demo <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></a>
       </div>
+      <nav aria-label="Documentation">
+        <h3>Documentation</h3>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">Self-hosting</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/authentication.md">Authentication</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#single-binary-with-systemd">Binary with systemd</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/mcp-agents.md">MCP and AI agents</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/git-sync.md">Git sync (experimental)</a>
+        <a class="more" href="https://demo.paraph.page/d/self-hosting">Read these docs in Paraph <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></a>
+      </nav>
+      <nav aria-label="Project">
+        <h3>Project</h3>
+        <a href="https://github.com/mr-karan/paraph">GitHub</a>
+        <a href="https://github.com/mr-karan/paraph/releases/latest">Releases</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/mr-karan/paraph#how-it-compares">How it compares</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/mr-karan/paraph/blob/main/LICENSE">AGPL-3.0</a>
+      </nav>
     </footer>
-
     <script src="/app.js" defer></script>
   </body>
 </html>
