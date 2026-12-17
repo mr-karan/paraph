@@ -15,8 +15,8 @@ use paraph_core::{
 use paraph_server::auth::cookies::CookiePolicy;
 use paraph_server::auth::tokens::{generate_session_token, sha256_bytes};
 use paraph_server::rooms::protocol::{
-    encode_sync_step1, encode_sync_update, AuthStatusPayload, MSG_AUTH_STATUS, MSG_DOC_EVENT,
-    MSG_SYNC, SYNC_FULL_RESET, SYNC_UPDATE,
+    encode_epoch_update, encode_sync_step1, encode_sync_update, AuthStatusPayload, MSG_AUTH_STATUS,
+    MSG_DOC_EVENT, MSG_SYNC, SYNC_EPOCH_UPDATE, SYNC_FULL_RESET,
 };
 use paraph_server::store::{AuditLogQuery, CreateDocInput};
 use paraph_server::{build_app, Config, DbStore};
@@ -145,7 +145,13 @@ fn block_text(doc: &LoroDoc, index: usize) -> LoroText {
 
 const UNTOUCHED: &str = "Keep this anchor.";
 
-async fn edit(peer: &mut RawWsClient, doc: &LoroDoc, snapshot_epoch: u64, text: &str) {
+async fn edit(
+    peer: &mut RawWsClient,
+    doc: &LoroDoc,
+    snapshot_epoch: u64,
+    restore_epoch: u64,
+    text: &str,
+) {
     let previous = doc.oplog_vv();
     if children(doc).len() == 2 {
         let paragraph = block_text(doc, 0);
@@ -166,7 +172,7 @@ async fn edit(peer: &mut RawWsClient, doc: &LoroDoc, snapshot_epoch: u64, text: 
         .unwrap();
     }
     let update = doc.export(ExportMode::updates(&previous)).unwrap();
-    peer.send_binary(&encode_sync_update(snapshot_epoch, &update))
+    peer.send_binary(&encode_epoch_update(snapshot_epoch, restore_epoch, &update))
         .await;
 }
 
@@ -307,12 +313,15 @@ async fn exercise(db_url: &str) {
     )
     .await;
     assert_eq!(invalid["code"], "INVALID_REVIEWER");
+    let original_hash = paraph_core::frontiers_hash(&loro);
     let not_nominated = request(
         addr,
         &reviewer_jar,
         "POST",
         &approvals,
-        Some(json!({"status":"approved"})),
+        Some(
+            json!({"status":"approved","expectedFrontiersHash":paraph_core::frontiers_hash(&loro)}),
+        ),
         403,
     )
     .await;
@@ -323,7 +332,7 @@ async fn exercise(db_url: &str) {
         .unwrap()
         .is_empty());
 
-    edit(&mut writer, &loro, 0, "The release is ready.").await;
+    edit(&mut writer, &loro, 0, 0, "The release is ready.").await;
     let auto_event = frame(&mut writer, |frame| frame.starts_with(&[MSG_DOC_EVENT, 0])).await;
     let auto_event: Value = serde_json::from_slice(&auto_event[2..]).unwrap();
     assert_eq!(auto_event["type"], "version.created");
@@ -399,12 +408,23 @@ async fn exercise(db_url: &str) {
     )
     .await;
 
+    for body in [
+        json!({"status":"approved"}),
+        json!({"status":"approved","expectedFrontiersHash":original_hash}),
+    ] {
+        assert_eq!(
+            request(addr, &reviewer_jar, "POST", &approvals, Some(body), 409).await["code"],
+            "FRONTIERS_CONFLICT"
+        );
+    }
     let approved = request(
         addr,
         &reviewer_jar,
         "POST",
         &approvals,
-        Some(json!({"status":"approved"})),
+        Some(
+            json!({"status":"approved","expectedFrontiersHash":paraph_core::frontiers_hash(&loro)}),
+        ),
         200,
     )
     .await;
@@ -429,7 +449,7 @@ async fn exercise(db_url: &str) {
     )
     .await;
 
-    edit(&mut writer, &loro, 0, "The release is ready for Friday.").await;
+    edit(&mut writer, &loro, 0, 0, "The release is ready for Friday.").await;
     event(
         &mut writer,
         "approval.updated",
@@ -553,6 +573,9 @@ async fn exercise(db_url: &str) {
     dirty.send_close().await;
     assert_anchor(addr, &owner_jar, &path, &client, &anchor).await;
 
+    let stale = client.fork();
+    block_text(&stale, 0).insert(0, "stale").unwrap();
+    let discarded = stale.export(ExportMode::updates(&before_restore)).unwrap();
     let restored = request(
         addr,
         &owner_jar,
@@ -565,15 +588,18 @@ async fn exercise(db_url: &str) {
     assert_eq!(restored["kind"], "restore");
     assert_eq!(restored["versionNum"], 5);
     let update = frame(&mut clean, |frame| {
-        frame.starts_with(&[MSG_SYNC, SYNC_UPDATE])
+        frame.starts_with(&[MSG_SYNC, SYNC_EPOCH_UPDATE])
     })
     .await;
-    client.import(&update[10..]).unwrap();
+    client.import(&update[18..]).unwrap();
     assert!(client.oplog_vv() > before_restore);
     assert_eq!(
         markdown(&client).trim(),
         format!("The release is ready.\n\n{UNTOUCHED}")
     );
+    clean
+        .send_binary(&encode_sync_update(epoch, &discarded))
+        .await;
     let restored_auth = expect_auth(&mut clean, None, 1).await;
     assert_eq!(restored_auth.snapshot_epoch, epoch);
     event(
@@ -583,6 +609,7 @@ async fn exercise(db_url: &str) {
     )
     .await;
 
+    expect_auth(&mut clean, Some("ERR_RESTORE_EPOCH"), 1).await;
     clean
         .send_binary(&encode_sync_step1(
             epoch,
@@ -637,7 +664,9 @@ async fn exercise(db_url: &str) {
             jar,
             "POST",
             &approvals,
-            Some(json!({"status":"approved"})),
+            Some(
+                json!({"status":"approved","expectedFrontiersHash":paraph_core::frontiers_hash(&client)}),
+            ),
             200,
         )
     };
@@ -646,6 +675,7 @@ async fn exercise(db_url: &str) {
         &mut clean,
         &client,
         epoch,
+        1,
         "The release goes live on Monday.",
     )
     .await;
@@ -703,6 +733,7 @@ async fn exercise(db_url: &str) {
         &mut clean,
         &client,
         epoch,
+        1,
         "The release goes live on Tuesday.",
     )
     .await;
@@ -739,7 +770,7 @@ async fn exercise(db_url: &str) {
             &reviewer_jar,
             "POST",
             &approvals,
-            Some(json!({"status":"approved"})),
+            Some(json!({"status":"approved","expectedFrontiersHash":paraph_core::frontiers_hash(&client)})),
             403
         )
         .await["code"],
@@ -762,8 +793,9 @@ async fn exercise(db_url: &str) {
     )
     .unwrap();
     clean
-        .send_binary(&encode_sync_update(
+        .send_binary(&encode_epoch_update(
             epoch,
+            1,
             &client
                 .export(ExportMode::updates(&before_suggestion))
                 .unwrap(),
@@ -774,8 +806,9 @@ async fn exercise(db_url: &str) {
     let before_resolution = client.oplog_vv();
     reject_suggestion(&client, "test-review").unwrap();
     clean
-        .send_binary(&encode_sync_update(
+        .send_binary(&encode_epoch_update(
             epoch,
+            1,
             &client
                 .export(ExportMode::updates(&before_resolution))
                 .unwrap(),
@@ -824,7 +857,7 @@ async fn exercise(db_url: &str) {
         (&reviewer_jar, reviewer.id),
     )
     .await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }
@@ -853,6 +886,7 @@ async fn exercise_preserving_restore(
     edit(
         &mut owner_ws,
         &owner_doc,
+        0,
         0,
         "Keep this sentence. Delete this sentence.",
     )
@@ -924,10 +958,10 @@ async fn exercise_preserving_restore(
     )
     .await;
     let update = frame(&mut editor_ws, |frame| {
-        frame.starts_with(&[MSG_SYNC, SYNC_UPDATE])
+        frame.starts_with(&[MSG_SYNC, SYNC_EPOCH_UPDATE])
     })
     .await;
-    editor_doc.import(&update[10..]).unwrap();
+    editor_doc.import(&update[18..]).unwrap();
     assert_eq!(
         block_text(&editor_doc, 0).to_string(),
         "Keep this sentence. Delete this sentence."
@@ -940,8 +974,9 @@ async fn exercise_preserving_restore(
     children(&editor_doc).delete(0, 1).unwrap();
     editor_doc.commit();
     editor_ws
-        .send_binary(&encode_sync_update(
+        .send_binary(&encode_epoch_update(
             0,
+            1,
             &editor_doc.export(ExportMode::updates(&vv)).unwrap(),
         ))
         .await;
@@ -976,5 +1011,285 @@ async fn exercise_preserving_restore(
     assert_eq!(deletion["op"], "delete");
     assert_eq!(deletion["author"]["authorId"], format!("user:{editor}"));
     owner_ws.send_close().await;
+    opposite_decisions(store, addr, owner, editor, owner_jar, editor_jar).await;
+    concurrent_review(store, addr, owner, editor, owner_jar, editor_jar).await;
     editor_ws.send_close().await;
+}
+
+async fn opposite_decisions(
+    store: &DbStore,
+    addr: SocketAddr,
+    owner: Uuid,
+    editor: Uuid,
+    first: &CookieJar,
+    second: &CookieJar,
+) {
+    for (winner, loser, expected) in [
+        ("accept", "reject", "axc"),
+        ("reject", "accept", "abc"),
+        ("accept_all", "reject_all", "axc"),
+        ("reject_all", "accept_all", "abc"),
+    ] {
+        let doc = store
+            .create_doc(CreateDocInput {
+                owner_id: Some(owner),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        store
+            .upsert_doc_member(doc.id, editor, Role::Edit, owner)
+            .await
+            .unwrap();
+        let path = format!("/api/v1/docs/{}", doc.id);
+        for (mode, markdown) in [("edit", "abc"), ("suggest", "axc")] {
+            request(
+                addr,
+                first,
+                "POST",
+                &format!("{path}/import-markdown"),
+                Some(json!({"mode":mode,"markdown":markdown})),
+                200,
+            )
+            .await;
+        }
+        let (mut a, _, left) = handshake_ws_auth(addr, &doc.id.to_string(), first).await;
+        let (mut b, _, right) = handshake_ws_auth(addr, &doc.id.to_string(), second).await;
+        let resolve = format!("{path}/suggestions/resolve");
+        let intent = |replica: &LoroDoc, action: &str| {
+            let item = paraph_core::extract_open_suggestions(replica)
+                .unwrap()
+                .remove(0);
+            if action.ends_with("_all") {
+                json!({"action":action,"suggestions":[{"id":item.id,"revision":item.revision}]})
+            } else {
+                json!({"action":action,"suggestionId":item.id,"revision":item.revision})
+            }
+        };
+        let first_request = intent(&left, winner);
+        let second_request = intent(&right, loser);
+        let saved = request(addr, first, "POST", &resolve, Some(first_request), 200).await;
+        let conflict = request(addr, second, "POST", &resolve, Some(second_request), 409).await;
+        assert_eq!(conflict["code"], "SUGGESTION_CONFLICT");
+        for (ws, replica) in [(&mut a, &left), (&mut b, &right)] {
+            let update = frame(ws, |f| f.starts_with(&[MSG_SYNC, 2])).await;
+            replica.import(&update[10..]).unwrap();
+            assert_eq!(markdown(replica).trim(), expected);
+            assert_eq!(paraph_core::frontiers_hash(replica), saved["frontiersHash"]);
+            ws.send_close().await;
+        }
+        let undone = request(
+            addr,
+            first,
+            "POST",
+            &resolve,
+            Some(json!({"action":"undo","decisionId":saved["decisionId"]})),
+            200,
+        )
+        .await;
+        assert_eq!(undone["openSuggestionsCount"], 1);
+    }
+}
+
+async fn receive_edit(peer: &mut RawWsClient, doc: &LoroDoc) {
+    let bytes = frame(peer, |f| f.starts_with(&[MSG_SYNC, 2])).await;
+    doc.import(&bytes[10..]).unwrap();
+}
+
+fn append(doc: &LoroDoc, block: usize, content: &str) -> Vec<u8> {
+    let before = doc.oplog_vv();
+    let text = block_text(doc, block);
+    text.insert(text.len_unicode(), content).unwrap();
+    doc.commit();
+    encode_epoch_update(0, 0, &doc.export(ExportMode::updates(&before)).unwrap())
+}
+
+async fn concurrent_review(
+    store: &DbStore,
+    addr: SocketAddr,
+    owner: Uuid,
+    editor: Uuid,
+    reviewer: &CookieJar,
+    author: &CookieJar,
+) {
+    let doc = store
+        .create_doc(CreateDocInput {
+            owner_id: Some(owner),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    store
+        .upsert_doc_member(doc.id, editor, Role::Edit, owner)
+        .await
+        .unwrap();
+    let path = format!("/api/v1/docs/{}", doc.id);
+    let resolve = format!("{path}/suggestions/resolve");
+    let (mut a, _, left) = handshake_ws_auth(addr, &doc.id.to_string(), reviewer).await;
+    let (mut b, _, right) = handshake_ws_auth(addr, &doc.id.to_string(), author).await;
+    let actor = VerifiedActor {
+        actor_key: format!("user:{editor}"),
+        display_name: "Alex".into(),
+        role: Role::Edit,
+    };
+    let suggest = |block, id: &str| {
+        paraph_core::build_suggest_text_edit(
+            &right,
+            &block_text(&right, block).id(),
+            0..0,
+            "new ",
+            &actor,
+            id,
+            &paraph_core::SuggestCoalesceContext::fresh(1000),
+        )
+        .unwrap();
+    };
+    let before = right.oplog_vv();
+    let paragraphs: Vec<_> = (0..26)
+        .map(|i| json!({"type":"paragraph","content":[{"type":"text","text":format!("line {i}")}]}))
+        .collect();
+    import_prosemirror_json(
+        &right,
+        &serde_json::to_vec(&json!({"type":"doc","content":paragraphs})).unwrap(),
+    )
+    .unwrap();
+    for i in 0..23 {
+        suggest(i, &format!("review-{i}"));
+    }
+    b.send_binary(&encode_epoch_update(
+        0,
+        0,
+        &right.export(ExportMode::updates(&before)).unwrap(),
+    ))
+    .await;
+    receive_edit(&mut a, &left).await;
+    let seen = paraph_core::extract_open_suggestions(&left).unwrap();
+    let listed = request(
+        addr,
+        reviewer,
+        "GET",
+        &format!("{path}/suggestions"),
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(listed["items"], json!(seen));
+    let decision = |i: usize, action: &str| json!({"action":action,"suggestionId":seen[i].id,"revision":seen[i].revision});
+    let mut last = Value::Null;
+    for i in 0..20 {
+        // The author types between rendering and each decision.
+        b.send_binary(&append(&right, 25, ".")).await;
+        receive_edit(&mut a, &left).await;
+        // Hold the reviewer's own update until after the HTTP response.
+        let delayed = (i == 0).then(|| append(&left, 24, " pending"));
+        let action = if i % 2 == 0 { "accept" } else { "reject" };
+        last = request(
+            addr,
+            reviewer,
+            "POST",
+            &resolve,
+            Some(decision(i, action)),
+            200,
+        )
+        .await;
+        receive_edit(&mut a, &left).await;
+        receive_edit(&mut b, &right).await;
+        if let Some(bytes) = delayed {
+            a.send_binary(&bytes).await;
+            receive_edit(&mut b, &right).await;
+        }
+        assert_eq!(markdown(&left), markdown(&right));
+        assert!(markdown(&right).contains("line 24 pending"));
+        assert_eq!(
+            block_text(&right, i).to_string().starts_with("new "),
+            i % 2 == 0
+        );
+    }
+    let undo = |result: &Value| json!({"action":"undo","decisionId":result["decisionId"]});
+    request(addr, author, "POST", &resolve, Some(undo(&last)), 409).await;
+    for (step, count) in [(" undo", 4), (" redo", 3)] {
+        b.send_binary(&append(&right, 25, step)).await;
+        receive_edit(&mut a, &left).await;
+        last = request(addr, reviewer, "POST", &resolve, Some(undo(&last)), 200).await;
+        for (ws, replica) in [(&mut a, &left), (&mut b, &right)] {
+            receive_edit(ws, replica).await;
+            assert_eq!(
+                paraph_core::extract_open_suggestions(replica)
+                    .unwrap()
+                    .len(),
+                count
+            );
+            assert!(block_text(replica, 25).to_string().ends_with(step));
+        }
+        assert_eq!(markdown(&left), markdown(&right));
+    }
+
+    let before = right.oplog_vv();
+    block_text(&right, 20).insert(1, "changed").unwrap();
+    right.commit();
+    suggest(23, "arrived");
+    b.send_binary(&encode_epoch_update(
+        0,
+        0,
+        &right.export(ExportMode::updates(&before)).unwrap(),
+    ))
+    .await;
+    receive_edit(&mut a, &left).await;
+    let hash = paraph_core::frontiers_hash(&left);
+    request(
+        addr,
+        reviewer,
+        "POST",
+        &resolve,
+        Some(decision(20, "accept")),
+        409,
+    )
+    .await;
+    let report = request(
+        addr,
+        reviewer,
+        "GET",
+        &format!("{path}/approvals"),
+        None,
+        200,
+    )
+    .await;
+    assert_eq!(report["frontiersHash"], hash);
+    let proposals: Vec<_> = seen[20..]
+        .iter()
+        .map(|s| json!({"id":s.id,"revision":s.revision}))
+        .collect();
+    let saved = request(
+        addr,
+        reviewer,
+        "POST",
+        &resolve,
+        Some(json!({"action":"accept_all","suggestions":proposals})),
+        200,
+    )
+    .await;
+    assert_eq!(saved["outcome"]["resolutions"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["outcome"]["skipped"].as_array().unwrap().len(), 2);
+    for (ws, replica) in [(&mut a, &left), (&mut b, &right)] {
+        receive_edit(ws, replica).await;
+        let open = paraph_core::extract_open_suggestions(replica).unwrap();
+        assert_eq!(
+            open.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["review-20", "arrived"]
+        );
+    }
+    // Changing the accepted range itself makes an inverse ambiguous.
+    let before = right.oplog_vv();
+    block_text(&right, 21).delete(1, 1).unwrap();
+    right.commit();
+    b.send_binary(&encode_epoch_update(
+        0,
+        0,
+        &right.export(ExportMode::updates(&before)).unwrap(),
+    ))
+    .await;
+    receive_edit(&mut a, &left).await;
+    request(addr, reviewer, "POST", &resolve, Some(undo(&saved)), 409).await;
+    a.send_close().await;
+    b.send_close().await;
 }

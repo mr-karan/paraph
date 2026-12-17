@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import { LoroDoc } from "../packages/loro-prosemirror/src/wasm/paraph-core/paraph_core.js";
 import { assert, pollUntil, scratchDir } from "./verify-milestone-3.mjs";
@@ -126,8 +127,8 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   const outsider = await login("Riley");
   const paragraphs = ["Para 1 🐈 anchor phraze", "Para 2 draft text", "Para 3 baseline"];
   const prefix = "Please keep the original wording. ".repeat(3);
-  const names = "@Priya Nair and @River Street dispatch";
-  const mentions = "@[Priya Nair](user:00000000-0000-4000-8000-000000000001) and @[River Street dispatch](team:00000000-0000-4000-8000-000000000002)";
+  const names = "@Priya Nair and @Fernway";
+  const mentions = "@[Priya Nair](user:00000000-0000-4000-8000-000000000001) and @[Fernway](team:00000000-0000-4000-8000-000000000002)";
   const tail = ". Check the context before editing. Review complete.";
   const body = prefix + mentions + tail;
   const note = prefix + names + tail;
@@ -215,6 +216,11 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   assert(await writer.evaluate('document.querySelector(".cm-content").isContentEditable'), "Suggest-role source is read-only");
   const proposed = baseline.replace("draft text", "proposed text");
   await replaceSource(writer, proposed);
+  await writer.evaluate("window.confirm = () => { window.draftPrompt = true; return false; }");
+  await writer.clickSelector('[data-testid="nav-docs-home"]');
+  await waitFor(writer, "unsubmitted source survived cancelled navigation",
+    'window.draftPrompt && document.querySelector(".cm-content")?.textContent.includes("proposed text")');
+  await writer.evaluate("delete window.confirm");
   await openPalette(writer);
   assert((await snapshot(writer)).open.length === 1, "Opening the palette submitted an unfinished source suggestion");
   await press(writer, "Escape", "Escape");
@@ -407,4 +413,59 @@ await verify("Milestone 7 verified with zero console/page errors", async (login)
   await paletteOption(owner, "toggle light theme", "Toggle Light Theme");
   await key(owner, "Enter");
   await waitFor(owner, "light theme on Documents", 'document.documentElement.dataset.theme === "light"');
+
+  console.log("[source] Repository Markdown, inert destinations and collaborative undo");
+  const repositoryPath = await createDocument(owner, ["Repository"], [[writer, "suggest"]]);
+  await clickButton(owner, ".surface-toggle", "Markdown");
+  await owner.waitForSelector(source);
+  const repository = "Nearby [guide](docs/index.md) ![shot](./assets/a.png)\n\n[![CI](https://img.shields.io/a)](https://example.com/build)\n\nClaim.[^1]\n\n[^1]: One\n\n    Two\n\n2. [x] deploy";
+  await replaceSource(owner, repository);
+  await clickButton(owner, ".surface-toggle", "Rich");
+  await converge([owner, writer], repository, 0);
+  await waitFor(writer, "inert paths and structured footnotes", `(() => {
+    const root = document.querySelector(".ProseMirror");
+    return root.querySelector('[data-destination="docs/index.md"]') && root.querySelector("ol[start='2']")
+      && root.querySelector("sup") && root.querySelector("aside")?.textContent.includes("Two")
+      && root.textContent.includes("./assets/a.png") && !root.querySelector("a[href], img[src]");
+  })()`);
+  // Keep the nearby rich edit outside the 500 ms undo group for the import.
+  await sleep(550);
+  await selectText(owner, "Nearby");
+  await type(owner, "Edited");
+  await converge([owner, writer], repository.replace("Nearby", "Edited"), 0);
+  await key(owner, "z", 2);
+  await converge([owner, writer], repository, 0);
+  await clickButton(writer, ".surface-toggle", "Markdown");
+  await writer.waitForSelector(source);
+  await replaceSource(writer, repository.replace("docs/index.md", "../new.md"));
+  await clickButton(writer, ".surface-toggle", "Rich");
+  const redirect = await converge([owner, writer], repository, 1);
+  await waitFor(owner, "old and proposed link in card", `(() => {
+    const text = document.querySelector(".suggestion-summary")?.textContent;
+    return text?.includes("docs/index.md") && text.includes("../new.md");
+  })()`);
+  await clickButton(owner, card(redirect.open[0].id), "Reject suggestion");
+  await converge([owner, writer], repository, 0);
+  await clickButton(owner, ".surface-toggle", "Markdown");
+  await owner.waitForSelector(source);
+  await replaceSource(owner, repository + "\n\n<b>raw</b>");
+  await waitFor(owner, "HTML warning", 'document.querySelector(".raw-markdown [role=alert]")?.textContent.includes("HTML")');
+
+  console.log("[recovery] Preserve unsubmitted source when write access is removed");
+  await waitFor(writer, "last rich edit", 'document.querySelector(".ProseMirror")?.textContent.includes("raw")');
+  const { user } = await api(writer, "/api/v1/auth/me");
+  await clickButton(writer, ".surface-toggle", "Markdown");
+  await writer.waitForSelector(source);
+  const draft = "Unsubmitted **proposal** with a trailing space ";
+  await replaceSource(writer, draft);
+  const visibleDraft = await writer.evaluate(`Array.from(document.querySelectorAll(".cm-line"), line => line.textContent).join("\\n")`);
+  assert(visibleDraft.includes(draft), "Source edit was missing before downgrade");
+  await writer.evaluate(`Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async text => { window.copiedDraft = text; } }
+  })`);
+  await api(owner, `${repositoryPath}/members/${user.id}`, "PATCH", { role: "view" });
+  await writer.waitForSelector('[data-testid="offline-rescue-banner"]');
+  await clickButton(writer, ".rescue-actions", "Copy Markdown diff");
+  const copied = await writer.evaluate("window.copiedDraft");
+  assert(copied === visibleDraft, `Role downgrade changed the source draft to ${JSON.stringify(copied)}`);
 });

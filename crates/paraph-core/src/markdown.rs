@@ -269,6 +269,14 @@ fn render_block(
                 let hashes = "#".repeat(level);
                 inline.collapse_lines(" ");
                 let text = inline.text.trim_end();
+                let prefix = text.trim_end_matches('#');
+                let text = if prefix.len() < text.len()
+                    && (prefix.is_empty() || prefix.ends_with([' ', '\t']))
+                {
+                    format!("{prefix}\\{}", &text[prefix.len()..])
+                } else {
+                    text.to_owned()
+                };
                 inline.replace_text(if text.is_empty() {
                     hashes
                 } else {
@@ -278,6 +286,15 @@ fn render_block(
                 inline.replace_text(escape_line_leading_syntax(&inline.text));
             }
             inline
+        }
+        "footnoteDefinition" => {
+            let label = read_attr_string(map, "label").unwrap_or_default();
+            let mut body = Rendered::join(
+                render_child_blocks(map, mode, in_table_cell, review)?,
+                "\n\n",
+            );
+            body.replace_text(indent_tail(&body.text, &format!("[^{label}]: "), "    "));
+            body
         }
         "blockquote" => {
             let mut inner = Rendered::join(
@@ -305,7 +322,11 @@ fn render_block(
             let start = read_attr_i64(map, "start").unwrap_or(1).max(0) as usize;
             render_list(map, ListKind::Ordered(start), mode, review)?
         }
-        "taskList" => render_list(map, ListKind::Task, mode, review)?,
+        "taskList" => {
+            let kind = read_attr_i64(map, "start")
+                .map_or(ListKind::Bullet, |n| ListKind::Ordered(n.max(0) as usize));
+            render_list(map, kind, mode, review)?
+        }
         "codeBlock" => match render_code_block(map, mode, review) {
             Some(code) => code,
             None => return Ok(None),
@@ -325,7 +346,7 @@ fn render_block_critic(rendered: &mut Rendered, op: Option<BlockOp>, mode: Markd
         return;
     }
     let (open, close) = match op {
-        Some(BlockOp::Delete) => ("{--", "--}"),
+        Some(BlockOp::Delete | BlockOp::Attr) => ("{--", "--}"),
         Some(BlockOp::Insert) => ("{++", "++}"),
         _ => return,
     };
@@ -399,7 +420,6 @@ fn render_child_blocks(
 enum ListKind {
     Bullet,
     Ordered(usize),
-    Task,
 }
 
 fn indent_tail(text: &str, first: &str, indent: &str) -> String {
@@ -465,7 +485,7 @@ fn render_list(
             continue;
         }
 
-        let (marker, indent_width) = match kind {
+        let (mut marker, indent_width) = match kind {
             ListKind::Bullet => ("- ".to_owned(), 2),
             ListKind::Ordered(_) => {
                 let marker = format!("{ordinal}. ");
@@ -473,11 +493,11 @@ fn render_list(
                 let width = marker.len();
                 (marker, width)
             }
-            ListKind::Task => {
-                let checked = read_attr_bool(&item_map, "checked").unwrap_or(false);
-                (if checked { "- [x] " } else { "- [ ] " }.to_owned(), 2)
-            }
         };
+        if read_node_name(&item_map)? == "taskItem" {
+            let checked = read_attr_bool(&item_map, "checked").unwrap_or(false);
+            marker.push_str(if checked { "[x] " } else { "[ ] " });
+        }
 
         let mut rendered = render_list_item(&item_map, &marker, indent_width, mode, review)?;
         render_block_critic(&mut rendered, item_op, mode);
@@ -717,6 +737,7 @@ fn critic_state_from_ids(ins_ids: &[&str], del_ids: &[&str]) -> CriticState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EffectiveMarks {
     critic: CriticState,
+    formats: BTreeSet<String>,
     escape_critic: bool,
     comments: Vec<usize>,
     link: Option<LinkAttr>,
@@ -730,6 +751,7 @@ impl Default for EffectiveMarks {
     fn default() -> Self {
         Self {
             critic: CriticState::None,
+            formats: BTreeSet::new(),
             escape_critic: false,
             comments: Vec::new(),
             link: None,
@@ -787,12 +809,11 @@ fn render_inline_children(
                     let raw = match name.as_str() {
                         "hardBreak" if in_table_cell => "<br>".to_owned(),
                         "hardBreak" => "  \n".to_owned(),
-                        "image" => {
-                            let src = read_attr_string(&child_map, "src").unwrap_or_default();
-                            let alt = read_attr_string(&child_map, "alt").unwrap_or_default();
-                            let title = read_attr_string(&child_map, "title");
-                            render_image(&src, &alt, title.as_deref(), in_table_cell)
-                        }
+                        "footnoteReference" => format!(
+                            "[^{}]",
+                            read_attr_string(&child_map, "label").unwrap_or_default()
+                        ),
+                        "image" => image_markdown(&child_map, in_table_cell),
                         _ => unreachable!("validated inline node"),
                     };
                     let mut atom = Rendered::plain(raw);
@@ -868,11 +889,18 @@ fn collect_loro_text_runs(
                     ins_ids.push(id);
                 } else if let Some(id) = key.strip_prefix("suggestionDelete:") {
                     del_ids.push(id);
-                } else if let Some((id, _)) = key
+                } else if let Some((id, mark)) = key
                     .strip_prefix("suggestionFormat:")
                     .and_then(|key| key.split_once(':'))
                 {
                     format_ids.push(id);
+                    if mode == MarkdownExportMode::CriticMarkup {
+                        marks.formats.insert(crate::resolution::format_change(
+                            mark,
+                            attrs_map.get(mark),
+                            val,
+                        ));
+                    }
                 } else {
                     match key.as_str() {
                         "bold" => marks.bold = true,
@@ -1018,6 +1046,18 @@ fn render_review_runs(
     out
 }
 
+fn append_format_notes(out: &mut String, marks: &EffectiveMarks, in_table_cell: bool) {
+    for change in &marks.formats {
+        let note = escape_critic_braces(&change.replace(['\r', '\n'], " ").replace("<<", "\\<\\<"));
+        let note = if in_table_cell {
+            note.replace('|', "\\|")
+        } else {
+            note
+        };
+        out.push_str(&format!("{{>>Format: {note}<<}}"));
+    }
+}
+
 /// Canonical nesting order from outermost to innermost:
 /// 0: critic (CriticMarkup mode)
 /// 1: link
@@ -1037,49 +1077,23 @@ fn render_text_runs_at_level(
 
     match level {
         0 => {
-            let mut segments: Vec<(&CriticState, &[(String, EffectiveMarks)])> = Vec::new();
-            let mut i = 0;
-            while i < runs.len() {
-                let critic = &runs[i].1.critic;
-                let start = i;
-                while i < runs.len() && &runs[i].1.critic == critic {
-                    i += 1;
-                }
-                segments.push((critic, &runs[start..i]));
-            }
-
+            let mut segments = runs
+                .chunk_by(|(_, a), (_, b)| a.critic == b.critic && a.formats == b.formats)
+                .peekable();
             let mut out = String::new();
-            let mut s_idx = 0;
-            while s_idx < segments.len() {
-                if s_idx + 1 < segments.len() {
-                    if let (CriticState::Delete(Some(del_id)), CriticState::Insert(Some(ins_id))) =
-                        (segments[s_idx].0, segments[s_idx + 1].0)
-                    {
-                        if del_id == ins_id {
-                            let del_inner = render_text_runs_at_level(
-                                segments[s_idx].1,
-                                1,
-                                in_table_cell,
-                                literal,
-                            );
-                            let ins_inner = render_text_runs_at_level(
-                                segments[s_idx + 1].1,
-                                1,
-                                in_table_cell,
-                                literal,
-                            );
-                            out.push_str("{~~");
-                            out.push_str(&del_inner);
-                            out.push_str("~>");
-                            out.push_str(&ins_inner);
-                            out.push_str("~~}");
-                            s_idx += 2;
-                            continue;
-                        }
+            while let Some(group) = segments.next() {
+                let marks = &group[0].1;
+                let inner = render_text_runs_at_level(group, 1, in_table_cell, literal);
+                if let CriticState::Delete(Some(id)) = &marks.critic {
+                    if let Some(insert) = segments.next_if(|next| matches!(&next[0].1.critic, CriticState::Insert(Some(other)) if id == other)) {
+                        let replacement = render_text_runs_at_level(insert, 1, in_table_cell, literal);
+                        out.push_str(&format!("{{~~{inner}~>{replacement}~~}}"));
+                        append_format_notes(&mut out, marks, in_table_cell);
+                        append_format_notes(&mut out, &insert[0].1, in_table_cell);
+                        continue;
                     }
                 }
-                let inner = render_text_runs_at_level(segments[s_idx].1, 1, in_table_cell, literal);
-                match segments[s_idx].0 {
+                match &marks.critic {
                     CriticState::None => out.push_str(&inner),
                     CriticState::Insert(_) => {
                         out.push_str("{++");
@@ -1097,7 +1111,7 @@ fn render_text_runs_at_level(
                         out.push_str("--}++}");
                     }
                 }
-                s_idx += 1;
+                append_format_notes(&mut out, marks, in_table_cell);
             }
             out
         }
@@ -1268,7 +1282,9 @@ fn escape_single_line_leading_syntax(line: &str) -> String {
         return line.to_owned();
     }
 
-    if matches!(bytes[idx], b'#' | b'-' | b'+') {
+    if matches!(bytes[idx], b'#' | b'-' | b'+')
+        || (bytes[idx] == b'=' && line[idx..].trim_end().bytes().all(|b| b == b'='))
+    {
         let mut out = String::with_capacity(line.len() + 1);
         out.push_str(&line[..idx]);
         out.push('\\');
@@ -1366,6 +1382,25 @@ fn render_link(label: &str, link: &LinkAttr, in_table_cell: bool) -> String {
     }
 }
 
+pub(crate) fn image_markdown(map: &LoroMap, in_table_cell: bool) -> String {
+    let src = read_attr_string(map, "src").unwrap_or_default();
+    let alt = read_attr_string(map, "alt").unwrap_or_default();
+    let title = read_attr_string(map, "title");
+    let image = render_image(&src, &alt, title.as_deref(), in_table_cell);
+    if let Some(href) = read_attr_string(map, "href") {
+        render_link(
+            &image,
+            &LinkAttr {
+                href,
+                title: read_attr_string(map, "linkTitle"),
+            },
+            in_table_cell,
+        )
+    } else {
+        image
+    }
+}
+
 fn render_image(src: &str, alt: &str, title: Option<&str>, in_table_cell: bool) -> String {
     let escaped_alt = escape_plain_text(alt, in_table_cell);
     let dest = format_destination(src, in_table_cell);
@@ -1388,10 +1423,7 @@ fn percent_encode_char(out: &mut String, c: char) {
 
 fn format_destination(raw: &str, in_table_cell: bool) -> String {
     let cleaned: String = raw.chars().filter(|&c| c != '\r' && c != '\n').collect();
-    let needs_encoding = cleaned
-        .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '<' | '>'));
-    if needs_encoding {
+    if cleaned.contains(['<', '>']) {
         let mut encoded = String::with_capacity(cleaned.len() + 2);
         encoded.push('<');
         for c in cleaned.chars() {
@@ -1413,7 +1445,7 @@ fn format_destination(raw: &str, in_table_cell: bool) -> String {
         } else {
             escaped
         };
-        if cleaned.contains(['(', ')']) {
+        if cleaned.contains(['(', ')']) || cleaned.chars().any(char::is_whitespace) {
             format!("<{escaped}>")
         } else {
             escaped

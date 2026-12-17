@@ -254,9 +254,9 @@ const setupSnippets = computed(() => {
               <form class="admin-form" @submit.prevent="createToken">
                 <fieldset class="token-fields" :disabled="creating">
                   <label class="admin-field">
-                    Name
+                    Tool name
                     <input ref="createName" v-model="name" class="text-input" required autocomplete="off"
-                      placeholder="e.g. Editorial agent" :aria-invalid="nameLength > 80"
+                      placeholder="e.g. Claude Code" :aria-invalid="nameLength > 80"
                       :aria-describedby="nameLength > 80 ? 'token-name-error' : undefined" />
                     <span v-if="nameLength > 80" id="token-name-error" class="admin-filter-error">Use at most 80 characters.</span>
                   </label>

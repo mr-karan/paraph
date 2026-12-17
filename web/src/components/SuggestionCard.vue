@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthorAvatar from "./AuthorAvatar.vue";
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { Check, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 import type { WasmSuggestionSummary } from "loro-prosemirror";
@@ -58,13 +58,12 @@ async function reply(body: string) {
     @pointerenter="suggestions.hoveredId = id"
     @pointerleave="suggestions.hoveredId = null"
   >
-    <div v-if="parent" class="nested-suggestion-label">↳ Edit on {{ parent.authorName }}'s suggestion</div>
+    <div v-if="parent" class="nested-suggestion-label">↳ Edit on <AuthorName :name="parent.authorName" :agent="isAgentActor(parent.authorId)" />'s suggestion</div>
     <header class="m-card-head">
       <div class="m-author">
         <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="suggestions.authorSlot(suggestion.authorId)" :name="suggestion.authorName" :agent="isAgentActor(suggestion.authorId)" />
-        <span class="m-author-name" :title="suggestion.authorName">{{ suggestion.authorName }}</span>
-        <AgentBadge v-if="isAgentActor(suggestion.authorId)" />
-        <time class="m-time">{{ formatRelativeTime(new Date(suggestion.createdAt).toString()) }}</time>
+        <AuthorName class="m-author-name" :name="suggestion.authorName" :agent="isAgentActor(suggestion.authorId)" />
+        <time class="m-time">· {{ formatRelativeTime(new Date(suggestion.createdAt).toString(), true) }}</time>
       </div>
       <div v-if="!mobile" class="suggestion-card-actions">
         <template v-if="suggestions.canReview">
@@ -74,13 +73,14 @@ async function reply(body: string) {
         <button v-else-if="suggestions.canWithdraw(suggestion)" type="button" class="btn btn-sm suggestion-reject" @click.stop="suggestions.withdraw(id)"><X :size="14" /> Withdraw</button>
       </div>
     </header>
-    <div class="suggestion-summary" :title="suggestion.summaryText">
+    <div class="suggestion-summary" :class="{ 'format-values': suggestion.summaryText.includes('Format:') }" :title="suggestion.summaryText">
       <strong>{{ summary.label }}</strong>
       <span v-if="summary.deleted" class="suggestion-diff-delete">{{ summary.deleted }}</span>
       <span v-if="summary.deleted && summary.inserted" aria-label="to">→</span>
       <span v-if="summary.inserted" class="suggestion-diff-insert">{{ summary.inserted }}</span>
       {{ summary.detail ? ` ${summary.detail}` : "" }}
     </div>
+    <p v-if="suggestion.conflict" role="status">{{ suggestion.conflict }}</p>
     <div v-if="mobile" class="suggestion-card-actions">
       <template v-if="suggestions.canReview">
         <button type="button" class="btn suggestion-reject" aria-label="Reject suggestion" @click.stop="suggestions.reject(id)"><X :size="15" /> Reject</button>
@@ -90,7 +90,7 @@ async function reply(body: string) {
     </div>
     <div v-for="thread in threads" :key="thread.id" class="suggestion-discussion">
       <div v-for="message in thread.messages" :key="message.id" class="comment-reply">
-        <strong>{{ message.displayName }}</strong> <AgentBadge v-if="message.authorTokenId" />
+        <AuthorName :name="message.displayName" :agent="!!message.authorTokenId" />
         <CommentBody :body="message.bodyMd" />
       </div>
     </div>

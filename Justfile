@@ -35,7 +35,10 @@ clippy: web-build
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p paraph-core --target wasm32-unknown-unknown --profile wasm-release -- -D warnings
 
-test: web-build
+web-test:
+    bun test scripts packages
+
+test: web-build web-test
     cargo test --workspace
 
 verify-spike-a: build
@@ -83,4 +86,7 @@ verify-milestone-14: build
 verify-demo: build
     timeout --kill-after=10 240 bun scripts/verify-demo.mjs
 
-check: version-check fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2 verify-milestone-3 verify-milestone-4 verify-milestone-5 verify-milestone-6 verify-milestone-7 verify-milestone-8 verify-milestone-9 verify-milestone-10 verify-milestone-12 verify-milestone-13 verify-milestone-14 verify-demo
+verify-recovery: web-build
+    timeout --kill-after=10 120 bun scripts/verify-recovery.mjs
+
+check: version-check fmt-check clippy test verify-spike-a verify-spike-b verify-milestone-2 verify-milestone-3 verify-milestone-4 verify-milestone-5 verify-milestone-6 verify-milestone-7 verify-milestone-8 verify-milestone-9 verify-milestone-10 verify-milestone-12 verify-milestone-13 verify-milestone-14 verify-demo verify-recovery

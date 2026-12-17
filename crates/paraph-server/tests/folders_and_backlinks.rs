@@ -172,7 +172,7 @@ async fn exercise(url: &str) {
     backlinks(&alice, &bob, bob_user.id).await;
     paging(&alice, &bob, bob_user.id).await;
 
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }
 
 #[tokio::test]
@@ -269,7 +269,7 @@ async fn upgrade(url: &str) {
         ids(&client.get(&format!("{DOCS}/{target}/backlinks")).await),
         expected
     );
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     assert_eq!(index_state(url).await, (1, 2));
 
     // A backfill that never recorded its marker runs again on the next start.

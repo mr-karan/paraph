@@ -8,7 +8,9 @@ use loro::{Container, ContainerTrait, LoroDoc, LoroText, ValueOrContainer};
 use paraph_core::{project_markdown, MarkdownExportMode, Role};
 use paraph_server::auth::cookies::CookiePolicy;
 use paraph_server::auth::tokens::{generate_session_token, sha256_bytes};
-use paraph_server::rooms::protocol::{decode_inbound_frame, InboundWireFrame};
+use paraph_server::rooms::protocol::{
+    decode_inbound_frame, InboundWireFrame, MSG_SYNC, SYNC_COMMITTED,
+};
 use paraph_server::store::{AuditLogQuery, CreateDocInput};
 use paraph_server::{build_app, Config, DbStore};
 use serde_json::json;
@@ -87,6 +89,43 @@ async fn exercise(db_url: &str) {
         .unwrap();
     });
 
+    let source = "See [the guide](docs/index.md) and ![shot](./assets/a.png).\n\n[![CI](https://img.shields.io/a)](https://example.com/build)\n\nA claim.[^1]\n\n[^1]: note\n\n    Second paragraph.\n\n1. [x] deploy\n2. [ ] rollback";
+    let response = http_req(
+        addr,
+        "POST",
+        "/api/v1/docs",
+        Some(&mut owner),
+        Some(&json!({"title":"Repository", "markdown":format!("{source}\n\n<b>text</b>")})),
+    )
+    .await;
+    assert_status(&response, 201);
+    let created = response.json();
+    assert!(created["warnings"][0].as_str().unwrap().contains("HTML"));
+    let repo_path = format!("/api/v1/docs/{}", created["data"]["id"].as_str().unwrap());
+    let response = http_req(
+        addr,
+        "GET",
+        &format!("{repo_path}/export?format=md"),
+        Some(&mut owner),
+        None,
+    )
+    .await;
+    assert_status(&response, 200);
+    assert!(response.text().starts_with(source), "{}", response.text());
+    let response = http_req(
+        addr,
+        "POST",
+        &format!("{repo_path}/import-markdown"),
+        Some(&mut owner),
+        Some(&json!({"markdown":"---\ntitle: Demo\n---\n\nBody"})),
+    )
+    .await;
+    assert_status(&response, 200);
+    assert!(response.json()["data"]["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("Front matter"));
+
     let path = format!("/api/v1/docs/{}", doc.id);
     let import = format!("{path}/import-markdown");
     let (mut peer, _, live) = handshake_ws_auth(addr, &doc.id.to_string(), &owner).await;
@@ -132,6 +171,12 @@ async fn exercise(db_url: &str) {
     .await;
     assert_status(&response, 200);
     apply_next_update(&mut peer, &live).await;
+    let committed = peer.recv_binary().await;
+    assert_eq!(committed[..2], [MSG_SYNC, SYNC_COMMITTED]);
+    assert_eq!(
+        loro::VersionVector::decode(&committed[2..]).unwrap(),
+        live.oplog_vv()
+    );
     let anchored = paragraph(&live, 0);
     let edited = paragraph(&live, 1);
     let start = anchored.get_cursor(13, Side::Right).unwrap();
@@ -179,6 +224,7 @@ async fn exercise(db_url: &str) {
             "blocksInserted": 0,
             "blocksDeleted": 0,
             "supersededSuggestionIds": [],
+            "warnings": [],
         })
     );
     apply_next_update(&mut peer, &live).await;
@@ -306,7 +352,7 @@ async fn exercise(db_url: &str) {
     assert_status(&response, 410);
 
     peer.send_close().await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 
@@ -399,4 +445,135 @@ async fn apply_next_update(peer: &mut RawWsClient, doc: &LoroDoc) {
             return;
         }
     }
+}
+
+#[tokio::test]
+async fn sqlite_failed_batch_is_retained() {
+    let db = EphemeralSqlite::create();
+    failed_batch(db.url()).await;
+}
+
+#[tokio::test]
+async fn postgres_failed_batch_is_retained() {
+    let db = EphemeralPostgres::start();
+    failed_batch(db.url()).await;
+}
+
+async fn fail_writes(url: &str, fail: bool) {
+    if url.starts_with("sqlite:") {
+        let pool = sqlx::SqlitePool::connect(url).await.unwrap();
+        sqlx::raw_sql(if fail {
+            "CREATE TRIGGER fail_updates BEFORE INSERT ON doc_updates BEGIN SELECT RAISE(FAIL, 'injected'); END;
+             CREATE TRIGGER fail_snapshots BEFORE INSERT ON doc_snapshots BEGIN SELECT RAISE(FAIL, 'injected'); END;"
+        } else {
+            "DROP TRIGGER fail_updates; DROP TRIGGER fail_snapshots;"
+        }).execute(&pool).await.unwrap();
+        pool.close().await;
+    } else {
+        let pool = sqlx::PgPool::connect(url).await.unwrap();
+        sqlx::raw_sql(if fail {
+            "CREATE FUNCTION fail_save() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END; $$;
+             CREATE TRIGGER fail_updates BEFORE INSERT ON doc_updates FOR EACH ROW EXECUTE FUNCTION fail_save();
+             CREATE TRIGGER fail_snapshots BEFORE INSERT ON doc_snapshots FOR EACH ROW EXECUTE FUNCTION fail_save();"
+        } else {
+            "DROP TRIGGER fail_updates ON doc_updates; DROP TRIGGER fail_snapshots ON doc_snapshots; DROP FUNCTION fail_save();"
+        }).execute(&pool).await.unwrap();
+        pool.close().await;
+    }
+}
+
+async fn failed_batch(url: &str) {
+    let store = DbStore::connect(url).await.unwrap();
+    let owner = store
+        .upsert_oidc_user("test", "author", "author@example.com", "Author", None, 0)
+        .await
+        .unwrap();
+    let doc = store
+        .create_doc(CreateDocInput {
+            owner_id: Some(owner.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut config = Config::default();
+    config.app.public_url = format!("http://{addr}");
+    config.server.idle_unload_secs = 1;
+    config.crdt.wal_flush_ms = 30000;
+    let mut jar = session(
+        &store,
+        CookiePolicy::from_public_url(&config.app.public_url),
+        owner.id,
+    )
+    .await;
+    let (app, hub) = build_app(config, store.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let path = format!("/api/v1/docs/{}", doc.id);
+    let import = format!("{path}/import-markdown");
+    let ok = http_req(
+        addr,
+        "POST",
+        &import,
+        Some(&mut jar),
+        Some(&json!({"markdown":"before"})),
+    )
+    .await;
+    assert_status(&ok, 200);
+    assert_eq!(
+        store
+            .get_doc_content_md(doc.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .trim(),
+        "before"
+    );
+    fail_writes(url, true).await;
+    let failed = http_req(
+        addr,
+        "POST",
+        &import,
+        Some(&mut jar),
+        Some(&json!({"markdown":"after"})),
+    )
+    .await;
+    assert_status(&failed, 409);
+    assert_eq!(
+        failed.json()["error"]["code"],
+        "MARKDOWN_IMPORT_UNCONFIRMED"
+    );
+    assert!(hub.shutdown_all().await.is_err());
+    let trash = http_req(addr, "DELETE", &path, Some(&mut jar), None).await;
+    assert_status(&trash, 500);
+    tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
+    assert_eq!(hub.active_room_count(), 1);
+    // Let the first shutdown attempt fail, then recover before its retry.
+    let shutdown = hub.shutdown_all();
+    tokio::pin!(shutdown);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(125), &mut shutdown)
+            .await
+            .is_err()
+    );
+    fail_writes(url, false).await;
+    shutdown.await.unwrap();
+    assert_eq!(hub.active_room_count(), 0);
+    assert_eq!(
+        store
+            .get_doc_content_md(doc.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .trim(),
+        "after"
+    );
+    server.abort();
 }

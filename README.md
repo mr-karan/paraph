@@ -17,7 +17,7 @@ Write in rich text or Markdown source, and export Markdown at any time.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/editor-dark.png">
-  <img src="docs/screenshots/editor-light.png" alt="The Paraph editor. An RFC shows one replacement and two additions in the text. The margin has a card for each suggestion, with Accept and Reject buttons. Two cards are from AI agents." width="900">
+  <img src="docs/screenshots/editor-light.png" alt="The Fernway team reviews a proposal to move background jobs into Postgres. Live cursors and tracked edits appear beside the suggestion cards." width="900">
 </picture>
 
 </div>
@@ -30,7 +30,7 @@ Write in rich text or Markdown source, and export Markdown at any time.
 - **Rich text and Markdown source.** Both modes edit the same document. Comments and open suggestions stay in place when you switch.
 - **One binary.** The Rust server includes the web app and runs on SQLite or PostgreSQL.
 
-The [live demo](https://demo.paraph.page) signs you in as a guest with one click. Everyone shares the same workspace, and it resets every hour. Open **RFC: One digest per depot** to see suggestions waiting for review.
+The [live demo](https://demo.paraph.page) signs you in as a guest with one click. Everyone shares the same workspace, and it resets every hour. Open **RFC: Run background jobs in Postgres** to see suggestions waiting for review.
 
 ## Quick start
 
@@ -96,7 +96,7 @@ Then open <http://127.0.0.1:8080>. Development access skips sign-in and works on
 - MCP over HTTP at `/mcp` and a `paraph mcp` stdio bridge, with scoped tokens
 - Two-way `paraph git-sync` between documents and a Git repository (experimental)
 - Export as Markdown, CriticMarkup or a `.zip` review bundle
-- CommonMark and GFM import. Relative links, local images, footnotes and raw HTML are not kept yet
+- CommonMark and GFM import that keeps links, image references and footnotes, and warns about anything it changes. Raw HTML becomes plain text
 - OIDC sign-in for providers that send a verified email, with group allowlists and team sync, plus a local admin
 - Prometheus metrics, audit log, and `backup` and `restore` across databases
 
@@ -106,12 +106,12 @@ Then open <http://127.0.0.1:8080>. Development access skips sign-in and works on
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/markdown-dark.png">
-  <img src="docs/screenshots/markdown-light.png" alt="The same RFC in Markdown mode with the CriticMarkup preview on. The source shows each suggestion and comment as CriticMarkup." width="900">
+  <img src="docs/screenshots/markdown-light.png" alt="Markdown source for the jobs RFC with CriticMarkup showing the team’s proposed edits." width="900">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/assets/screens/approvals-dark.png">
-  <img src="site/assets/screens/approvals-light.png" alt="The Review and approvals panel. The status is Approved, outdated, plus 1 edit, with a Diff since approval button. Priya Nair approved version 2." width="352">
+  <img src="site/assets/screens/approvals-light.png" alt="The review panel shows an outdated approval after the spring launch moved from 18 to 19 March." width="352">
 </picture>
 
 ## How it compares
@@ -133,7 +133,7 @@ Paraph has a built-in [Model Context Protocol](https://modelcontextprotocol.io) 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/agent-cards-dark.png">
-  <img src="docs/screenshots/agent-cards-light.png" alt="Three suggestion cards from the margin. Claude, an agent that acts for Maya Ferreira, suggests a replacement and explains it in a comment. Cursor, an agent that acts for Priya Nair, replies in the same thread. Priya Nair and Cursor each add a suggestion." width="335">
+  <img src="docs/screenshots/agent-cards-light.png" alt="Claude suggests spacing out retries for Maya Ferreira. Cursor corrects the length of the load test for Priya Nair." width="335">
 </picture>
 
 Create a token under **API & MCP** with a `Suggest` role ceiling, then add Paraph to your MCP client:

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { computed, ref, watch } from "vue";
 import { adminAuditExportUrl, listAdminAuditLogs, type AuditLogEntry } from "../api/client";
 
@@ -116,7 +116,12 @@ function formatDate(iso: string) {
           <tr v-for="entry in entries" :key="entry.id">
             <td class="tabular"><time :datetime="entry.occurredAt">{{ formatDate(entry.occurredAt) }}</time></td>
             <td><code>{{ entry.action }}</code></td>
-            <td>{{ entry.actorDisplayName || entry.actorEmail || entry.actorUserId || (entry.actorLinkId ? "Share link" : entry.actorAnonId ? "Guest" : "System") }} <AgentBadge v-if="entry.actorTokenId" /></td>
+            <td>
+              <AuthorName
+                :name="entry.actorDisplayName || entry.actorEmail || entry.actorUserId || (entry.actorLinkId ? 'Share link' : entry.actorAnonId ? 'Guest' : 'System')"
+                :agent="!!entry.actorTokenId"
+              />
+            </td>
             <td><code v-if="entry.docId">{{ entry.docId }}</code><span v-else class="admin-muted">None</span></td>
             <td>
               <details v-if="Object.keys(entry.metadata).length">

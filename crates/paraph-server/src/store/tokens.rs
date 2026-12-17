@@ -99,7 +99,17 @@ impl DbStore {
         request: &CreateToken,
         raw: &str,
     ) -> Result<ApiTokenRecord, ServerError> {
-        let key = Uuid::now_v7();
+        self.insert_token_with_id(Uuid::now_v7(), user, request, raw)
+            .await
+    }
+
+    pub(super) async fn insert_token_with_id(
+        &self,
+        key: Uuid,
+        user: Uuid,
+        request: &CreateToken,
+        raw: &str,
+    ) -> Result<ApiTokenRecord, ServerError> {
         let expiry = request
             .expires_in_days
             .map(|n| OffsetDateTime::now_utc() + Duration::days(n.into()));

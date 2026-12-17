@@ -1,4 +1,5 @@
 pub(crate) mod agent;
+pub(crate) mod decisions;
 mod history;
 mod restore;
 
@@ -104,9 +105,17 @@ enum RoomCommand {
     RevokeSession {
         token_hash: Vec<u8>,
     },
-    NotifyTrashed,
+    Import {
+        conn_id: u64,
+        restore_epoch: u64,
+        snapshot_epoch: u64,
+        delta: Option<(u64, VersionVector, Vec<u8>)>,
+        reply: oneshot::Sender<Result<(), ServerError>>,
+    },
+    NotifyTrashed(oneshot::Sender<bool>),
+    Untrash,
     Shutdown {
-        reply: oneshot::Sender<()>,
+        reply: oneshot::Sender<bool>,
     },
 }
 
@@ -143,6 +152,29 @@ impl DocRoomHandle {
 
     pub async fn handle_inbound(&self, conn_id: u64, data: Vec<u8>) {
         let _ = self.tx.send(RoomCommand::Inbound { conn_id, data }).await;
+    }
+
+    pub(crate) async fn import_delta(
+        &self,
+        conn_id: u64,
+        snapshot_epoch: u64,
+        restore_epoch: u64,
+        delta: Option<(u64, VersionVector, Vec<u8>)>,
+    ) -> Result<(), ServerError> {
+        let (reply, received) = oneshot::channel();
+        self.tx
+            .send(RoomCommand::Import {
+                conn_id,
+                snapshot_epoch,
+                restore_epoch,
+                delta,
+                reply,
+            })
+            .await
+            .map_err(|_| ServerError::Protocol("room closed during import".into()))?;
+        received
+            .await
+            .map_err(|_| ServerError::Protocol("room closed during import".into()))?
     }
 
     pub async fn leave(&self, conn_id: u64) {
@@ -327,36 +359,76 @@ impl RoomHub {
         }
     }
 
-    /// Removes the room from `RoomHub`, emits `doc.trashed`, disconnects peers, and rejects in-flight joins.
-    pub async fn notify_doc_trashed(&self, doc_id: Uuid) {
-        let handle = {
-            let mut guard = self.rooms.write().unwrap_or_else(|e| e.into_inner());
-            guard.remove(&doc_id)
-        };
+    pub async fn notify_doc_trashed(&self, doc_id: Uuid) -> Result<(), ServerError> {
+        let handle = self
+            .rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&doc_id)
+            .cloned();
         if let Some(room) = handle {
-            let _ = room.tx.send(RoomCommand::NotifyTrashed).await;
+            let (reply, ack) = oneshot::channel();
+            if room
+                .tx
+                .send(RoomCommand::NotifyTrashed(reply))
+                .await
+                .is_ok()
+                && !ack.await.unwrap_or(false)
+            {
+                return Err(ServerError::Storage(
+                    "Document trashed with unsaved edits. Retrying save.".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn notify_doc_restored(&self, doc_id: Uuid) {
+        let room = self
+            .rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&doc_id)
+            .cloned();
+        if let Some(room) = room {
+            let _ = room.tx.send(RoomCommand::Untrash).await;
         }
     }
 
     /// Gracefully flushes WAL buffers, compacts dirty snapshots, and shuts down all active rooms.
-    pub async fn shutdown_all(&self) {
+    pub async fn shutdown_all(&self) -> Result<(), ServerError> {
         let mut pending = tokio::task::JoinSet::new();
         {
             let rooms = self.rooms.read().unwrap_or_else(|e| e.into_inner());
             for (&id, handle) in rooms.iter() {
                 let room = handle.clone();
                 pending.spawn(async move {
-                    let (reply, ack) = oneshot::channel();
-                    if room.tx.send(RoomCommand::Shutdown { reply }).await.is_ok() {
-                        let _ = ack.await;
+                    let mut attempt = 0;
+                    loop {
+                        let (reply, ack) = oneshot::channel();
+                        if room.tx.send(RoomCommand::Shutdown { reply }).await.is_err() {
+                            return (id, room.room_gen, true);
+                        }
+                        match ack.await {
+                            Ok(true) => return (id, room.room_gen, true),
+                            Err(_) => return (id, room.room_gen, false),
+                            Ok(false) => {
+                                tokio::time::sleep(wal_retry_backoff(attempt)).await;
+                                attempt += 1;
+                            }
+                        }
                     }
-                    (id, room.room_gen)
                 });
             }
         }
+        let mut unsaved = false;
         let wait = async {
             while let Some(result) = pending.join_next().await {
-                let (id, generation) = result.expect("room shutdown waiter panicked");
+                let (id, generation, saved) = result.expect("room shutdown waiter panicked");
+                if !saved {
+                    unsaved = true;
+                    continue;
+                }
                 let mut rooms = self.rooms.write().unwrap_or_else(|e| e.into_inner());
                 if rooms
                     .get(&id)
@@ -370,8 +442,16 @@ impl RoomHub {
             .await
             .is_err()
         {
-            warn!("timed out waiting for rooms to shut down");
+            return Err(ServerError::Storage(
+                "timed out waiting for rooms to shut down".into(),
+            ));
         }
+        if unsaved {
+            return Err(ServerError::Storage(
+                "unsaved document updates at shutdown".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -389,6 +469,7 @@ struct DocRoomActor {
     store: DbStore,
     doc: LoroDoc,
     validation_shadow: Option<LoroDoc>,
+    decisions: decisions::Decisions,
     authors: BlockAuthors,
     shallow_on_idle: bool,
     approx_snapshot_bytes: usize,
@@ -450,6 +531,9 @@ fn spawn_doc_room_actor(
                             RoomCommand::Join { reply, .. } => {
                                 let _ =
                                     reply.send(Err(ServerError::DocTrashed(doc_id.to_string())));
+                            }
+                            RoomCommand::NotifyTrashed(reply) | RoomCommand::Shutdown { reply } => {
+                                let _ = reply.send(true);
                             }
                             RoomCommand::History(command) => {
                                 command.fail(ServerError::DocTrashed(doc_id.to_string()))
@@ -548,6 +632,7 @@ fn spawn_doc_room_actor(
             store,
             doc,
             validation_shadow: None,
+            decisions: Default::default(),
             authors,
             shallow_on_idle,
             approx_snapshot_bytes,
@@ -657,7 +742,7 @@ fn spawn_doc_room_actor(
                         actor
                             .compact_snapshot(&mut wal_flush_deadline, &mut compact_deadline)
                             .await;
-                        if !actor.trashed && actor.needs_persistence() {
+                        if actor.needs_persistence() {
                             idle_deadline = Some(Box::pin(tokio::time::sleep(idle_timeout)));
                             continue;
                         }
@@ -751,6 +836,54 @@ impl DocRoomActor {
                 self.on_inbound(conn_id, &data, wal_flush_deadline, compact_deadline)
                     .await;
             }
+            RoomCommand::Import {
+                conn_id,
+                snapshot_epoch,
+                restore_epoch,
+                delta,
+                reply,
+            } => {
+                self.sweep_expired_peers().await;
+                let result = if self.trashed
+                    || !self.peers.contains_key(&conn_id)
+                    || snapshot_epoch != self.snapshot_epoch
+                    || restore_epoch != self.restore_epoch
+                {
+                    Err(ServerError::Conflict {
+                        code: "MARKDOWN_IMPORT_CONFLICT",
+                        message: "Document changed during import".into(),
+                    })
+                } else {
+                    let accepted = if let Some((peer, after, update)) = delta {
+                        self.handle_sync_mutation(
+                            conn_id,
+                            snapshot_epoch,
+                            &update,
+                            wal_flush_deadline,
+                            compact_deadline,
+                        )
+                        .await;
+                        self.doc.oplog_vv().get(&peer) >= after.get(&peer)
+                    } else {
+                        true
+                    };
+                    if !accepted {
+                        Err(ServerError::Conflict {
+                            code: "MARKDOWN_IMPORT_CONFLICT",
+                            message: "Revision was rejected".into(),
+                        })
+                    } else {
+                        *wal_flush_deadline = None;
+                        self.flush_wal(wal_flush_deadline, compact_deadline).await;
+                        if self.pending_wal.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(ServerError::Storage("could not save the revision".into()))
+                        }
+                    }
+                };
+                let _ = reply.send(result);
+            }
             RoomCommand::Leave { conn_id } => {
                 self.on_leave(conn_id);
             }
@@ -798,7 +931,8 @@ impl DocRoomActor {
             RoomCommand::RevokeSession { token_hash } => {
                 self.handle_revoke_session(&token_hash);
             }
-            RoomCommand::NotifyTrashed => {
+            RoomCommand::Untrash => self.trashed = false,
+            RoomCommand::NotifyTrashed(reply) => {
                 self.trashed = true;
                 if let Ok(frame) = encode_doc_event(&DocEvent::Trashed { id: self.doc_id }) {
                     self.broadcast_all(&frame);
@@ -811,6 +945,7 @@ impl DocRoomActor {
                     self.compact_snapshot(wal_flush_deadline, compact_deadline)
                         .await;
                 }
+                let _ = reply.send(self.pending_wal.is_empty());
             }
             RoomCommand::Shutdown { reply } => {
                 let conn_ids: Vec<u64> = self.peers.keys().copied().collect();
@@ -822,8 +957,11 @@ impl DocRoomActor {
                     self.compact_snapshot(wal_flush_deadline, compact_deadline)
                         .await;
                 }
-                let _ = reply.send(());
-                return true;
+                let saved = self.pending_wal.is_empty();
+                let _ = reply.send(saved);
+                if saved {
+                    return true;
+                }
             }
         }
         if !joined_peer && self.peers.is_empty() && idle_deadline.is_none() {
@@ -930,11 +1068,14 @@ impl DocRoomActor {
         }
 
         let server_vv_bytes = self.doc.oplog_vv().encode();
-        let flags = if initial_sync.is_some() {
+        let mut flags = if initial_sync.is_some() {
             SYNC_INITIAL_OFFER_ACCEPTED
         } else {
             0
         };
+        if self.pending_wal.is_empty() {
+            flags |= super::protocol::SYNC_DURABLE;
+        }
         let step1 = encode_sync_step1_with_flags(
             self.snapshot_epoch,
             self.restore_epoch,
@@ -1033,6 +1174,15 @@ impl DocRoomActor {
             }
         };
 
+        let restore_epoch = match &frame {
+            InboundWireFrame::SyncUpdate { restore_epoch, .. } => Some(*restore_epoch),
+            InboundWireFrame::SyncStep2 { .. } => Some(0),
+            _ => None,
+        };
+        if restore_epoch.is_some_and(|epoch| epoch != self.restore_epoch) {
+            self.send_auth_error(conn_id, "ERR_RESTORE_EPOCH", "The document was restored.");
+            return;
+        }
         match frame {
             InboundWireFrame::SyncStep1 {
                 snapshot_epoch,
@@ -1053,6 +1203,7 @@ impl DocRoomActor {
                 loro_bytes,
             }
             | InboundWireFrame::SyncUpdate {
+                restore_epoch: _,
                 snapshot_epoch,
                 loro_bytes,
             } => {
@@ -1595,6 +1746,12 @@ impl DocRoomActor {
         }
     }
 
+    fn acknowledge_commit(&mut self) {
+        let mut frame = vec![super::protocol::MSG_SYNC, super::protocol::SYNC_COMMITTED];
+        frame.extend(self.doc.oplog_vv().encode());
+        self.broadcast_all(&frame);
+    }
+
     async fn flush_wal(
         &mut self,
         wal_flush_deadline: &mut Option<Pin<Box<tokio::time::Sleep>>>,
@@ -1625,6 +1782,7 @@ impl DocRoomActor {
         self.metrics.record_flush(start.elapsed(), result.is_err());
         match result {
             Ok(new_last_seq) => {
+                self.acknowledge_commit();
                 self.wal_retry_attempt = 0;
                 self.last_seq = self.last_seq.max(new_last_seq);
                 self.ops_since_compaction = self.ops_since_compaction.saturating_add(batch_len);
@@ -1771,6 +1929,9 @@ impl DocRoomActor {
         self.authors.retain_current(&self.doc);
         self.snapshot_epoch = snapshot_epoch;
         self.shallow_on_idle = !self.peers.is_empty() && over_threshold;
+        if !self.pending_wal.is_empty() {
+            self.acknowledge_commit();
+        }
         self.reset_persistence(snapshot_bytes);
         if let Some(version) = version {
             self.sweep_expired_peers().await;
@@ -2066,5 +2227,104 @@ mod tests {
         assert_eq!(compact_retry_backoff(4), Duration::from_secs(16));
         assert_eq!(compact_retry_backoff(5), Duration::from_secs(30));
         assert_eq!(compact_retry_backoff(50), Duration::from_secs(30));
+    }
+
+    #[tokio::test]
+    async fn import_prepared_before_restore_is_refused_in_the_room() {
+        let store = DbStore::connect("sqlite::memory:").await.unwrap();
+        let doc = store.create_doc(Default::default()).await.unwrap();
+        let hub = RoomHub::new(store, 1 << 20, CrdtConfig::default());
+        let (room, peer) = hub
+            .join_room(
+                doc.id,
+                PeerIdentity {
+                    user_id: None,
+                    link_id: None,
+                    grant_token_hash: None,
+                    api_token_hash: None,
+                    session_token_hash: None,
+                    anon_id: None,
+                    link_expires_at: None,
+                    session_expires_at: None,
+                    actor_key: "session:test".into(),
+                    display_name: "Test".into(),
+                    avatar_url: None,
+                    color_index: 0,
+                    role: Role::Edit,
+                    ip_addr: None,
+                    user_agent: None,
+                    dev_open_access: true,
+                },
+            )
+            .await
+            .unwrap();
+        let saved = hub
+            .create_version(doc.id, "Original".into(), None, None, false)
+            .await
+            .unwrap();
+        let state = hub.store().load_room_state(doc.id).await.unwrap();
+        let replica = LoroDoc::from_snapshot(&state.snapshot_blob).unwrap();
+        configure_loro_styles(&replica);
+        let before = replica.oplog_vv();
+        paraph_core::apply_raw_markdown_edit(
+            &replica,
+            "discarded",
+            paraph_core::WriteMode::DirectEdit,
+            &VerifiedActor {
+                actor_key: "session:test".into(),
+                display_name: "Test".into(),
+                role: Role::Edit,
+            },
+        )
+        .unwrap();
+        let delta = (
+            replica.peer_id(),
+            replica.oplog_vv(),
+            replica.export(ExportMode::updates(&before)).unwrap(),
+        );
+        hub.restore_version(
+            doc.id,
+            saved.id.parse().unwrap(),
+            VersionAuthor {
+                actor_key: "session:test".into(),
+                name: "Test".into(),
+                color_index: 0,
+            },
+            NewAuditLog {
+                actor_token_id: None,
+                actor_user_id: None,
+                actor_link_id: None,
+                actor_anon_id: None,
+                ip_addr: None,
+                user_agent: None,
+                doc_id: Some(doc.id),
+                action: "version.restored".into(),
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        let stale = room
+            .import_delta(
+                peer.conn_id,
+                state.snapshot_epoch,
+                state.restore_epoch,
+                Some(delta),
+            )
+            .await;
+        assert!(matches!(
+            stale,
+            Err(ServerError::Conflict {
+                code: "MARKDOWN_IMPORT_CONFLICT",
+                ..
+            })
+        ));
+        assert!(!hub
+            .current_version(doc.id)
+            .await
+            .unwrap()
+            .markdown
+            .contains("discarded"));
+        hub.shutdown_all().await.unwrap();
     }
 }

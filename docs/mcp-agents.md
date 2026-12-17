@@ -1,6 +1,6 @@
 # MCP and AI agents
 
-Paraph has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server. Agents read documents, propose changes as tracked suggestions, reply to comments, and request review within the document permissions of their token owner. Token-authored suggestions, comments and replies show the token name and its owner, for example **Claude · via Maya Ferreira**. The web margin marks these authors as **agent**. Each token has its own identity across MCP and REST.
+Paraph has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server. Agents read documents, propose changes as tracked suggestions, reply to comments, and request review within the document permissions of their token owner. People see the token’s name after “via” on suggestions, comments and replies, for example **Maya Ferreira via Claude**. Each token has its own identity across MCP and REST.
 
 Version history, audit entries and notifications show which token acted. A live WebSocket connection authenticated with a token also uses its identity for presence. The owner retains authorship permissions, including withdrawal of their agents’ suggestions in Suggesting mode. Edits inside another author’s insertion form a child suggestion, including when both authors use the same account. Earlier writes retain their original attribution.
 
@@ -79,16 +79,20 @@ Each tool checks the owner’s document access and the token’s scope and role 
 | `doc_update_meta` | Change title or tags, or move to trash |
 | `doc_edit_markdown` | Replace the whole body. `mode: "suggest"` needs `Suggest`, `mode: "edit"` needs `Edit` |
 | `doc_patch_section` | Replace one section by `heading`, or one exact substring by `oldText`. Same modes as above |
-| `suggestions_list` | Open suggestions with authors |
-| `suggestion_resolve` | `accept`, `reject`, `accept_all`, or `reject_all`. Needs `Edit` |
+| `suggestions_list` | Open suggestions with authors, IDs and proposal revisions |
+| `suggestion_resolve` | Requires `Edit`. For `accept` or `reject`, pass `suggestionId` and `revision` from the reviewed item. For `accept_all` or `reject_all`, pass `suggestions` as an array of reviewed `{id, revision}` pairs |
 | `comments_list`, `comment_create`, `comment_reply`, `comment_resolve` | Discussions, optionally attached to a suggestion |
 | `versions_list`, `version_create`, `version_diff` | Named versions and diffs |
 | `approvals_list`, `review_request` | List decisions or nominate reviewers |
-| `approval_submit` | Submit a decision for the nominated account. Tokens require an `Edit` or `Owner` ceiling. The decision identifies the token and its owner. |
+| `approval_submit` | Submit a decision for the nominated account. For `approved`, supply `expectedFrontiersHash` from the reviewed `doc_read` result. Tokens require an `Edit` or `Owner` ceiling. The decision identifies the token and its owner. |
 | `doc_members_list`, `doc_member_upsert`, `doc_teams_list`, `doc_team_upsert` | Document access |
 | `share_links_list`, `share_link_create` | Capability links |
 | `teams_list` | Workspace teams |
 | `users_search`, `audit_logs_list` | Instance administration. Need an admin token |
+
+An approval covers the entire document. A suggestion decision covers the proposal and its nested edits. Other typing can continue. After `FRONTIERS_CONFLICT` or `SUGGESTION_CONFLICT`, review the changed material before deciding again. A bulk decision leaves new or changed proposals open and reports them in `outcome.skipped`. Never retry by substituting a new hash or revision automatically.
+
+A successful Markdown edit has been stored. If a response is lost, read the document before retrying.
 
 `tools/list` on a live server returns the exact input schema for each tool.
 

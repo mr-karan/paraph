@@ -857,7 +857,7 @@ async function runVerification() {
       })()`);
     });
 
-    // Add tag 'milestone2' via reka-ui Tags popover and verify tag chip filtering.
+    // Add tag 'milestone2' via reka-ui Tags popover and verify tag filtering.
     await alice.evaluate(`(() => {
       const btn = document.querySelector('[data-testid="doc-row"][data-doc-slug=${JSON.stringify(sqliteSlug)}] [data-testid="btn-doc-tags"]');
       btn.click();
@@ -881,13 +881,13 @@ async function runVerification() {
       return true;
     })()`);
 
-    await pollUntil("#milestone2 tag chip visible", async () => {
+    await pollUntil("#milestone2 tag option available", async () => {
       return await alice.evaluate(
         `Boolean(document.querySelector('[data-testid="tag-chip-milestone2"]'))`,
       );
     });
 
-    // Close the tag popover via Escape before clicking the tag filter chip.
+    // Close the tag popover via Escape before selecting the tag filter.
     await alice.send("Input.dispatchKeyEvent", {
       type: "rawKeyDown",
       key: "Escape",
@@ -902,15 +902,17 @@ async function runVerification() {
     });
 
     await alice.evaluate(`(() => {
-      document.querySelector('[data-testid="tag-chip-milestone2"]').click();
+      const select = document.querySelector('select[aria-label="Tag"]');
+      select.value = "milestone2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     })()`);
 
     await pollUntil("tag filter keeps matching doc visible", async () => {
       return await alice.evaluate(`(() => {
-        const chip = document.querySelector('[data-testid="tag-chip-milestone2"]');
+        const option = document.querySelector('[data-testid="tag-chip-milestone2"]');
         const row = document.querySelector('[data-testid="doc-row"][data-doc-slug=${JSON.stringify(sqliteSlug)}]');
-        return Boolean(chip?.classList.contains("active") && row);
+        return Boolean(option?.selected && row && document.querySelector('[role="tabpanel"][aria-busy="false"]'));
       })()`);
     });
 
@@ -1114,7 +1116,7 @@ async function runVerification() {
     });
 
     await alice.evaluate(`(() => {
-      document.querySelector('[data-testid="filter-status-all"]').click();
+      document.querySelector('#space-all').click();
       return true;
     })()`);
 

@@ -404,5 +404,5 @@ async fn exercise(url: &str) {
             .any(|entry| entry.action == "doc.create"
                 && entry.metadata["templateId"] == private["id"])
     );
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }

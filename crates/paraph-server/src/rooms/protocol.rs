@@ -16,7 +16,10 @@ pub const SYNC_STEP_1: u8 = 0x00;
 pub const SYNC_STEP_2: u8 = 0x01;
 pub const SYNC_UPDATE: u8 = 0x02;
 pub const SYNC_FULL_RESET: u8 = 0x03;
-pub(super) const SYNC_INITIAL_OFFER_ACCEPTED: u8 = 0x02;
+pub const SYNC_EPOCH_UPDATE: u8 = 0x04;
+pub const SYNC_COMMITTED: u8 = 0x05;
+pub const SYNC_DURABLE: u8 = 0x04;
+pub const SYNC_INITIAL_OFFER_ACCEPTED: u8 = 0x02;
 
 const MAX_UPGRADE_STEP1_BYTES: usize = 768;
 
@@ -72,6 +75,7 @@ pub enum InboundWireFrame<'a> {
     },
     SyncUpdate {
         snapshot_epoch: u64,
+        restore_epoch: u64,
         loro_bytes: &'a [u8],
     },
     Ephemeral {
@@ -139,6 +143,11 @@ pub fn decode_inbound_frame(bytes: &[u8]) -> Result<InboundWireFrame<'_>, Server
                 loro_bytes: &bytes[10..],
             })
         }
+        (MSG_SYNC, SYNC_EPOCH_UPDATE) if bytes.len() >= 18 => Ok(InboundWireFrame::SyncUpdate {
+            snapshot_epoch: read_u64_be(&bytes[2..10]),
+            restore_epoch: read_u64_be(&bytes[10..18]),
+            loro_bytes: &bytes[18..],
+        }),
         (MSG_SYNC, SYNC_UPDATE) => {
             if bytes.len() < 10 {
                 return Err(ServerError::Protocol(
@@ -147,6 +156,7 @@ pub fn decode_inbound_frame(bytes: &[u8]) -> Result<InboundWireFrame<'_>, Server
             }
             let snapshot_epoch = read_u64_be(&bytes[2..10]);
             Ok(InboundWireFrame::SyncUpdate {
+                restore_epoch: 0,
                 snapshot_epoch,
                 loro_bytes: &bytes[10..],
             })
@@ -206,6 +216,12 @@ pub fn encode_sync_update(snapshot_epoch: u64, loro_bytes: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&snapshot_epoch.to_be_bytes());
     out.extend_from_slice(loro_bytes);
     out
+}
+
+pub fn encode_epoch_update(snapshot_epoch: u64, restore_epoch: u64, update: &[u8]) -> Vec<u8> {
+    let mut frame = encode_full_reset(snapshot_epoch, restore_epoch, update);
+    frame[1] = SYNC_EPOCH_UPDATE;
+    frame
 }
 
 pub fn encode_full_reset(
@@ -362,6 +378,7 @@ mod tests {
         assert_eq!(
             decode_inbound_frame(&update).expect("decode SyncUpdate"),
             InboundWireFrame::SyncUpdate {
+                restore_epoch: 0,
                 snapshot_epoch: 99,
                 loro_bytes: &[0xde, 0xad],
             }

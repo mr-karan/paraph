@@ -67,6 +67,11 @@ export function openImagePicker(editor: Editor, options: ImageUploadOptions): vo
   input.click();
 }
 
+function imageLabel(attrs: Record<string, unknown>): string {
+  const image = [attrs.alt, attrs.src].filter(Boolean).join(" · ");
+  return attrs.href ? image + " → " + String(attrs.href) : image;
+}
+
 export const ParaphImage = Node.create<ImageUploadOptions>({
   name: "image",
   group: "inline",
@@ -81,7 +86,10 @@ export const ParaphImage = Node.create<ImageUploadOptions>({
     };
   },
   addAttributes() {
-    return { src: { default: null }, alt: { default: "" }, title: { default: null } };
+    return {
+      src: { default: null, rendered: false }, alt: { default: "", rendered: false }, title: { default: null, rendered: false },
+      href: { default: null, rendered: false }, linkTitle: { default: null, rendered: false },
+    };
   },
   parseHTML() {
     return [{
@@ -96,13 +104,14 @@ export const ParaphImage = Node.create<ImageUploadOptions>({
       },
     }];
   },
-  renderHTML({ node }) {
-    const { src, alt, title } = node.attrs;
-    if (!isSafeImageSource(src)) return ["span", typeof alt === "string" ? alt : ""];
+  renderHTML({ node, HTMLAttributes }) {
+    const { src, alt, title, href } = node.attrs;
+    if (!isSafeImageSource(src)) return ["span", HTMLAttributes, imageLabel(node.attrs)];
     return ["img", {
+      ...HTMLAttributes,
       src,
       alt: typeof alt === "string" ? alt : "",
-      ...(typeof title === "string" ? { title } : {}),
+      ...(href ? { title: imageLabel(node.attrs) } : typeof title === "string" ? { title } : {}),
     }];
   },
   addNodeView() {
@@ -112,13 +121,14 @@ export const ParaphImage = Node.create<ImageUploadOptions>({
       const label = typeof alt === "string" ? alt : "";
       if (!isSafeImageSource(src)) {
         const dom = document.createElement("span");
-        dom.textContent = label;
+        dom.textContent = imageLabel(node.attrs);
         return { dom };
       }
 
       const dom = document.createElement("img");
       dom.alt = label;
-      if (typeof title === "string") dom.title = title;
+      if (node.attrs.href) dom.title = imageLabel(node.attrs);
+      else if (typeof title === "string") dom.title = title;
       let destroyed = false;
       let objectUrl: string | null = null;
       void (async () => {

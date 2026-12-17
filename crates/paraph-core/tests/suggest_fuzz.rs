@@ -1304,3 +1304,420 @@ fn bench_server_core() {
         }
     }
 }
+
+fn both_orders(base: &LoroDoc, a: &LoroDoc, b: &LoroDoc) -> [LoroDoc; 2] {
+    let update = |peer: &LoroDoc| {
+        peer.commit();
+        peer.export(ExportMode::updates(&base.oplog_vv())).unwrap()
+    };
+    let (a, b) = (update(a), update(b));
+    let docs = [(&a, &b), (&b, &a)].map(|(first, second)| {
+        let merged = base.fork();
+        merged.import(first).unwrap();
+        merged.import(second).unwrap();
+        validate_doc_schema(&merged).unwrap();
+        merged
+    });
+    assert_eq!(
+        pm(&docs[0], ViewProjection::Full),
+        pm(&docs[1], ViewProjection::Full)
+    );
+    docs
+}
+
+fn assert_conflict(doc: &LoroDoc, id: &str) {
+    let before = pm(doc, ViewProjection::Full);
+    let version = doc.oplog_vv();
+    let err = accept_suggestion(doc, id).unwrap_err();
+    assert!(err.to_string().contains("conflict"), "{err}");
+    assert_eq!(version, doc.oplog_vv());
+    assert_eq!(before, pm(doc, ViewProjection::Full));
+    let suggestions = extract_open_suggestions(doc).unwrap();
+    let card = json!(suggestions.iter().find(|s| s.id == id).unwrap());
+    let reason = card["conflict"].as_str().unwrap();
+    assert!(err.to_string().contains(reason));
+    let bulk = doc.fork();
+    let outcome = accept_all_suggestions(&bulk).unwrap();
+    assert!(outcome
+        .skipped
+        .iter()
+        .any(|s| s.sug_id == id && s.reason.contains(reason)));
+    let single = doc.fork();
+    for suggestion in &suggestions {
+        let accepted = accept_suggestion(&single, &suggestion.id).is_ok();
+        assert_eq!(
+            accepted,
+            outcome
+                .resolutions
+                .iter()
+                .any(|r| r.sug_id == suggestion.id)
+        );
+    }
+    assert_eq!(
+        pm(&single, ViewProjection::Full),
+        pm(&bulk, ViewProjection::Full)
+    );
+
+    let bulk = doc.fork();
+    assert!(reject_all_suggestions(&bulk).unwrap().skipped.is_empty());
+    let single = doc.fork();
+    for suggestion in suggestions {
+        reject_suggestion(&single, &suggestion.id).unwrap();
+    }
+    assert_eq!(
+        pm(&single, ViewProjection::Full),
+        pm(&bulk, ViewProjection::Full)
+    );
+    reject_suggestion(doc, id).unwrap();
+}
+
+#[test]
+fn guarded_block_replacement_preserves_pending_price() {
+    let base = document(&[
+        json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Pay $10 now."}]}),
+    ]);
+    let (a, b) = (base.fork(), base.fork());
+    build_suggest_text_edit(
+        &a,
+        &text(&base, 0),
+        7..7,
+        "00",
+        &actor("Alice"),
+        "price",
+        &SuggestCoalesceContext::fresh(1),
+    )
+    .unwrap();
+    let convert = |doc: &LoroDoc| {
+        paraph_core::build_suggest_replace_blocks(
+            doc,
+            &blocks(doc).id(),
+            0..1,
+            &[
+                json!({"type":"bulletList","content":[{"type":"listItem","content":[paragraph("Pay $1000 now.")]}]}),
+            ],
+            true,
+            &actor("Bob"),
+            "list",
+            2,
+        )
+    };
+    convert(&b).unwrap();
+    for doc in both_orders(&base, &a, &b) {
+        // Model a pre-fix client that saw the pending price and hashed it into its source.
+        let full: Value = serde_json::from_slice(&pm(&a, ViewProjection::Full)).unwrap();
+        use sha2::{Digest, Sha256};
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&full["content"][0]).unwrap())
+        );
+        let source = attrs(&map_at(&blocks(&doc), 0));
+        let mut meta = source
+            .get("suggestionBlock")
+            .unwrap()
+            .get_deep_value()
+            .to_json_value();
+        meta["sourceDigest"] = digest.into();
+        source
+            .insert("suggestionBlock", LoroValue::from_json(&meta.to_string()))
+            .unwrap();
+        doc.commit();
+        let delta = doc.export(ExportMode::updates(&a.oplog_vv())).unwrap();
+        assert!(validate_suggest_update(&a, &mut None, &delta, &actor("Bob"), MAX_BYTES).is_err());
+        assert_conflict(&doc, "list");
+        assert_eq!(markdown(&doc), "# Pay $10 now.");
+        assert_eq!(extract_open_suggestions(&doc).unwrap()[0].id, "price");
+    }
+    assert!(convert(&a).is_err());
+}
+
+#[test]
+fn guarded_inline_deletion_preserves_new_text() {
+    for raw in [false, true] {
+        let base = document(&[paragraph("abcd")]);
+        let (a, b) = (base.fork(), base.fork());
+        if raw {
+            paraph_core::apply_raw_markdown_edit(
+                &a,
+                "ad",
+                paraph_core::WriteMode::AsSuggestion {
+                    sug_id: "del".into(),
+                    now_ms: 1,
+                },
+                &actor("Alice"),
+            )
+            .unwrap();
+        } else {
+            build_suggest_text_edit(
+                &a,
+                &text(&base, 0),
+                1..3,
+                "",
+                &actor("Alice"),
+                "del",
+                &SuggestCoalesceContext::fresh(1),
+            )
+            .unwrap();
+        }
+        b.get_text(text(&base, 0)).insert(2, "X").unwrap();
+        for doc in both_orders(&base, &a, &b) {
+            assert_conflict(&doc, "del");
+            assert_eq!(markdown(&doc), "abXcd");
+        }
+    }
+}
+
+#[test]
+fn guarded_inline_deletion_preserves_other_proposal() {
+    let base = document(&[paragraph("Pick green now.")]);
+    for (first, second) in [(2, 1), (1, 2)] {
+        let (a, b) = (base.fork(), base.fork());
+        a.set_peer_id(first).unwrap();
+        b.set_peer_id(second).unwrap();
+        for (doc, name, id, replacement) in [(&a, "Alice", "del", ""), (&b, "Bob", "color", "blue")]
+        {
+            build_suggest_text_edit(
+                doc,
+                &text(&base, 0),
+                5..10,
+                replacement,
+                &actor(name),
+                id,
+                &SuggestCoalesceContext::fresh(1),
+            )
+            .unwrap();
+        }
+        for doc in both_orders(&base, &a, &b) {
+            assert_conflict(&doc, "del");
+            assert_eq!(extract_open_suggestions(&doc).unwrap()[0].id, "color");
+            accept_suggestion(&doc, "color").unwrap();
+            assert_eq!(markdown(&doc), "Pick blue now.");
+        }
+    }
+}
+
+#[test]
+fn guarded_multiblock_deletion_preserves_edits() {
+    let base = document(&[paragraph("one"), paragraph("two"), paragraph("three")]);
+    let (a, b) = (base.fork(), base.fork());
+    build_suggest_delete_multiblock(&a, &blocks(&a).id(), 0..2, &actor("Alice"), "del", 1).unwrap();
+    b.get_text(text(&base, 1)).insert(2, "X").unwrap();
+    for doc in both_orders(&base, &a, &b) {
+        assert_conflict(&doc, "del");
+        assert_eq!(markdown(&doc), "one\n\ntwXo\n\nthree");
+    }
+}
+
+#[test]
+fn fuzz_accept_preserves_unselected_text() {
+    let mut rng = SplitMix64(0xa9a31f);
+    let cases = std::env::var("PARAPH_FUZZ_CASES").map_or(320, |s| s.parse().unwrap());
+    // Distinct glyphs let the oracle identify the original selection without reading marks.
+    let source = "abcéδ🙂ghijkl";
+    let len = source.chars().count();
+    for case in 0..cases {
+        let base = document(&[paragraph(source)]);
+        let (a, b) = (base.fork(), base.fork());
+        let cid = text(&base, 0);
+        let lo = rng.pick(len);
+        let hi = lo + 1 + rng.pick(len - lo);
+        let selected: String = source.chars().skip(lo).take(hi - lo).collect();
+        let replacement = ["", "ΩZ"][rng.pick(2)];
+        build_suggest_text_edit(
+            &a,
+            &cid,
+            lo..hi,
+            replacement,
+            &actor("Alice"),
+            "edit",
+            &SuggestCoalesceContext::fresh(case),
+        )
+        .unwrap();
+        let pos = rng.pick(len + 1);
+        let proposed = rng.pick(2) == 0;
+        if proposed {
+            build_suggest_text_edit(
+                &b,
+                &cid,
+                pos..pos,
+                "新X",
+                &actor("Bob"),
+                "other",
+                &SuggestCoalesceContext::fresh(case),
+            )
+            .unwrap();
+        } else {
+            b.get_text(cid.clone()).insert(pos, "新X").unwrap();
+        }
+        let results = both_orders(&base, &a, &b).map(|doc| {
+            let before = pm(&doc, ViewProjection::Full);
+            let live = doc.get_text(cid.clone());
+            let expected: String = live
+                .to_string()
+                .chars()
+                .filter(|c| !selected.contains(*c))
+                .collect();
+            let accepted = accept_suggestion(&doc, "edit").is_ok();
+            if accepted {
+                assert_eq!(live.to_string(), expected, "case {case}");
+                let baseline = if proposed {
+                    expected.replace("新X", "")
+                } else {
+                    expected
+                };
+                assert_eq!(markdown(&doc), baseline, "case {case}");
+                assert_eq!(
+                    extract_open_suggestions(&doc).unwrap().len(),
+                    usize::from(proposed)
+                );
+            } else {
+                assert_eq!(before, pm(&doc, ViewProjection::Full), "case {case}");
+                reject_suggestion(&doc, "edit").unwrap();
+            }
+            (accepted, pm(&doc, ViewProjection::Full))
+        });
+        assert_eq!(results[0], results[1], "case {case}");
+    }
+    eprintln!("{cases} generated cases, both merge orders");
+}
+
+#[test]
+fn coalesced_deletions_check_each_original_span() {
+    let doc = document(&[paragraph("abbbbc")]);
+    let target = text(&doc, 0);
+    let alice = actor("Alice");
+    build_suggest_text_edit(
+        &doc,
+        &target,
+        1..3,
+        "",
+        &alice,
+        "del",
+        &SuggestCoalesceContext::fresh(1),
+    )
+    .unwrap();
+    let stale = doc.fork();
+    let coalesce = |doc: &LoroDoc, start| {
+        let update = build_suggest_text_edit(
+            doc,
+            &target,
+            start..start + 2,
+            "",
+            &alice,
+            "second",
+            &SuggestCoalesceContext::with_active("del", 1, 2),
+        )
+        .unwrap();
+        assert_eq!(update.sug_id, "del");
+    };
+    coalesce(&doc, 3);
+    accept_suggestion(&doc, "del").unwrap();
+    assert_eq!(markdown(&doc), "ac");
+    stale.get_text(target.clone()).insert(2, "X").unwrap();
+    coalesce(&stale, 4);
+    assert_conflict(&stale, "del");
+    assert_eq!(markdown(&stale), "abXbbbc");
+}
+
+#[test]
+fn legacy_deletions_resolve_the_marked_content() {
+    let doc = document(&[
+        json!({"type":"paragraph","content":[
+            {"type":"text","text":"keep"},
+            {"type":"text","text":"old","marks":[{"type":"suggestionDelete","attrs":{
+                "id":"text","authorId":"user:Alice","authorName":"Alice","createdAt":1
+            }}]}
+        ]}),
+        json!({"type":"paragraph","attrs":{"suggestionBlock":structural_meta("block","delete",None).to_json_value()},
+    "content":[{"type":"text","text":"removed"}]}),
+    ]);
+    let rejected = doc.fork();
+    assert_eq!(
+        reject_all_suggestions(&rejected).unwrap().resolutions.len(),
+        2
+    );
+    assert_eq!(markdown(&rejected), "keepold\n\nremoved");
+    assert_eq!(accept_all_suggestions(&doc).unwrap().resolutions.len(), 2);
+    assert_eq!(markdown(&doc), "keep");
+}
+
+#[test]
+fn proposal_revisions_follow_covered_text_and_nested_edits_only() {
+    let doc = document(&[paragraph("First second"), paragraph("Tail")]);
+    let revision = |id: &str| {
+        extract_open_suggestions(&doc)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .revision
+    };
+    let alice = actor("Alice");
+    let bob = actor("Bob");
+    build_suggest_format_edit(
+        &doc,
+        &text(&doc, 0),
+        6..12,
+        "bold",
+        None,
+        FormatOp::Add,
+        &alice,
+        "format",
+        1,
+    )
+    .unwrap();
+    let formatted = revision("format");
+    let Some(Container::Text(line)) = doc.get_container(text(&doc, 0)) else {
+        panic!()
+    };
+    line.insert(0, "Prefix ").unwrap();
+    doc.commit();
+    assert_eq!(revision("format"), formatted);
+    build_suggest_text_edit(
+        &doc,
+        &text(&doc, 1),
+        4..4,
+        " change",
+        &alice,
+        "other",
+        &SuggestCoalesceContext::fresh(2),
+    )
+    .unwrap();
+    assert_eq!(revision("format"), formatted);
+    line.insert(15, "x").unwrap();
+    doc.commit();
+    assert_ne!(revision("format"), formatted);
+    build_suggest_insert_blocks(
+        &doc,
+        &blocks(&doc).id(),
+        2,
+        &[paragraph("New block")],
+        &alice,
+        "parent",
+        3,
+    )
+    .unwrap();
+    let parent = revision("parent");
+    build_suggest_text_edit(
+        &doc,
+        &text(&doc, 2),
+        1..2,
+        "altered",
+        &bob,
+        "child",
+        &SuggestCoalesceContext::fresh(4),
+    )
+    .unwrap();
+    assert_ne!(revision("parent"), parent);
+    let updated = revision("parent");
+    let Some(Container::Text(child)) = doc.get_container(text(&doc, 2)) else {
+        panic!()
+    };
+    let pos = child.to_string().find("altered").unwrap();
+    child.insert(pos + 2, "!").unwrap();
+    doc.commit();
+    assert_ne!(revision("parent"), updated);
+    assert_eq!(
+        extract_open_suggestions(&doc).unwrap(),
+        extract_open_suggestions(&doc.fork()).unwrap()
+    );
+}

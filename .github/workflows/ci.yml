@@ -54,6 +54,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: bun install --frozen-lockfile
       - run: just web-typecheck
+      - run: just web-test
       - run: just clippy
       - run: cargo test --workspace
 

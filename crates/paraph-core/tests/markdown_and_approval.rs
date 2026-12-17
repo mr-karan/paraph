@@ -1188,3 +1188,253 @@ fn raw_block_conversion_preserves_existing_inline_suggestions() {
         "pending"
     );
 }
+
+// Original, compact fixtures modelled on the badge, guide and licence sections
+// of the clap, Tokio and Serde READMEs. No upstream prose or assets are copied.
+const REPOSITORY_FIXTURES: &[&str] = &[
+    r#"# Parser
+
+[![CI](https://img.shields.io/a)](https://example.com/build)
+[![crate](./badges/crate.svg "Release")](../release "Versions")
+
+See [the guide](docs/index.md) and ![shot](./assets/a.png). [Spaces](<docs/user guide.md>)
+
+[MIT](LICENSE-MIT) or [Apache](LICENSE-APACHE)"#,
+    r#"# Runtime
+
+See [the guide][read] and [API](#api).
+
+[read]: docs/index.md "Read me"
+
+## API
+
+1. [x] deploy
+2. [ ] rollback
+   - [ ] verify
+
+[Mirror](git+ssh://host/repo) · [Call](tel:+123) · [Search](?q=x)"#,
+    r#"### Formats \#
+
+A claim.[^1] More.[^1]
+
+[^1]: note with **emphasis** and [a link](../formats.md)
+
+    Second paragraph.
+
+f
+\==="#,
+];
+
+#[test]
+fn repository_markdown_round_trips_the_input_tree() {
+    for source in REPOSITORY_FIXTURES {
+        let doc = document(source);
+        let expected = parse_markdown_to_blocks(source).unwrap();
+        let export = markdown(&doc);
+        assert_eq!(
+            expected,
+            parse_markdown_to_blocks(&export).unwrap(),
+            "{export}"
+        );
+        assert_eq!(baseline(&doc), baseline(&document(&export)));
+        assert!(edit(&doc, &format!("Nearby edit.\n\n{export}"))
+            .warnings
+            .is_empty());
+        assert_eq!(
+            expected,
+            &parse_markdown_to_blocks(&markdown(&doc)).unwrap()[1..]
+        );
+    }
+    let exports = REPOSITORY_FIXTURES
+        .iter()
+        .map(|source| markdown(&document(source)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "[the guide](docs/index.md",
+        "![shot](./assets/a.png)",
+        "[![CI](https://img.shields.io/a)](https://example.com/build)",
+        "[API](#api)",
+        "(git+ssh://host/repo)",
+        "(tel:+123)",
+        "1. [x] deploy\n2. [ ] rollback",
+        "A claim.[^1]",
+        "[^1]: note",
+        "\n\n    Second paragraph.",
+        r"### Formats \#",
+        "f\n\\===",
+    ] {
+        assert!(
+            exports.contains(expected),
+            "{expected} missing in {exports}"
+        );
+    }
+}
+
+#[test]
+fn markdown_suggest_role_round_trips_each_change() {
+    for (old, new) in [
+        ("Guide", "[Guide](docs/index.md)"),
+        ("[Guide](#one)", "[Guide](#two)"),
+        ("[Guide](docs/index.md)", "[Guide](../other.md)"),
+        (
+            "[Guide](https://old.example)",
+            "[Guide](https://new.example)",
+        ),
+        ("Image", "![shot](./assets/a.png)"),
+        ("![shot](a.png)", "![shot](b.png)"),
+        ("![CI](badge.svg)", "[![CI](badge.svg)](build)"),
+        ("[![CI](badge.svg)](build)", "[![CI](badge.svg)](other)"),
+        ("Claim.", "Claim.[^1]\n\n[^1]: One\n\n    Two"),
+        (
+            "Claim.[^1]\n\n[^1]: One",
+            "Claim.[^1]\n\n[^1]: One\n\n    Two",
+        ),
+        ("No tasks", "2. [x] deploy\n3. [ ] rollback"),
+        ("2. [x] deploy", "3. [ ] deploy"),
+        ("### hi", r"### hi \#"),
+        ("f", "f\n\\==="),
+        ("One", "**One**"),
+        ("**One**", "*One*"),
+    ] {
+        let doc = document(old);
+        let before = baseline(&doc);
+        let stats = apply_raw_markdown_edit(
+            &doc,
+            new,
+            WriteMode::AsSuggestion {
+                sug_id: "revision".into(),
+                now_ms: 1,
+            },
+            &actor(Role::Suggest),
+        )
+        .unwrap_or_else(|e| panic!("{old} -> {new}: {e}"));
+        assert!(stats.warnings.is_empty());
+        assert_eq!(baseline(&doc), before, "{old} -> {new}");
+        let discarded = doc.fork();
+        paraph_core::reject_suggestion(&discarded, "revision").unwrap();
+        assert_eq!(baseline(&discarded), before, "{old} -> {new}");
+        paraph_core::accept_suggestion(&doc, "revision").unwrap();
+        assert_eq!(markdown(&doc), new, "{old} -> {new}");
+        assert_eq!(
+            parse_markdown_to_blocks(new).unwrap(),
+            parse_markdown_to_blocks(&markdown(&doc)).unwrap()
+        );
+        assert!(paraph_core::extract_open_suggestions(&doc)
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[test]
+fn format_review_identifies_both_states_in_summary_and_critic() {
+    for (before, after, changes) in [
+        (
+            "[Download](https://old.example/file)",
+            "[Download](https://new.example/file)",
+            vec!["https://old.example/file", "https://new.example/file"],
+        ),
+        (
+            "[![CI](badge.svg)](old)",
+            "[![CI](badge.svg)](new)",
+            vec!["old", "new"],
+        ),
+        ("One", "**One**", vec!["bold off → on"]),
+        ("**One**", "*One*", vec!["bold on → off", "italic off → on"]),
+    ] {
+        let doc = document(before);
+        apply_raw_markdown_edit(
+            &doc,
+            after,
+            WriteMode::AsSuggestion {
+                sug_id: "fmt".into(),
+                now_ms: 2,
+            },
+            &actor(Role::Suggest),
+        )
+        .unwrap();
+        let summary = paraph_core::extract_open_suggestions(&doc)
+            .unwrap()
+            .remove(0)
+            .summary_text;
+        let critic = project_markdown(&doc, MarkdownExportMode::CriticMarkup)
+            .unwrap()
+            .markdown;
+        assert!(
+            critic.contains("{>>Format:") || critic.contains("{--"),
+            "{critic}"
+        );
+        assert!(!critic.contains("{{>>"), "{critic}");
+        for change in changes {
+            assert!(summary.contains(change), "{summary}");
+            assert!(critic.contains(change), "{critic}");
+        }
+        assert_eq!(markdown(&doc), before);
+    }
+}
+
+#[test]
+fn warns_about_loss_and_keeps_blocked_urls_out_of_the_document() {
+    let doc = document("Safe");
+    let stats = edit(&doc, "---\ntitle: Demo\n---\n\n<a>raw</a>\n\n[bad](JaVaScRiPt:x) ![alt](data:text/plain,x)\n\n[unused]: file.md");
+    for warning in [
+        "Front matter",
+        "Raw HTML",
+        "Blocked link",
+        "Blocked image",
+        "Unused",
+    ] {
+        assert!(
+            stats.warnings.iter().any(|w| w.contains(warning)),
+            "{stats:?}"
+        );
+    }
+    assert!(!markdown(&doc).contains("JaVaScRiPt"));
+    assert!(!markdown(&doc).contains("data:"));
+    assert!(edit(&doc, "```html\n<div>\n```").warnings.is_empty());
+}
+
+#[test]
+fn repository_version_snapshots_and_diffs_keep_non_text_changes() {
+    let old = "[![CI](badge.svg)](old) [guide](one)\n\nNote.[^a]\n\n[^a]: text\n\n2. [x] deploy";
+    let new = "[![CI](badge.svg)](new) [guide](two)\n\nNote.[^b]\n\n[^b]: text\n\n3. [ ] deploy";
+    let doc = document(old);
+    let snapshot = baseline(&doc);
+    edit(&doc, new);
+    let changes = diff_prosemirror_versions(&snapshot, &baseline(&doc), &[]).unwrap();
+    let changed = changes
+        .iter()
+        .flat_map(|block| &block.segments)
+        .filter(|segment| segment.op != DiffOp::Equal)
+        .map(|segment| segment.text.as_str())
+        .collect::<String>();
+    for expected in ["old", "new", "one", "two", "[^a]", "[^b]", "[x]", "[ ]"] {
+        assert!(
+            changed.contains(expected),
+            "{expected} missing in {changed}"
+        );
+    }
+    let restored = LoroDoc::new();
+    paraph_core::import_prosemirror_json(&restored, &snapshot).unwrap();
+    assert_eq!(markdown(&restored), old);
+}
+
+#[test]
+fn image_link_cannot_bypass_destination_validation() {
+    for href in [
+        "javascript:alert(1)",
+        "data:text/html,bad",
+        "file:///tmp/file",
+        "vbscript:bad",
+        "java\tscript:bad",
+    ] {
+        let pm = json!({"type":"doc","content":[{"type":"paragraph","content":[
+            {"type":"image","attrs":{"src":"./ok.svg", "href":href}}
+        ]}]});
+        assert!(paraph_core::import_prosemirror_json(
+            &LoroDoc::new(),
+            &serde_json::to_vec(&pm).unwrap()
+        )
+        .is_err());
+    }
+}

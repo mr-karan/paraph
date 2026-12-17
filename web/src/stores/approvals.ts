@@ -34,12 +34,18 @@ export const useApprovalsStore = defineStore("approvals", () => {
     }
   });
 
+  const revision = ref("");
+  const showDiff = ref(false);
+  const reviewAgain = ref(false);
   let generation = 0;
   let reportRequest = 0;
   let diffRequest = 0;
 
   function reset() {
     generation += 1;
+    revision.value = "";
+    showDiff.value = false;
+    reviewAgain.value = false;
     reportRequest += 1;
     diffRequest += 1;
     open.value = false;
@@ -61,6 +67,8 @@ export const useApprovalsStore = defineStore("approvals", () => {
       const result = await listApprovals(docId);
       if (request === reportRequest) {
         report.value = result;
+        if (result.reviewStatus !== "approved_outdated") showDiff.value = false;
+        if (open.value && showDiff.value && !diff.value) void loadDiff(docId);
         if (error.value === previousError) error.value = "";
       }
     } catch (err) {
@@ -81,12 +89,23 @@ export const useApprovalsStore = defineStore("approvals", () => {
     }
   }
 
+  function documentChanged(hash: string) {
+    revision.value = hash;
+    ++diffRequest;
+    ++reportRequest;
+    loading.value = false;
+    diff.value = null;
+    loadingDiff.value = false;
+  }
+
   async function loadDiff(docId: string) {
+    if (!revision.value) return;
+    showDiff.value = true;
     const request = ++diffRequest;
     loadingDiff.value = true;
     error.value = "";
     try {
-      const blocks = await getApprovalDiff(docId);
+      const blocks = await getApprovalDiff(docId, revision.value);
       if (request === diffRequest) diff.value = blocks;
     } catch (err) {
       if (request === diffRequest) error.value = err instanceof Error ? err.message : "Could not load the approval diff.";
@@ -107,13 +126,15 @@ export const useApprovalsStore = defineStore("approvals", () => {
     | { kind: "decision"; status: ApprovalDecision; note?: string },
   ) {
     if (saving.value) return false;
+    if (operation.kind === "decision" && operation.status === "approved" && (!revision.value || (showDiff.value && !diff.value))) return false;
+    reviewAgain.value = false;
     const token = generation;
     saving.value = true;
     error.value = "";
     try {
       const result = operation.kind === "request"
         ? await requestDocReview(docId, { reviewerIds: operation.reviewerIds, teamIds: operation.teamIds })
-        : await submitApproval(docId, operation.status, operation.note);
+        : await submitApproval(docId, operation.status, revision.value, operation.note);
       if (token !== generation) return false;
       report.value = result;
       onApprovalUpdated(docId);
@@ -124,7 +145,11 @@ export const useApprovalsStore = defineStore("approvals", () => {
       return true;
     } catch (err) {
       if (token !== generation) return false;
-      if (err instanceof ApiClientError && err.code === "REVIEW_NOT_REQUESTED") {
+      if (err instanceof ApiClientError && err.code === "FRONTIERS_CONFLICT") {
+        reviewAgain.value = true;
+        showDiff.value = true;
+        onApprovalUpdated(docId);
+      } else if (err instanceof ApiClientError && err.code === "REVIEW_NOT_REQUESTED") {
         error.value = "You can submit a decision once an editor requests your review.";
       } else if (err instanceof ApiClientError && err.code === "INVALID_REVIEWER") {
         error.value = "Each reviewer needs comment access or higher. Check the reviewer list and try again.";
@@ -142,6 +167,6 @@ export const useApprovalsStore = defineStore("approvals", () => {
     }
   }
 
-  return { open, report, members, memberError, loadMembers, diff, loading, saving, loadingDiff, error, reviewStatus, reviewers, signed, label,
+  return { open, report, revision, showDiff, reviewAgain, documentChanged, members, memberError, loadMembers, diff, loading, saving, loadingDiff, error, reviewStatus, reviewers, signed, label,
     reset, refresh, loadDiff, onApprovalUpdated, save };
 });

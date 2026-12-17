@@ -559,6 +559,11 @@ class CdpPageSession {
         } else if (msg.method === "Log.entryAdded") {
           const entry = msg.params?.entry;
           if (entry?.level === "error") {
+            if (entry.source === "network" && this.expectedConflict && entry.url?.endsWith(this.expectedConflict)
+                && entry.text.includes("409 (Conflict)")) {
+              this.expectedConflict = null;
+              return;
+            }
             this.consoleErrors.push(`[Log.${entry.source}] ${entry.text}`);
           }
         } else if (msg.method === "Network.requestWillBeSent") {
@@ -755,6 +760,7 @@ class CdpPageSession {
   }
 
   assertZeroErrors() {
+    assert(!this.expectedConflict, `Expected HTTP 409 for ${this.expectedConflict}`);
     assert(
       this.consoleErrors.length === 0,
       `${this.label} logged console errors: ${JSON.stringify(this.consoleErrors)}`,
@@ -1105,8 +1111,8 @@ async function main() {
 
     const wsUrlA = await browserA.session.evaluate(`window.__PARAPH_TEST_HOOK__.getWsUrl()`);
     assert(
-      !wsUrlA.includes("?"),
-      `non-devOpenAccess WS URL must not include query overrides, got ${wsUrlA}`,
+      new URL(wsUrlA).search === "?schema=2",
+      `non-devOpenAccess WS URL must include only the schema version, got ${wsUrlA}`,
     );
 
     const baselineText = "Milestone 3 baseline specification prose verified.";
@@ -1182,7 +1188,7 @@ async function main() {
     );
 
     // Blocker 1 + Major 5: Raw sl_ token in cap cookie must fail WS upgrade, and foreign Origin must fail with 403.
-    const rawWsUrlCheck = `${server.baseUrl.replace(/^http/, "ws")}/api/v1/docs/${encodeURIComponent(slug)}/ws`;
+    const rawWsUrlCheck = `${server.baseUrl.replace(/^http/, "ws")}/api/v1/docs/${encodeURIComponent(slug)}/ws?schema=2`;
     const rawTokenWsRejected = await new Promise((resolvePromise) => {
       const ws = new WebSocket(rawWsUrlCheck, {
         headers: { Cookie: `${capCookieB.name}=${rawShareToken}` },
@@ -1260,7 +1266,7 @@ async function main() {
 
     // [4/6] Replay Browser B's capability cookie over raw WS and send forged MsgSync/Update
     console.log("[4/6] Sending forged MsgSync/Update over raw WS with Browser B capability cookie...");
-    const rawWsUrl = `${server.baseUrl.replace(/^http/, "ws")}/api/v1/docs/${encodeURIComponent(slug)}/ws`;
+    const rawWsUrl = `${server.baseUrl.replace(/^http/, "ws")}/api/v1/docs/${encodeURIComponent(slug)}/ws?schema=2`;
     const forgeRes = await sendForgedReadOnlyWrite(
       rawWsUrl,
       `${capCookieB.name}=${capCookieB.value}`,
@@ -1288,6 +1294,22 @@ async function main() {
       )`);
       return Array.isArray(actions) && actions.includes("sync.auth_violation");
     });
+
+    console.log("Checking that a clean guest reconnects under a signed-in account");
+    const guest = browserB.session;
+    assert(await guest.evaluate('window.__PARAPH_TEST_HOOK__.getActorKey().startsWith("link:")'), "Expected a guest first");
+    await guest.evaluate("window.__PARAPH_TEST_HOOK__.setOffline(true)");
+    const signedIn = await guest.evaluate(`fetch("/api/v1/auth/local/login", {
+      method: "POST", headers: {"content-type":"application/json"},
+      body: JSON.stringify(${JSON.stringify({ email: LOCAL_ADMIN_EMAIL, password: LOCAL_ADMIN_PASSWORD })})
+    }).then(r => r.ok)`);
+    assert(signedIn, "Guest sign-in failed");
+    await guest.evaluate("window.__PARAPH_TEST_HOOK__.setOffline(false)");
+    await pollUntil("signed-in guest is live without a rescue prompt", () => guest.evaluate(`(() => {
+      const hook = window.__PARAPH_TEST_HOOK__;
+      return hook?.getActorKey().startsWith("user:") && hook.isHydrated() &&
+        hook.getConnectionStatus() === "connected" && !document.querySelector(".rescue-banner");
+    })()`));
 
     // [5/6] Owner A revokes the share link -> Browser B closes immediately with 4401 and locks UI
     console.log("[5/6] Owner A revoking share link and verifying Browser B immediate 4401 revocation lock...");

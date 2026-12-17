@@ -3,6 +3,7 @@ import {
   paraphCoreVersion,
   VersionVector,
   type Subscription,
+  type WasmBulkResolutionOutcome,
   type WasmDocSummary,
   type WasmSuggestOpResult,
 } from "loro-prosemirror/wasm";
@@ -35,6 +36,9 @@ const SYNC_STEP_1 = 0x00;
 const SYNC_STEP_2 = 0x01;
 const SYNC_UPDATE = 0x02;
 const SYNC_FULL_RESET = 0x03;
+const SYNC_EPOCH_UPDATE = 0x04;
+const SYNC_COMMITTED = 0x05;
+const SYNC_DURABLE = 0x04;
 const SYNC_INITIAL_OFFER_ACCEPTED = 0x02;
 const MAX_UPGRADE_STEP1_BYTES = 768;
 
@@ -1468,7 +1472,7 @@ export interface AuthStatusMessage {
 }
 
 export interface EpochConflict {
-  errorCode: "ERR_EPOCH_STALE" | "ERR_RESTORE_EPOCH" | "ERR_WRITE_REVOKED";
+  errorCode: "ERR_EPOCH_STALE" | "ERR_RESTORE_EPOCH" | "ERR_WRITE_REVOKED" | "ERR_ACCOUNT_CHANGED" | "ERR_WRITE_REJECTED";
   snapshotEpoch: number;
   restoreEpoch: number;
   reason: string | null;
@@ -1480,6 +1484,7 @@ export interface CollabClientCallbacks {
   onStatusChange: (status: ConnectionStatus) => void;
   onHydrationChange: (hydrated: boolean) => void;
   onAuthStatus: (msg: AuthStatusMessage) => void;
+  onAccountChanged?: () => void;
   onPeersChange: (peers: PeerPresenceItem[]) => void;
   onWasmSummary: (
     valid: boolean,
@@ -1494,6 +1499,8 @@ export interface CollabClientCallbacks {
   onDocEvent?: (event: DocEventMessage) => void;
   onAccessRevoked?: (reason?: string) => void;
   onWriteRejected?: (reason: string) => void;
+  sourceDraft?: () => string | undefined;
+  onDocumentChange?: () => void;
   onEpochConflict?: (conflict: EpochConflict) => void;
 }
 
@@ -1512,6 +1519,7 @@ interface DocumentSocketHandlers {
 function documentSocketUrl(slug: string, devIdentity?: DevSocketIdentity, sync?: string): string {
   const path = `/api/v1/docs/${encodeURIComponent(slug)}/ws`;
   const params = new URLSearchParams();
+  params.set("schema", "2");
   if (devIdentity) {
     params.set("name", devIdentity.name);
     params.set("role", devIdentity.role);
@@ -1680,16 +1688,17 @@ function encodeSyncStep1(
 }
 
 function encodeSyncDataFrame(
-  subTag: typeof SYNC_STEP_2 | typeof SYNC_UPDATE,
   snapshotEpoch: number,
+  restoreEpoch: number,
   loroBytes: Uint8Array,
 ): Uint8Array {
-  const frame = new Uint8Array(10 + loroBytes.byteLength);
+  const frame = new Uint8Array(18 + loroBytes.byteLength);
   const view = new DataView(frame.buffer);
   frame[0] = MSG_SYNC;
-  frame[1] = subTag;
+  frame[1] = SYNC_EPOCH_UPDATE;
   writeU64Be(view, 2, snapshotEpoch);
-  frame.set(loroBytes, 10);
+  writeU64Be(view, 10, restoreEpoch);
+  frame.set(loroBytes, 18);
   return frame;
 }
 
@@ -1723,7 +1732,8 @@ export class DocCollabClient {
   private hydrated = false;
   private simulateOffline = false;
   private isImportingRemote = false;
-  private hasUnpushedLocalOps = false;
+  private pendingVersion: VersionVector | null = null;
+  private readonly saveWaiters = new Set<() => void>();
   private awaitingSync = true;
   private serverSyncVersion: Uint8Array | null = null;
   private offlineRescue = false;
@@ -1790,6 +1800,7 @@ export class DocCollabClient {
     });
 
     this.unsubDocSummary = this.doc.subscribe(() => {
+      this.options.callbacks.onDocumentChange?.();
       this.scheduleWasmInspection();
     });
 
@@ -1820,7 +1831,34 @@ export class DocCollabClient {
   }
 
   hasUnsentEdits(): boolean {
-    return this.hasUnpushedLocalOps;
+    return this.pendingVersion !== null;
+  }
+
+  waitForSave(): Promise<void> {
+    if (!this.pendingVersion) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        this.saveWaiters.delete(finish);
+        clearTimeout(timeout);
+        resolve();
+      };
+      const timeout = setTimeout(finish, 1000);
+      this.saveWaiters.add(finish);
+    });
+  }
+
+  private acknowledge(bytes: Uint8Array): void {
+    if (!this.pendingVersion) return;
+    const committed = VersionVector.decode(bytes);
+    try {
+      if (committed.includes(this.pendingVersion)) {
+        this.pendingVersion.free();
+        this.pendingVersion = null;
+        for (const finish of this.saveWaiters) finish();
+      }
+    } finally {
+      committed.free();
+    }
   }
 
   isHydrated(): boolean {
@@ -1847,6 +1885,8 @@ export class DocCollabClient {
     if (bytes.byteLength === 0) {
       return;
     }
+    this.pendingVersion?.free();
+    this.pendingVersion = this.doc.oplogVersion();
     if (
       this.ws &&
       this.ws.readyState === WebSocket.OPEN &&
@@ -1854,13 +1894,11 @@ export class DocCollabClient {
       !this.simulateOffline
     ) {
       const frame = encodeSyncDataFrame(
-        SYNC_UPDATE,
         this.snapshotEpoch,
+        this.restoreEpoch,
         bytes,
       );
       this.ws.send(frame);
-    } else {
-      this.hasUnpushedLocalOps = true;
     }
   }
 
@@ -2001,7 +2039,7 @@ export class DocCollabClient {
         return encodeSyncStep1(
           this.snapshotEpoch,
           this.restoreEpoch,
-          this.hasUnpushedLocalOps,
+          this.hasUnsentEdits(),
           version.encode(),
         );
       } finally {
@@ -2091,9 +2129,11 @@ export class DocCollabClient {
         !this.offlineRescue &&
         (ev.code === WS_CLOSE_WRITE_REJECTED || ev.code === 1009)
       ) {
-        this.options.callbacks.onWriteRejected?.(
-          ev.reason || "The server rejected a change",
-        );
+        this.enterOfflineRescue({
+          errorCode: "ERR_WRITE_REJECTED", reason: ev.reason,
+          snapshotEpoch: this.snapshotEpoch, restoreEpoch: this.restoreEpoch,
+        });
+        return;
       }
       if (this.simulateOffline || this.offlineRescue) {
         this.options.callbacks.onStatusChange("offline");
@@ -2114,13 +2154,26 @@ export class DocCollabClient {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
     if (outerTag === MSG_SYNC) {
-      if (subTag === SYNC_STEP_1) {
+      if (subTag === SYNC_COMMITTED) {
+        this.acknowledge(bytes.subarray(2));
+      } else if (subTag === SYNC_EPOCH_UPDATE) {
+        if (bytes.length < 18) return;
+        const snapshotEpoch = readU64Be(view, 2);
+        const restoreEpoch = readU64Be(view, 10);
+        if (this.hasUnsentEdits() || this.options.callbacks.sourceDraft?.() !== undefined) {
+          this.enterOfflineRescue({ errorCode: "ERR_RESTORE_EPOCH", snapshotEpoch, restoreEpoch, reason: null });
+          return;
+        }
+        this.importRemoteLoroBytes(bytes.subarray(18));
+        this.restoreEpoch = restoreEpoch;
+      } else if (subTag === SYNC_STEP_1) {
         if (bytes.byteLength < 19) {
           return;
         }
         const serverSnapshotEpoch = readU64Be(view, 2);
         const serverRestoreEpoch = readU64Be(view, 10);
         const serverVvBytes = bytes.subarray(19);
+        if ((bytes[18]! & SYNC_DURABLE) !== 0) this.acknowledge(serverVvBytes);
 
         if (this.hydrated) {
           if (
@@ -2164,7 +2217,7 @@ export class DocCollabClient {
         }
         const nextSnapshotEpoch = readU64Be(view, 2);
         const nextRestoreEpoch = readU64Be(view, 10);
-        if (this.hasUnpushedLocalOps) {
+        if (this.hasUnsentEdits() || this.options.callbacks.sourceDraft?.() !== undefined) {
           this.enterOfflineRescue({
             errorCode: nextSnapshotEpoch !== this.snapshotEpoch ? "ERR_EPOCH_STALE" : "ERR_RESTORE_EPOCH",
             snapshotEpoch: nextSnapshotEpoch,
@@ -2232,9 +2285,20 @@ export class DocCollabClient {
         this.enterOfflineRescue({ errorCode, snapshotEpoch, restoreEpoch, reason: reason ?? null, baselineMarkdown });
         return;
       }
+      if (this.actorKey && this.actorKey !== parsed.actorKey) {
+        if (this.hasUnsentEdits() || this.options.callbacks.sourceDraft?.() !== undefined) {
+          this.enterOfflineRescue({ errorCode: "ERR_ACCOUNT_CHANGED", snapshotEpoch, restoreEpoch, reason: null });
+        } else {
+          const socket = this.ws;
+          this.ws = null;
+          socket?.close(1000, "account changed");
+          this.options.callbacks.onAccountChanged?.();
+        }
+        return;
+      }
       const lostWriteAccess = !canRoleMutate(parsed.role) ||
         ((this.effectiveRole === "edit" || this.effectiveRole === "owner") && !parsed.canEdit);
-      if (this.hasUnpushedLocalOps && lostWriteAccess) {
+      if ((this.hasUnsentEdits() || this.options.callbacks.sourceDraft?.() !== undefined) && (lostWriteAccess || errorCode === "ERR_READ_ONLY" || errorCode === "ERR_ACCESS_REVOKED")) {
         this.enterOfflineRescue({ errorCode: "ERR_WRITE_REVOKED", snapshotEpoch, restoreEpoch, reason: reason ?? null });
         return;
       }
@@ -2306,7 +2370,7 @@ export class DocCollabClient {
   private pushMissingUpdates(): void {
     const serverVersion = this.serverSyncVersion;
     this.serverSyncVersion = null;
-    if (!serverVersion || !canRoleMutate(this.effectiveRole)) return;
+    if (!this.hasUnsentEdits() || !serverVersion || !canRoleMutate(this.effectiveRole)) return;
     if (this.ws?.readyState !== WebSocket.OPEN) return;
 
     let serverVv: VersionVector;
@@ -2321,12 +2385,10 @@ export class DocCollabClient {
       const hasLocalUpdates = !serverVv.includes(localVv);
       localVv.free();
       if (!hasLocalUpdates) {
-        this.hasUnpushedLocalOps = false;
         return;
       }
       const diff = this.doc.exportUpdates(serverVv);
-      if (diff.byteLength > 0) this.ws.send(encodeSyncDataFrame(SYNC_STEP_2, this.snapshotEpoch, diff));
-      this.hasUnpushedLocalOps = false;
+      if (diff.byteLength > 0) this.ws.send(encodeSyncDataFrame(this.snapshotEpoch, this.restoreEpoch, diff));
     } finally {
       serverVv.free();
     }
@@ -2338,9 +2400,10 @@ export class DocCollabClient {
     const socket = this.ws;
     this.ws = null;
     socket?.close(1000, "offline rescue");
-    let localMarkdown: string | null = null;
+    let localMarkdown = this.options.callbacks.sourceDraft?.() ?? null;
+    if (localMarkdown !== null) delete conflict.baselineMarkdown;
     try {
-      localMarkdown = this.doc.projectMarkdown(this.doc.extractOpenSuggestions().length > 0);
+      localMarkdown ??= this.doc.projectMarkdown(this.doc.extractOpenSuggestions().length > 0);
     } catch (err) {
       console.warn("Unable to export offline Markdown:", err);
     }
@@ -2348,8 +2411,17 @@ export class DocCollabClient {
     this.options.callbacks.onStatusChange("offline");
   }
 
+  rescueDraft(): void {
+    if (this.offlineRescue) return;
+    this.enterOfflineRescue({
+      errorCode: "ERR_WRITE_REVOKED", reason: null,
+      snapshotEpoch: this.snapshotEpoch, restoreEpoch: this.restoreEpoch,
+    });
+  }
+
   async discardLocalStateAndResync(rebind: () => Promise<void>): Promise<void> {
-    this.hasUnpushedLocalOps = false;
+    this.pendingVersion?.free();
+    this.pendingVersion = null;
     this.snapshotEpoch = 0;
     this.restoreEpoch = 0;
     if (!this.destroyed) await rebind();
@@ -2510,6 +2582,7 @@ export class DocCollabClient {
       clearTimeout(this.wasmSummaryTimer);
       this.wasmSummaryTimer = null;
     }
+    this.pendingVersion?.free();
     this.unsubLocalDoc.unsubscribe();
     this.unsubDocSummary.unsubscribe();
     this.unsubEphemeral?.();
@@ -2623,6 +2696,7 @@ export function importMarkdownRevision(
       blocksModified: expectNumber(stats, "blocksModified", context),
       blocksInserted: expectNumber(stats, "blocksInserted", context),
       blocksDeleted: expectNumber(stats, "blocksDeleted", context),
+      warnings: expectStringArray(stats, "warnings", context),
       supersededSuggestionIds: expectStringArray(stats, "supersededSuggestionIds", context),
     };
   });
@@ -2649,6 +2723,7 @@ export interface VersionSummary {
   label: string | null;
   kind: VersionKind;
   snapshotEpoch: number;
+  createdByTokenId: string | null;
   createdByAgentName: string | null;
   authorsSummary: VersionAuthor[];
   createdBy: string | null;
@@ -2754,6 +2829,7 @@ function parseVersionSummary(raw: unknown): VersionSummary {
     label: expectNullableString(data, "label", context),
     kind: expectChoice(data, "kind", context, ["auto", "manual", "approval", "restore", "import"]),
     snapshotEpoch: expectNumber(data, "snapshotEpoch", context),
+    createdByTokenId: data["createdByTokenId"] === undefined ? null : expectNullableString(data, "createdByTokenId", context),
     createdByAgentName: data["createdByAgentName"] === undefined ? null : expectNullableString(data, "createdByAgentName", context),
     authorsSummary: parseList(data["authorsSummary"], "version authors", parseVersionAuthor),
     createdBy: expectNullableString(data, "createdBy", context),
@@ -2901,9 +2977,26 @@ export function requestDocReview(docId: string, input: RequestDocReviewInput): P
   }, parseApprovalReport);
 }
 
-export function submitApproval(docId: string, status: ApprovalDecision, note?: string): Promise<ApprovalReport> {
+type SuggestionDecision =
+  | { action: "accept" | "reject"; suggestionId: string; revision: string }
+  | { action: "accept_all" | "reject_all"; suggestions: { id: string; revision: string }[] }
+  | { action: "undo"; decisionId: string };
+
+export function resolveSuggestions(docId: string, decision: SuggestionDecision) {
+  return requestEnvelope(docResource(docId, "suggestions/resolve"), {
+    method: "POST", body: JSON.stringify(decision),
+  }, (raw) => {
+    const data = responseRecord(raw, "suggestion decision");
+    return {
+      decisionId: typeof data["decisionId"] === "string" ? data["decisionId"] : null,
+      outcome: data["outcome"] as WasmBulkResolutionOutcome | null,
+    };
+  });
+}
+
+export function submitApproval(docId: string, status: ApprovalDecision, expectedFrontiersHash: string, note?: string): Promise<ApprovalReport> {
   return requestEnvelope(docResource(docId, "approvals"), {
-    method: "POST", body: JSON.stringify({ status, note }),
+    method: "POST", body: JSON.stringify({ status, expectedFrontiersHash, note }),
   }, parseApprovalReport);
 }
 
@@ -2911,8 +3004,8 @@ export function listApprovals(docId: string): Promise<ApprovalReport> {
   return requestEnvelope(docResource(docId, "approvals"), { method: "GET" }, parseApprovalReport);
 }
 
-export function getApprovalDiff(docId: string): Promise<DiffBlock[]> {
-  return requestEnvelope(docResource(docId, "approvals/diff"), { method: "GET" }, parseDiff);
+export function getApprovalDiff(docId: string, expectedFrontiersHash: string): Promise<DiffBlock[]> {
+  return requestEnvelope(withQuery(docResource(docId, "approvals/diff"), { expectedFrontiersHash }), { method: "GET" }, parseDiff);
 }
 
 type TeamRole = "member" | "lead";

@@ -118,7 +118,7 @@ impl Api {
     }
 
     async fn close(self) {
-        self.hub.shutdown_all().await;
+        self.hub.shutdown_all().await.unwrap();
     }
 }
 
@@ -365,8 +365,17 @@ async fn exercise(url: &str) {
     let both = repo.args(Direction::Both);
 
     // Pull a new file: create the folder chain, the document, and its links.
-    repo.write("Eng/Notes/new-note.md", "# New note\n\nSee [[beta-doc]].\n");
+    let content = "# New note\n\nSee [[beta-doc]].\n\n[![CI](badge.svg)](build)\n\nA claim.[^1]\n\n[^1]: note\n\n2. [x] deploy";
+    repo.write(
+        "Eng/Notes/new-note.md",
+        &format!("{content}\n\n<b>text</b>\n"),
+    );
     let report = sync(&store, &both).await;
+    assert!(report
+        .warnings
+        .iter()
+        .any(|w| w.contains("new-note.md") && w.contains("HTML")));
+    assert!(repo.file("Eng/Notes/new-note.md").contains(content));
     assert_eq!(report.created, ["Eng/Notes/new-note.md"]);
     assert_eq!(report.created_folders, ["Eng/Notes"]);
     assert_eq!(report.written, ["Eng/Notes/new-note.md"]);

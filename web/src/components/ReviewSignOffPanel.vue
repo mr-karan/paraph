@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthorAvatar from "./AuthorAvatar.vue";
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { AlertTriangle, Check, ShieldCheck, X } from "lucide-vue-next";
 import { DialogClose, DialogContent, DialogDescription, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, onMounted, ref, watch } from "vue";
@@ -10,9 +10,10 @@ import { useAuthStore } from "../stores/auth";
 import { useDocSessionStore } from "../stores/session";
 import { useVersionsStore } from "../stores/versions";
 import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
+import { diffProsemirrorVersions, type LoroDoc } from "loro-prosemirror/wasm";
 import AuthorDiff from "./AuthorDiff.vue";
 
-const props = defineProps<{ canRequest: boolean; canDecide: boolean }>();
+const props = defineProps<{ canRequest: boolean; canDecide: boolean; doc?: LoroDoc }>();
 const session = useDocSessionStore();
 const auth = useAuthStore();
 const approvals = useApprovalsStore();
@@ -20,6 +21,12 @@ const history = useVersionsStore();
 const filter = ref("");
 const selected = ref<string[]>(approvals.reviewers.map(reviewer => reviewer.reviewerId));
 const note = ref("");
+const reviewed = ref<{ hash: string; json: string }>();
+const changedSinceClick = computed(() => {
+  const before = reviewed.value;
+  if (!approvals.reviewAgain || !before || !props.doc || before.hash === approvals.revision) return null;
+  return diffProsemirrorVersions(before.json, props.doc.exportPmJson(false), "[]");
+});
 const selectedTeams = ref<string[]>([]);
 const grants = ref<DocTeamGrantRecord[]>([]);
 const teamError = ref("");
@@ -58,6 +65,9 @@ async function request() {
 
 async function decide(status: ApprovalDecision) {
   if (!props.canDecide || !isReviewer.value) return;
+  if (status === "approved" && props.doc) {
+    reviewed.value = { hash: approvals.revision, json: props.doc.exportPmJson(false) };
+  }
   if (await approvals.save(session.docUuid, { kind: "decision", status, note: note.value.trim() || undefined })) {
     note.value = "";
     if (status === "approved") void history.load(session.docUuid);
@@ -116,7 +126,9 @@ onMounted(() => {
               @click="approvals.loadDiff(session.docUuid)"
             >Diff since approval</button>
           </div>
+          <p v-if="approvals.reviewAgain" role="alert">The document changed. Review it again before approving.</p>
           <p v-if="approvals.error" class="history-muted badge-danger" role="alert">{{ approvals.error }}</p>
+          <AuthorDiff v-if="changedSinceClick && !approvals.showDiff" :blocks="changedSinceClick" />
           <AuthorDiff v-if="approvals.diff" :blocks="approvals.diff" />
 
           <form v-if="isReviewer && canDecide" class="signoff-card" @submit.prevent="decide('approved')">
@@ -126,7 +138,7 @@ onMounted(() => {
               <button class="btn signoff-request-changes" type="button" :disabled="approvals.saving" @click="decide('changes_requested')">
                 <AlertTriangle :size="14" /> Request changes
               </button>
-              <button class="btn btn-primary" type="submit" :disabled="approvals.saving"><Check :size="14" /> Approve</button>
+              <button class="btn btn-primary" type="submit" :disabled="approvals.saving || !approvals.revision || (approvals.showDiff && !approvals.diff)"><Check :size="14" /> Approve</button>
             </div>
           </form>
 
@@ -140,7 +152,7 @@ onMounted(() => {
               <div class="signoff-row">
                 <span class="signoff-person">
                   <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="slotClass(reviewer.colorIndex)" :name="reviewer.reviewerName" :agent="!!reviewer.decidedByTokenId" />
-                  <strong>{{ reviewer.reviewerName }}</strong> <AgentBadge v-if="reviewer.decidedByTokenId" />
+                  <AuthorName :name="reviewer.reviewerName" :agent="!!reviewer.decidedByTokenId" />
                 </span>
                 <span class="badge" :class="statuses[reviewer.status].style">{{ statuses[reviewer.status].label }}</span>
               </div>

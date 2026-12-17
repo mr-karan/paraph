@@ -653,56 +653,79 @@ fn find_text_in_node(
 
 pub(crate) fn doc_contains_suggestion_id(doc: &LoroDoc, sug_id: &str) -> bool {
     let root = doc.get_map(ROOT_DOC_KEY);
-    node_contains_suggestion_id(&root, sug_id, 0)
+    descendants_contain_suggestion(&root, Some(sug_id), 0)
 }
 
-fn node_contains_suggestion_id(map: &LoroMap, sug_id: &str, depth: usize) -> bool {
+pub(crate) fn has_pending_descendants(node: &LoroMap) -> bool {
+    descendants_contain_suggestion(node, None, 0)
+}
+
+// Exclude the node's own structural marker when checking a source block.
+fn descendants_contain_suggestion(node: &LoroMap, id: Option<&str>, depth: usize) -> bool {
     if depth > MAX_SCHEMA_DEPTH {
         return false;
     }
-    if let Some(ValueOrContainer::Container(Container::Map(attrs))) = map.get(ATTRIBUTES_KEY) {
-        if let Some(ValueOrContainer::Value(val)) = attrs.get("suggestionBlock") {
-            if extract_str_field(&val, "id") == Some(sug_id) {
-                return true;
-            }
-        }
-    }
-    let Some(ValueOrContainer::Container(Container::List(children))) = map.get(CHILDREN_KEY) else {
+    let Some(children) = crate::schema::node_children(node) else {
         return false;
     };
-    let ins_key = format!("suggestionInsert:{sug_id}");
-    let del_key = format!("suggestionDelete:{sug_id}");
-    let fmt_prefix = format!("suggestionFormat:{sug_id}:");
-    for idx in 0..children.len() {
-        match children.get(idx) {
-            Some(ValueOrContainer::Container(Container::Text(text))) => {
-                if let LoroValue::List(runs) = text.get_richtext_value() {
-                    for run in runs.iter() {
-                        if let LoroValue::Map(rm) = run {
-                            if let Some(LoroValue::Map(attrs)) = rm.get("attributes") {
-                                for (k, v) in attrs.iter() {
-                                    if is_active_mark_value(v)
-                                        && (k == &ins_key
-                                            || k == &del_key
-                                            || k.starts_with(&fmt_prefix))
-                                    {
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
+    for i in 0..children.len() {
+        match children.get(i) {
+            Some(ValueOrContainer::Container(Container::Map(child))) => {
+                if block_suggestion(&child)
+                    .is_some_and(|meta| id.is_none() || extract_str_field(&meta, "id") == id)
+                    || descendants_contain_suggestion(&child, id, depth + 1)
+                {
+                    return true;
                 }
             }
-            Some(ValueOrContainer::Container(Container::Map(child_map)))
-                if node_contains_suggestion_id(&child_map, sug_id, depth + 1) =>
-            {
-                return true;
+            Some(ValueOrContainer::Container(Container::Text(text))) => {
+                let LoroValue::List(runs) = text.get_richtext_value() else {
+                    continue;
+                };
+                for run in runs.iter() {
+                    let LoroValue::Map(run) = run else { continue };
+                    let Some(LoroValue::Map(attrs)) = run.get("attributes") else {
+                        continue;
+                    };
+                    if attrs.iter().any(|(key, value)| {
+                        is_active_mark_value(value)
+                            && key.starts_with("suggestion")
+                            && id.is_none_or(|id| key.split(':').nth(1) == Some(id))
+                    }) {
+                        return true;
+                    }
+                }
             }
             _ => {}
         }
     }
     false
+}
+
+/// A suggestion can contain several spans, even adjacent identical backspaces.
+/// Label each with its first Loro ID so coalescing never re-snapshots an old span.
+/// Compare text rather than live IDs because undo can re-create the characters.
+pub(crate) fn mark_deletion(
+    text: &LoroText,
+    range: Range<usize>,
+    key: &str,
+    meta: LoroValue,
+) -> Result<(), CoreError> {
+    use loro::cursor::Side;
+    use sha2::{Digest, Sha256};
+
+    let first = text
+        .get_cursor(range.start, Side::Middle)
+        .and_then(|c| c.id)
+        .ok_or_else(|| CoreError::InvalidInput("missing deletion source".into()))?;
+    let digest = Sha256::digest(text.slice(range.start, range.end)?.as_bytes());
+    let mut fields = meta.into_map().expect("suggestion metadata is a map");
+    fields.make_mut().insert(
+        "deletionSource".into(),
+        format!("{first}:{digest:x}").into(),
+    );
+    text.mark(range, key, LoroValue::Map(fields))?;
+    Ok(())
 }
 
 fn text_has_suggestion_insert(text: &LoroText, sug_id: &str) -> bool {
@@ -1035,7 +1058,7 @@ pub fn build_suggest_text_edit(
     let del_key = format!("suggestionDelete:{chosen_sug_id}");
     for (run_range, run_parent) in &mark_runs {
         let meta = make_suggestion_meta(&chosen_sug_id, actor, ctx.now_ms, run_parent.as_deref());
-        text.mark(run_range.clone(), &del_key, meta)?;
+        mark_deletion(&text, run_range.clone(), &del_key, meta)?;
     }
 
     // For replacements, insert new text immediately at the right edge of the marked deletion span
@@ -2647,7 +2670,10 @@ fn validate_newly_inserted_block_tree(
 
     let block_id = inherited_block_id.or(own_block_id.as_deref());
     if block_id.is_none()
-        || (matches!(node_name.as_str(), "image" | "hardBreak") && own_block_id.is_none())
+        || (matches!(
+            node_name.as_str(),
+            "image" | "hardBreak" | "footnoteReference"
+        ) && own_block_id.is_none())
     {
         return Err(SuggestViolation::UnauthorizedBlockMutation(format!(
             "newly inserted block '{}' must carry valid suggestionBlock ({allowed_new_ops:?}) for actor '{}'",
@@ -2753,6 +2779,9 @@ fn validate_newly_inserted_text(
     Ok(())
 }
 
+pub(crate) const PENDING_BLOCK: &str =
+    "This block contains another suggestion. Review it before changing the block.";
+
 fn pending_source_violation() -> SuggestViolation {
     SuggestViolation::UnauthorizedBlockMutation(
         "cannot suggest an edit inside a pending structural suggestion source".to_owned(),
@@ -2783,6 +2812,9 @@ impl StructuralValidation<'_> {
         let [.., (list_id, _), (_, loro::Index::Seq(i))] = path.as_slice() else {
             return Err(invalid("structural source must be in a sibling list"));
         };
+        if has_pending_source(self.shadow, list_id) {
+            return Err(pending_source_violation());
+        }
         let list = self.shadow.get_list(list_id.clone());
         let replacement = self
             .groups
@@ -2820,15 +2852,14 @@ impl StructuralValidation<'_> {
                 "structural source range does not match the staged replacement",
             ));
         }
-        let digest = extract_str_field(meta, "sourceDigest");
-        if digest.is_some() || replacement.is_some() {
-            let expected =
-                block_source_digest(source).map_err(|error| invalid(&error.to_string()))?;
-            if digest != Some(&expected) {
-                return Err(invalid(
-                    "structural source snapshot does not match the committed block",
-                ));
-            }
+        if has_pending_descendants(source) {
+            return Err(invalid(PENDING_BLOCK));
+        }
+        let expected = block_source_digest(source).map_err(|error| invalid(&error.to_string()))?;
+        if extract_str_field(meta, "sourceDigest") != Some(&expected) {
+            return Err(invalid(
+                "structural source snapshot does not match the committed block",
+            ));
         }
         Ok(())
     }

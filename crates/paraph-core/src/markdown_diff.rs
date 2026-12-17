@@ -40,6 +40,8 @@ pub enum WriteMode {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarkdownDiffStats {
+    #[serde(default)]
+    pub warnings: Vec<String>,
     pub blocks_unchanged: usize,
     pub blocks_modified: usize,
     pub blocks_inserted: usize,
@@ -109,10 +111,11 @@ pub(crate) fn normalize_node(value: &Value, depth: usize) -> Result<Value, CoreE
         !value.is_null()
             && match kind {
                 "heading" => key == "level",
-                "orderedList" => key == "start",
+                "orderedList" | "taskList" => key == "start",
+                "footnoteReference" | "footnoteDefinition" => key == "label",
                 "taskItem" => key == "checked",
                 "tableCell" | "tableHeader" => key == "align",
-                "image" => matches!(key.as_str(), "src" | "alt" | "title"),
+                "image" => matches!(key.as_str(), "src" | "alt" | "title" | "href" | "linkTitle"),
                 "codeBlock" => matches!(key.as_str(), "language" | "lang"),
                 _ => false,
             }
@@ -828,13 +831,16 @@ pub fn apply_raw_markdown_edit_with_anchors(
             ))
         }
     };
-    let (target, sources): (Vec<_>, Vec<_>) = parse::parse_markdown_with_sources(new_markdown)?
-        .into_iter()
-        .unzip();
+    let mut warnings = Vec::new();
+    let (target, sources): (Vec<_>, Vec<_>) =
+        parse::parse_markdown_with_sources(new_markdown, &mut warnings)?
+            .into_iter()
+            .unzip();
     if new_markdown
         == crate::project_markdown(doc, crate::MarkdownExportMode::AcceptedBaseline)?.markdown
     {
         return Ok(MarkdownDiffStats {
+            warnings,
             blocks_unchanged: target.len(),
             ..MarkdownDiffStats::default()
         });
@@ -875,6 +881,7 @@ pub fn apply_raw_markdown_edit_with_anchors(
         collect_suggestion_ids(&doc.get_map(ROOT_DOC_KEY), &mut remaining);
         editor.superseded.retain(|id| !remaining.contains(id));
     }
+    stats.warnings = warnings;
     stats.superseded_suggestion_ids = editor.superseded.into_iter().collect();
     Ok(stats)
 }
@@ -1103,7 +1110,12 @@ impl Editor<'_> {
                 if let (Some(meta), Some(id)) = (&self.meta, self.id()) {
                     let key = format!("suggestionDelete:{id}");
                     for (run, range) in contiguous(replaced.iter().map(|&(pos, _)| pos)) {
-                        texts[run].mark(range, &key, json_to_loro_value(meta))?;
+                        crate::suggest::mark_deletion(
+                            &texts[run],
+                            range,
+                            &key,
+                            json_to_loro_value(meta),
+                        )?;
                     }
                     (last.0, last.1 + 1)
                 } else {

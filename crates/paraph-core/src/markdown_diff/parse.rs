@@ -24,7 +24,10 @@ impl Frame {
     }
 
     fn push(&mut self, child: Value) {
-        let inline = matches!(child["type"].as_str(), Some("text" | "image" | "hardBreak"));
+        let inline = matches!(
+            child["type"].as_str(),
+            Some("text" | "image" | "hardBreak" | "footnoteReference")
+        );
         if inline && matches!(self.kind, "listItem" | "taskItem") {
             if let Some(last) = self
                 .content
@@ -74,13 +77,10 @@ fn finish_list(frame: Frame) -> Vec<Value> {
         {
             group.push(items.next().unwrap().1);
         }
-        let (kind, attrs) = if task {
-            ("taskList", Value::Null)
-        } else if let Some(start) = frame.attrs["start"].as_u64() {
-            ("orderedList", json!({"start": start + index as u64}))
-        } else {
-            (frame.kind, Value::Null)
-        };
+        let kind = if task { "taskList" } else { frame.kind };
+        let attrs = frame.attrs["start"]
+            .as_u64()
+            .map_or(Value::Null, |start| json!({"start": start + index as u64}));
         lists.push(node(kind, attrs, group));
     }
     lists
@@ -112,23 +112,63 @@ fn wiki_link_underscore(markdown: &str, pos: usize) -> bool {
 
 /// Parses CommonMark with GFM extensions into canonical ProseMirror block objects.
 pub fn parse_markdown_to_blocks(markdown: &str) -> Result<Vec<Value>, CoreError> {
-    Ok(parse_markdown_with_sources(markdown)?
+    Ok(parse_markdown_with_sources(markdown, &mut Vec::new())?
         .into_iter()
         .map(|(block, _)| block)
         .collect())
 }
 
-pub(super) fn parse_markdown_with_sources(
-    markdown: &str,
-) -> Result<Vec<(Value, Option<&str>)>, CoreError> {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+pub(super) fn parse_markdown_with_sources<'a>(
+    markdown: &'a str,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<(Value, Option<&'a str>)>, CoreError> {
+    let mut warn = |message: &str| {
+        if !warnings.iter().any(|s| s == message) {
+            warnings.push(message.to_owned());
+        }
+    };
+    let mut lines = markdown.trim_start_matches('\u{feff}').lines();
+    if let Some(delimiter @ ("---" | "+++")) = lines.next().map(str::trim_end) {
+        if lines.any(|line| {
+            line.trim_end() == delimiter || (delimiter == "---" && line.trim_end() == "...")
+        }) {
+            warn(
+                "Front matter is interpreted as Markdown body content. Metadata is not preserved.",
+            );
+        }
+    }
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES;
+    // Inspect math with a separate parser so dollar signs do not change ordinary GFM parsing.
+    if markdown.contains('$')
+        && Parser::new_ext(markdown, options | Options::ENABLE_MATH)
+            .any(|event| matches!(event, Event::InlineMath(_) | Event::DisplayMath(_)))
+    {
+        warn("Dollar-delimited math is treated as Markdown. Use a fenced math block to keep TeX source.");
+    }
     let mut frames = vec![Frame::new("doc", Value::Null)];
     let mut marks: Vec<Option<Value>> = Vec::new();
     let mut alignments = Vec::new();
     let mut ranges = Vec::new();
     let mut block_start = 0;
-    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
+    let parser = Parser::new_ext(markdown, options);
+    let mut definitions: std::collections::HashSet<_> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(id, _)| id.to_lowercase())
+        .collect();
+    for (event, range) in parser.into_offset_iter() {
+        match &event {
+            Event::Start(Tag::Link { .. }) if markdown[range.clone()].starts_with("[]") => {
+                warn("Links without a label are omitted.");
+            }
+            Event::Start(Tag::Image { id, .. } | Tag::Link { id, .. }) if !id.is_empty() => {
+                definitions.remove(&id.to_lowercase());
+            }
+            _ => {}
+        }
         if frames.len() == 1 {
             block_start = range.start;
         }
@@ -146,7 +186,13 @@ pub(super) fn parse_markdown_with_sources(
                 push_text(frame, delimiter, &marks, false);
             }
             Event::Start(tag) => {
+                if frame.kind == "image" {
+                    warn("Image alt text is kept as plain text without nested markup.");
+                }
                 let (kind, attrs) = match tag {
+                    Tag::FootnoteDefinition(label) => {
+                        ("footnoteDefinition", json!({"label": &*label}))
+                    }
                     Tag::Paragraph => ("paragraph", Value::Null),
                     Tag::Heading { level, .. } => ("heading", json!({"level": level as u8})),
                     Tag::BlockQuote(_) => ("blockquote", Value::Null),
@@ -191,7 +237,10 @@ pub(super) fn parse_markdown_with_sources(
                             } if is_safe_link_href(&dest_url) => Some(
                                 json!({"type": "link", "attrs": url_attrs("href", &dest_url, &title)}),
                             ),
-                            _ => None,
+                            _ => {
+                                warn("Blocked link destinations are removed. Only the label is kept.");
+                                None
+                            }
                         };
                         marks.push(mark);
                         continue;
@@ -225,9 +274,18 @@ pub(super) fn parse_markdown_with_sources(
                         })
                         .collect();
                     if is_safe_image_src(completed.attrs["src"].as_str().unwrap()) {
+                        for mark in marks.iter().flatten() {
+                            if mark["type"] == "link" {
+                                completed.attrs["href"] = mark["attrs"]["href"].clone();
+                                completed.attrs["linkTitle"] = mark["attrs"]["title"].clone();
+                            } else {
+                                warn("Formatting around images is removed.");
+                            }
+                        }
                         completed.attrs["alt"] = json!(alt);
                         parent.push(node("image", completed.attrs, vec![]));
                     } else {
+                        warn("Blocked image sources are removed. Only the alt text is kept.");
                         push_text(parent, &alt, &marks, false);
                     }
                 } else {
@@ -243,6 +301,12 @@ pub(super) fn parse_markdown_with_sources(
                         parent.push(child);
                     }
                 }
+            }
+            Event::FootnoteReference(label) => {
+                if !marks.is_empty() {
+                    warn("Formatting around footnote references is removed.");
+                }
+                frame.push(node("footnoteReference", json!({"label": &*label}), vec![]));
             }
             Event::Rule => {
                 if frame.kind == "doc" {
@@ -265,10 +329,19 @@ pub(super) fn parse_markdown_with_sources(
             {
                 frame.push(node("hardBreak", Value::Null, vec![]));
             }
-            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+            Event::Html(text) | Event::InlineHtml(text) => {
+                warn("Raw HTML is saved as escaped text.");
                 push_text(frame, &text, &marks, false);
             }
-            Event::Code(text) => push_text(frame, &text, &marks, true),
+            Event::Text(text) => {
+                push_text(frame, &text, &marks, false);
+            }
+            Event::Code(text) => {
+                if frame.kind == "image" {
+                    warn("Image alt text is kept as plain text without nested markup.");
+                }
+                push_text(frame, &text, &marks, true);
+            }
             Event::SoftBreak => push_text(frame, "\n", &marks, false),
             Event::HardBreak if frame.kind == "image" => push_text(frame, "\n", &marks, false),
             Event::HardBreak => frame.push(node("hardBreak", Value::Null, vec![])),
@@ -276,6 +349,9 @@ pub(super) fn parse_markdown_with_sources(
         }
     }
 
+    if !definitions.is_empty() {
+        warn("Unused link definitions are omitted.");
+    }
     let blocks = frames.pop().unwrap().content;
     if blocks.is_empty() {
         return Ok(vec![(json!({"type": "paragraph"}), None)]);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::api::{load_doc_and_authorize, record_audit, require_authenticated_user};
-use crate::rooms::actor::agent::{AgentAction, AgentRequest, MarkdownChange, Resolution};
+use crate::rooms::actor::agent::{AgentAction, AgentRequest, MarkdownChange};
 use axum::{
     body::{to_bytes, Body},
     extract::Request,
@@ -225,13 +225,7 @@ impl Session<'_> {
                 (Role::View, AgentAction::Read(mode))
             }
             "suggestion_resolve" => {
-                let resolution = match string("action")?.as_str() {
-                    "accept" => Resolution::Accept(string("suggestionId")?),
-                    "reject" => Resolution::Reject(string("suggestionId")?),
-                    "accept_all" => Resolution::AcceptAll,
-                    "reject_all" => Resolution::RejectAll,
-                    _ => return Err("invalid resolution action".into()),
-                };
+                let resolution = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
                 (Role::Edit, AgentAction::Resolve(resolution))
             }
             _ => {
@@ -290,6 +284,8 @@ impl Session<'_> {
                 AgentRequest {
                     actor,
                     user_id: access.user.map(|u| u.id),
+                    restore_epoch: doc.restore_epoch as u64,
+                    link_id: access.link_id,
                     color: access.color_index,
                     action,
                 },

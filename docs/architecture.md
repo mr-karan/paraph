@@ -34,16 +34,16 @@ Documents are [Loro](https://loro.dev) CRDTs. Each open document has a room acto
 1. Receives binary Loro updates over `GET /api/v1/docs/{id}/ws`.
 2. Checks the sender's role per frame. Updates from `Suggest` peers are applied to a shadow fork first and run through `validate_suggest_update`. An update that deletes baseline text, inserts unmarked text, strips another author's marks, or forges an Accept or Reject is rejected before it reaches other peers.
 3. Broadcasts accepted updates and presence (cursors, selections) to other peers.
-4. Buffers updates in a write-behind WAL and compacts the WAL into a snapshot. Large histories are trimmed with Loro shallow snapshots.
+4. Buffers updates in a write-behind WAL, tells each sender once its edits are committed, and compacts the WAL into a snapshot. Until that confirmation, closing the tab asks first, and a tab that is refused or reset keeps the edits so you can copy them. Large histories are trimmed with Loro shallow snapshots.
 5. Unloads from memory once it has had no peers for a while.
 
 The intervals and thresholds are set under `[server]` and `[crdt]` in [`config.sample.toml`](../config.sample.toml).
 
 ## Suggestions, comments, and approvals
 
-- **Suggestions** are Loro text marks (`suggestionInsert`, `suggestionDelete`, `suggestionFormat`) and block attributes (`suggestionBlock`) carrying an author id. Nested suggestions record their parent. Accept and Reject are resolved by `paraph-core` and require the `Edit` role.
+- **Suggestions** are Loro text marks (`suggestionInsert`, `suggestionDelete`, `suggestionFormat`) and block attributes (`suggestionBlock`) carrying an author id. Nested suggestions record their parent. Accept and Reject run in the room on the server, require the `Edit` role, and name the revision the reviewer saw. The room refuses a decision on a suggestion that has changed since.
 - **Comments** anchor to Loro stable cursors, so threads stay attached while surrounding text moves. A thread whose text is deleted is marked orphaned rather than lost.
-- **Approvals** store the approved ProseMirror projection and a SHA-256 attestation over the Loro frontiers. When approvals are read, `check_approval_staleness` compares that projection with the current document and reports `Fresh` or `Outdated { edit_count }`.
+- **Approvals** store the approved ProseMirror projection and a SHA-256 attestation over the Loro frontiers. The reviewer's browser sends the hash of the text it showed, and the server refuses the approval if the document has moved on. When approvals are read, `check_approval_staleness` compares that projection with the current document and reports `Fresh` or `Outdated { edit_count }`.
 
 ## Markdown round trips
 

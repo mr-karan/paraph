@@ -16,7 +16,8 @@ use paraph_core::{
 };
 use paraph_server::rooms::protocol::{
     encode_ephemeral, encode_sync_step1, encode_sync_step2, encode_sync_update, AuthStatusPayload,
-    MSG_AUTH_STATUS, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1, SYNC_STEP_2, SYNC_UPDATE,
+    MSG_AUTH_STATUS, MSG_EPHEMERAL, MSG_SYNC, SYNC_COMMITTED, SYNC_INITIAL_OFFER_ACCEPTED,
+    SYNC_STEP_1, SYNC_STEP_2, SYNC_UPDATE,
 };
 use paraph_server::rooms::RoomHub;
 use paraph_server::{build_app, build_app_with_hub, Config, DbStore};
@@ -182,6 +183,7 @@ impl RawWsClient {
             }
 
             match opcode {
+                0x02 if payload.starts_with(&[MSG_SYNC, SYNC_COMMITTED]) => continue,
                 0x02 => return WsFrame::Binary(payload),
                 0x08 => {
                     let code = if payload.len() >= 2 {
@@ -217,7 +219,8 @@ async fn handshake_peer_in_doc(
     doc_id: &str,
     query: &str,
 ) -> (RawWsClient, AuthStatusPayload, LoroDoc) {
-    let mut client = RawWsClient::connect(addr, &format!("/api/v1/docs/{doc_id}/ws?{query}")).await;
+    let mut client =
+        RawWsClient::connect(addr, &format!("/api/v1/docs/{doc_id}/ws?schema=2&{query}")).await;
 
     let doc = LoroDoc::new();
     configure_loro_styles(&doc);
@@ -265,14 +268,21 @@ async fn open_with_sync_offer(
 ) -> (RawWsClient, AuthStatusPayload, VersionVector, Vec<u8>) {
     let encoded = step1.map_or(String::new(), |frame| STANDARD_NO_PAD.encode(frame));
     let query = encoded.replace('+', "%2B").replace('/', "%2F");
-    let mut ws =
-        RawWsClient::connect(addr, &format!("/api/v1/docs/test-doc/ws?sync={query}")).await;
+    let mut ws = RawWsClient::connect(
+        addr,
+        &format!("/api/v1/docs/test-doc/ws?schema=2&sync={query}"),
+    )
+    .await;
     let welcome = ws.recv_binary().await;
     assert_eq!(welcome[..2], [MSG_AUTH_STATUS, 0]);
     let auth = serde_json::from_slice(&welcome[2..]).unwrap();
     let step1 = ws.recv_binary().await;
     assert_eq!(step1[..2], [MSG_SYNC, SYNC_STEP_1]);
-    assert_eq!(step1[18], 0x02, "server accepted the upgrade offer");
+    assert_ne!(
+        step1[18] & SYNC_INITIAL_OFFER_ACCEPTED,
+        0,
+        "server accepted the upgrade offer"
+    );
     let server_vv = VersionVector::decode(&step1[19..]).unwrap();
     let step2 = ws.recv_binary().await;
     assert_eq!(step2[..2], [MSG_SYNC, SYNC_STEP_2]);
@@ -402,11 +412,11 @@ async fn upgrade_after_offline_edits_syncs_both_directions() {
 #[tokio::test]
 async fn legacy_socket_syncs_after_the_client_sends_step1() {
     let addr = spawn_test_server().await;
-    let mut ws = RawWsClient::connect(addr, "/api/v1/docs/test-doc/ws").await;
+    let mut ws = RawWsClient::connect(addr, "/api/v1/docs/test-doc/ws?schema=2").await;
     assert_eq!(ws.recv_binary().await[..2], [MSG_AUTH_STATUS, 0]);
     let server_step1 = ws.recv_binary().await;
     assert_eq!(server_step1[..2], [MSG_SYNC, SYNC_STEP_1]);
-    assert_eq!(server_step1[18], 0);
+    assert_eq!(server_step1[18], 0x04);
 
     let doc = LoroDoc::new();
     ws.send_binary(&encode_sync_step1(0, 0, false, &doc.oplog_vv().encode()))

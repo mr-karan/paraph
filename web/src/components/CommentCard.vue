@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthorAvatar from "./AuthorAvatar.vue";
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { hapticSuccess } from "../mobile/native";
 import { Check, Pencil, Trash2 } from "lucide-vue-next";
 import { computed, ref } from "vue";
@@ -118,9 +118,8 @@ function changeStatus() {
           <div class="m-card-head">
             <div class="m-author">
               <AuthorAvatar aria-hidden="true" class="avatar-sm" :class="authorClass(message)" :name="message.displayName" :agent="!!message.authorTokenId" />
-              <strong class="m-author-name" :title="message.displayName">{{ message.displayName }}</strong>
-              <AgentBadge v-if="message.authorTokenId" />
-              <time class="m-time" :datetime="message.createdAt">· {{ formatRelativeTime(message.createdAt) }}</time>
+              <AuthorName class="m-author-name" :name="message.displayName" :agent="!!message.authorTokenId" />
+              <time class="m-time" :datetime="message.createdAt">· {{ formatRelativeTime(message.createdAt, true) }}</time>
             </div>
             <button
               v-if="index === 0 && thread.status === 'open' && canComment && !$slots.header"

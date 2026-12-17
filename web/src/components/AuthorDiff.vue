@@ -4,7 +4,7 @@ import type { DiffAuthor, DiffBlock } from "../api/client";
 import { useApprovalsStore } from "../stores/approvals";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useVersionsStore } from "../stores/versions";
-import { authorSlotFromId, slotClass } from "../utils/presentation";
+import { authorAttribution, authorSlotFromId, isAgentActor, slotClass } from "../utils/presentation";
 
 defineProps<{ blocks: DiffBlock[] }>();
 
@@ -65,7 +65,7 @@ function blockTag(block: DiffBlock) {
             v-else
             :class="['history-diff-mark', color(segment.author)]"
             :data-author="segment.author?.authorName"
-            :title="segment.author?.authorName"
+            :title="segment.author && authorAttribution(segment.author.authorName, isAgentActor(segment.author.authorId)).label"
           >{{ segment.text }}</component>
         </template>
       </component>

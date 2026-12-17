@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { isNativeMobile, nativeShare, shareApiDownload } from "../mobile/native";
 import { initialsFor, slotClass } from "../utils/presentation";
 import type { DocRole } from "loro-prosemirror";
@@ -193,9 +193,6 @@ function formatExpiry(expiresAt: string | null): string {
 }
 
 function formatAuditActor(entry: AuditLogEntry): string {
-  if (entry.actorDisplayName && entry.actorEmail) {
-    return `${entry.actorDisplayName} (${entry.actorEmail})`;
-  }
   if (entry.actorDisplayName) {
     return entry.actorDisplayName;
   }
@@ -1114,7 +1111,10 @@ onBeforeUnmount(() => {
                       <td>
                         <code class="audit-action-code">{{ entry.action }}</code>
                       </td>
-                      <td>{{ formatAuditActor(entry) }} <AgentBadge v-if="entry.actorTokenId" /></td>
+                      <td>
+                        <AuthorName :name="formatAuditActor(entry)" :agent="!!entry.actorTokenId" />
+                        <template v-if="entry.actorDisplayName && entry.actorEmail"> ({{ entry.actorEmail }})</template>
+                      </td>
                       <td class="audit-details-cell">
                         {{ formatAuditDetails(entry) }}
                       </td>

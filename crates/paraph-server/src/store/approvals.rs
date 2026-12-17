@@ -140,6 +140,7 @@ impl ReviewDocument<'_> {
         };
         Ok(ApprovalState {
             report: ApprovalReport {
+                frontiers_hash: paraph_core::frontiers_hash(self.doc),
                 reviewers: rows
                     .into_iter()
                     .map(|row| {
@@ -164,6 +165,7 @@ impl ReviewDocument<'_> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApprovalReport {
+    pub(crate) frontiers_hash: String,
     pub(crate) reviewers: Vec<Reviewer>,
     pub(crate) review_status: String,
     pub(crate) freshness: Option<ApprovalFreshness>,

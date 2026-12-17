@@ -16,7 +16,7 @@ export function slotClass(colorIndex: number): string {
   return `a${normalized + 1}`;
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, compact = false): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) {
     return "";
@@ -25,17 +25,18 @@ export function formatRelativeTime(iso: string): string {
   if (diffSec < 60) {
     return "Just now";
   }
+  const suffix = compact ? "" : " ago";
   if (diffSec < 3600) {
-    return `${Math.floor(diffSec / 60)}m ago`;
+    return `${Math.floor(diffSec / 60)}m${suffix}`;
   }
   if (diffSec < 86400) {
-    return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 3600)}h${suffix}`;
   }
   if (diffSec < 172800) {
     return "Yesterday";
   }
   if (diffSec < 604800) {
-    return `${Math.floor(diffSec / 86400)}d ago`;
+    return `${Math.floor(diffSec / 86400)}d${suffix}`;
   }
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
@@ -58,4 +59,14 @@ export function ownerActorKey(key: string): string {
 
 export function isAgentActor(key: string): boolean {
   return ownerActorKey(key) !== key;
+}
+
+export function authorAttribution(name: string, agent: boolean) {
+  if (!agent) return { person: name, tool: "", label: name };
+  const separator = " · via ";
+  const split = name.lastIndexOf(separator);
+  const person = split < 0 ? "" : name.slice(split + separator.length).trim();
+  const tool = split < 0 ? name : name.slice(0, split).trim();
+  const label = person && tool ? `${person} via ${tool}` : person || tool;
+  return { person, tool, label };
 }

@@ -30,8 +30,8 @@ use crate::export::{
     bundle_documents, critic_markdown, from_snapshot, persisted_doc, safe_filename,
 };
 use crate::rooms::protocol::{
-    decode_inbound_frame, encode_sync_step1, encode_sync_update, AuthStatusPayload,
-    InboundWireFrame, MSG_AUTH_STATUS, MSG_SYNC, SYNC_FULL_RESET,
+    decode_inbound_frame, encode_sync_step1, AuthStatusPayload, InboundWireFrame, MSG_AUTH_STATUS,
+    MSG_SYNC, SYNC_FULL_RESET,
 };
 use crate::rooms::{DocRoomHandle, PeerIdentity, RegisteredPeer};
 use crate::store::DocRecord;
@@ -214,6 +214,7 @@ pub(super) async fn import_markdown(
                 body.markdown,
                 mode,
                 actor,
+                doc.restore_epoch as u64,
                 anchors,
                 &mut submitted,
             ),
@@ -315,12 +316,14 @@ impl IntoResponse for ImportError {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn import_into_room(
     room: &DocRoomHandle,
     peer: &mut RegisteredPeer,
     markdown: String,
     mode: WriteMode,
     actor: VerifiedActor,
+    restore_epoch: u64,
     anchors: std::collections::BTreeSet<String>,
     submitted: &mut Option<MarkdownDiffStats>,
 ) -> Result<MarkdownDiffStats, ImportError> {
@@ -358,21 +361,9 @@ async fn import_into_room(
     .await
     .map_err(import_join_error)??;
 
-    if let Some((peer_id, after, update)) = delta {
-        room.handle_inbound(peer.conn_id, encode_sync_update(epoch, &update))
-            .await;
-        *submitted = Some(stats.clone());
-        // Room commands are ordered, and updates are broadcast only to other peers.
-        // A second snapshot lets the importing peer confirm that the actor accepted the delta.
-        request_snapshot(room, peer.conn_id).await;
-        let (_, snapshot) = receive_import_snapshot(peer).await?;
-        let meta = LoroDoc::decode_import_blob_meta(&snapshot, true)
-            .map_err(|err| ServerError::from(CoreError::Loro(err)))?;
-        if meta.partial_end_vv.get(&peer_id) < after.get(&peer_id) {
-            return Err(ImportError::Conflict);
-        }
-    }
-
+    *submitted = Some(stats.clone());
+    room.import_delta(peer.conn_id, epoch, restore_epoch, delta)
+        .await?;
     Ok(stats)
 }
 

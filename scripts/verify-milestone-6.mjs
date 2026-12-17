@@ -111,6 +111,8 @@ await verify("Milestone 6 verified with zero console/page errors", async (login)
       assert(remaining.parentId === null, "The remaining suggestion must be top-level");
       if (parentFirst) assert(remaining.id === child.id, "Bob's suggestion did not promote");
       else assert(remaining.id === parent.id, "Alice's suggestion did not remain open");
+      // The socket may converge before the HTTP response re-enables the next action.
+      await owner.waitForSelector(`${card(remaining.id)} [aria-label="${secondAction}"]`);
       await clickButton(owner, card(remaining.id), secondAction);
       const final = `${baseline.trimEnd()}\n\n${proposedText.replace("monthly", finalPhrase)}`;
       const resolved = await converge(team, final, 0);
@@ -179,7 +181,10 @@ await verify("Milestone 6 verified with zero console/page errors", async (login)
   const revised = formatted.replace("Alpha", "Revised Alpha");
   const conflicting = await converge(team, revised, 2);
   const split = conflicting.open.find((item) => item.kind === "block_split");
-  assert(split, "Expected Alice's split to be in conflict");
+  assert(split?.conflict, "Expected Alice's split to be in conflict");
+  await waitFor(owner, "conflict reason on the margin card", `document.querySelector(
+    ${JSON.stringify(card(split.id))})?.innerText.includes(${JSON.stringify(split.conflict)})`);
+  owner.expectedConflict = "/suggestions/resolve";
   await clickButton(owner, card(split.id), "Accept suggestion");
   await waitFor(owner, "plain conflict message", `document.querySelector(".suggestion-toast")?.textContent.includes(
     "This suggestion conflicts with recent edits to that block and could not be applied.")`);
@@ -207,17 +212,49 @@ await verify("Milestone 6 verified with zero console/page errors", async (login)
   await cards(owner, 2);
   await sleep(550);
   await selectText(owner, "Revised", 0, 0);
-  await owner.evaluate("window.typingStarted = performance.now()");
+  // Force HTTP to overtake the reviewer's socket updates.
+  await owner.evaluate(`(() => {
+    const send = WebSocket.prototype.send;
+    const delayed = [];
+    WebSocket.prototype.send = function(data) {
+      if (data[0] === 0 && data[1] === 4) delayed.push(() => send.call(this, data));
+      else send.call(this, data);
+    };
+    window.releaseTyping = () => {
+      WebSocket.prototype.send = send;
+      delayed.forEach(resume => resume());
+      return delayed.length;
+    };
+    window.typingStarted = performance.now();
+  })()`);
   for (const letter of "New ") await type(owner, letter);
   const elapsed = await owner.evaluate(`(() => {
     [...document.querySelectorAll(".review-strip button")].find(el => el.textContent.trim() === "Accept all").click();
     return performance.now() - window.typingStarted;
   })()`);
   assert(elapsed < 500, `Typing and review missed the same merge window: ${elapsed}ms`);
+  await waitFor(owner, "decision delivered before typing", "window.__PARAPH_TEST_HOOK__.getOpenSuggestionCount() === 0");
+  assert(await owner.evaluate("window.releaseTyping()") > 0, "No live writes held behind the decision");
   const typed = revised.replace("Revised", "New Revised");
   await converge(team, typed.replace("Charlie", "Review Charlie").replace("foxtrot", "for foxtrot"), 0);
   await key(owner, "z", 2);
   await converge(team, typed, 2);
   await key(owner, "z", 2);
   await converge(team, revised, 2);
+
+  console.log("[undo] A later edit from another peer survives decision undo and redo");
+  await clickButton(owner, ".review-strip", "Accept all");
+  const decided = revised.replace("Charlie", "Review Charlie").replace("foxtrot", "for foxtrot");
+  await converge(team, decided, 0);
+  await selectText(bob, "Alpha", 0, 0);
+  await type(bob, "Peer ");
+  const after = await converge(team, decided, 1);
+  assert(after.pm.includes("Peer "), "Missing peer edit before undo");
+  await owner.evaluate("window.__PARAPH_TEST_HOOK__.editor.view.focus()");
+  await key(owner, "z", 2);
+  const restored = await converge(team, revised, 3);
+  assert(restored.pm.includes("Peer "), "Decision undo lost the peer edit");
+  await key(owner, "Z", 10);
+  const reapplied = await converge(team, decided, 1);
+  assert(reapplied.pm === after.pm, "Decision redo changed the peer edit");
 });

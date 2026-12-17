@@ -368,7 +368,7 @@ impl RawWsClient {
 async fn handshake_ws(addr: SocketAddr, doc_id_or_slug: &str) -> (RawWsClient, LoroDoc) {
     let mut client = RawWsClient::connect(
         addr,
-        &format!("/api/v1/docs/{doc_id_or_slug}/ws?name=Alice&role=edit&color=0"),
+        &format!("/api/v1/docs/{doc_id_or_slug}/ws?schema=2&name=Alice&role=edit&color=0"),
     )
     .await
     .expect("ws connect must succeed");
@@ -767,6 +767,34 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
         .parse()
         .unwrap();
 
+    let (status, repo) = http_request(
+        addr,
+        "POST",
+        "/api/v1/docs",
+        Some(&json!({
+            "title":"Repository", "markdown":"Note.[^1]\n\n[^1]: [guide](docs/index.md)"
+        })),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let id = repo["data"]["id"].as_str().unwrap();
+    // The v0.2.2 client sends an empty sync offer with no schema capability.
+    let old = RawWsClient::connect(addr, &format!("/api/v1/docs/{id}/ws?sync=")).await;
+    let mut old = old.unwrap();
+    let frame = old.recv_binary().await;
+    assert_eq!(&frame[..2], &[2, 0]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&frame[2..]).unwrap()["errorCode"],
+        "ERR_EPOCH_STALE"
+    );
+    let (_, current) = handshake_ws(addr, id).await;
+    assert_eq!(
+        paraph_core::project_markdown(&current, paraph_core::MarkdownExportMode::AcceptedBaseline)
+            .unwrap()
+            .markdown,
+        "Note.[^1]\n\n[^1]: [guide](docs/index.md)"
+    );
+
     // Connect WS peer and send 3 small edits -> verify 250ms WAL timer flushes to doc_updates & FTS.
     let (mut ws, client_doc) = handshake_ws(addr, &dur_id.to_string()).await;
     for chunk in ["Alpha ", "Beta ", "Gamma-SearchToken "] {
@@ -858,7 +886,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
 
     ws.send_close().await;
     drop(ws);
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     assert_eq!(
         store.count_doc_updates(dur_id).await.unwrap(),
         0,
@@ -994,7 +1022,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
 
     let ws_err = RawWsClient::connect(
         addr2,
-        &format!("/api/v1/docs/{dur_id}/ws?name=Alice&role=edit"),
+        &format!("/api/v1/docs/{dur_id}/ws?schema=2&name=Alice&role=edit"),
     )
     .await;
     assert!(matches!(ws_err, Err(410)), "trashed doc WS must return 410");
@@ -1028,7 +1056,7 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
     );
 
     ws3.send_close().await;
-    hub2.shutdown_all().await;
+    hub2.shutdown_all().await.unwrap();
 }
 
 #[tokio::test]
@@ -1148,6 +1176,8 @@ async fn test_crdt_wal_and_rest_envelope_error_paths() {
 
     // Verify in-flight Join race against an existing room handle after notify_doc_trashed returns DocTrashed.
     let created_uuid = Uuid::parse_str(&created_id).unwrap();
+    // Wait for the asynchronous cold load so this exercises an existing room.
+    let (_connected, _) = handshake_ws(addr, &created_id).await;
     let handle_before_trash = hub.get_or_create_room(created_uuid).unwrap();
     let (del_status, _) =
         http_request(addr, "DELETE", &format!("/api/v1/docs/{created_id}"), None).await;
@@ -1179,5 +1209,5 @@ async fn test_crdt_wal_and_rest_envelope_error_paths() {
 
     // Ensure non-mutating smoke check on LoroDoc map doesn't leave stray state.
     let _ = LoroMap::new();
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }

@@ -34,7 +34,7 @@ PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=$(head -c 24 /dev/urandom | base64)
 EOF
 ```
 
-To pin a release instead of `latest`, add `PARAPH_IMAGE=ghcr.io/mr-karan/paraph:v0.2.3`.
+To pin a release instead of `latest`, add `PARAPH_IMAGE=ghcr.io/mr-karan/paraph:v0.3.0`.
 
 ### SQLite
 
@@ -83,7 +83,7 @@ These steps are for Linux with glibc 2.34 or newer. For arm64, use `aarch64-unkn
 1. Download the release, check it and install the binary. The config and systemd unit come from the same tag.
 
    ```sh
-   V=v0.2.3
+   V=v0.3.0
    A=paraph-$V-x86_64-unknown-linux-gnu.tar.gz
    R=https://github.com/mr-karan/paraph/releases/download/$V
    S=https://raw.githubusercontent.com/mr-karan/paraph/$V
@@ -243,7 +243,7 @@ Scrape the main listener from inside your network (`http://paraph:8080/metrics` 
 | Endpoint | Response |
 | :--- | :--- |
 | `GET /healthz` | `ok` while the process is up. |
-| `GET /api/v1/health` | `{"data":{"status":"ok","version":"0.2.3","db":"sqlite"}}`, or `503 DB_UNAVAILABLE` when the database is unreachable. |
+| `GET /api/v1/health` | `{"data":{"status":"ok","version":"0.3.0","db":"sqlite"}}`, or `503 DB_UNAVAILABLE` when the database is unreachable. |
 
 ## Backup, restore, and export
 
@@ -319,8 +319,9 @@ The health response shows the running version. To go back to the older version, 
 ## Public demo
 
 Give the demo its own database and storage directory. Each time the server starts with
-`PARAPH__DEMO__ENABLED=true`, it seeds River Street dispatch in an empty database or resets
+`PARAPH__DEMO__ENABLED=true`, it seeds Fernway in an empty database or resets
 a database previously marked by the demo seeder. Startup refuses other populated databases.
+A second space, Paraph docs, holds these guides. Guests can comment and suggest changes there.
 Visitors choose **Enter demo** to join as editors. Anyone can read and change the shared
 documents. Uploads, external delivery, sharing links, tokens and management
 actions are disabled.

@@ -109,6 +109,7 @@ pub struct HealthResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct WsConnectQuery {
+    schema: Option<String>,
     pub name: Option<String>,
     pub role: Option<String>,
     pub color: Option<u8>,
@@ -209,8 +210,8 @@ pub async fn serve_with_lock(
     })
     .into_future();
     tokio::pin!(server);
-    let result = tokio::select! {
-        result = &mut server => result,
+    let (result, saved) = tokio::select! {
+        result = &mut server => (result, hub.shutdown_all().await),
         () = signal => {
             hub.ws_lifetime.send_replace(true);
             let _ = stop.send(());
@@ -219,16 +220,16 @@ pub async fn serve_with_lock(
                 hub.ws_lifetime.closed().await;
                 result
             };
-            let (_, result) = tokio::join!(hub.shutdown_all(), tokio::time::timeout(Duration::from_secs(10), drain));
-            result.unwrap_or_else(|_| {
+            let (saved, result) = tokio::join!(hub.shutdown_all(), tokio::time::timeout(Duration::from_secs(10), drain));
+            (result.unwrap_or_else(|_| {
                 tracing::warn!("timed out draining server connections");
                 Ok(())
-            })
+            }), saved)
         }
     };
-    hub.shutdown_all().await;
     // Hold the lock until git-sync can write without racing live rooms.
     serve_lock.release().await;
+    saved?;
     result.map_err(ServerError::Serve)
 }
 
@@ -689,6 +690,7 @@ fn demo_allowed(req: &Request) -> bool {
                 | "docs"
                 | "docs/{id}/restore"
                 | "docs/{id}/import-markdown"
+                | "docs/{id}/suggestions/resolve"
                 | "docs/{id}/review-request"
                 | "docs/{id}/approvals"
                 | "docs/{id}/comments"
@@ -1125,6 +1127,7 @@ async fn create_doc_handler(
         Ok(s) => s,
         Err(e) => return server_error_to_response(e),
     };
+    let warnings = snapshot.warnings.clone();
     match state.store.create_doc_with_snapshot(input, snapshot).await {
         Ok(mut doc) => {
             if doc.team_id.is_some() {
@@ -1155,7 +1158,11 @@ async fn create_doc_handler(
                 metadata,
             )
             .await;
-            (StatusCode::CREATED, Json(ApiEnvelope { data: doc })).into_response()
+            (
+                StatusCode::CREATED,
+                Json(json!({"data":doc, "warnings": warnings})),
+            )
+                .into_response()
         }
         Err(err) => server_error_to_response(err),
     }
@@ -1256,8 +1263,13 @@ async fn update_doc_handler(
         Ok((mut doc, transition)) => {
             doc.effective_role = Some(access.role);
             if body.trashed == Some(true) {
-                state.room_hub.notify_doc_trashed(id).await;
+                if let Err(err) = state.room_hub.notify_doc_trashed(id).await {
+                    return server_error_to_response(err);
+                }
             } else {
+                if body.trashed == Some(false) {
+                    state.room_hub.notify_doc_restored(id).await;
+                }
                 state
                     .room_hub
                     .broadcast_doc_event(id, DocEvent::Updated(&doc))
@@ -1316,7 +1328,9 @@ async fn trash_doc_handler(
     match state.store.trash_doc(id).await {
         Ok(mut doc) => {
             doc.effective_role = Some(access.role);
-            state.room_hub.notify_doc_trashed(doc.id).await;
+            if let Err(err) = state.room_hub.notify_doc_trashed(doc.id).await {
+                return server_error_to_response(err);
+            }
             record_trash_audit(&state, &ctx, &access, &doc, true).await;
             (StatusCode::OK, Json(ApiEnvelope { data: doc })).into_response()
         }
@@ -1346,6 +1360,7 @@ async fn restore_doc_handler(
 
     match state.store.restore_doc(id).await {
         Ok(mut doc) => {
+            state.room_hub.notify_doc_restored(id).await;
             doc.effective_role = Some(access.role);
             state
                 .room_hub
@@ -1521,6 +1536,36 @@ async fn doc_ws_handler(
     let max_frame = max_msg.min(256 * 1024);
     let room_hub = state.room_hub.clone();
     let canonical_doc_id = doc.id;
+    // Check before joining even an empty room. A peer can add new nodes at any time.
+    if query.schema.as_deref() != Some("2") {
+        // Older tabs only enter recovery on a binary auth error. Never register this socket.
+        return ws.on_upgrade(move |mut socket| async move {
+            let status = crate::rooms::protocol::AuthStatusPayload {
+                ephemeral_key: String::new(),
+                actor_key: identity.actor_key,
+                display_name: identity.display_name,
+                color_index: identity.color_index,
+                role: Role::View,
+                can_edit: false,
+                can_suggest: false,
+                can_comment: false,
+                snapshot_epoch: 0,
+                restore_epoch: doc.restore_epoch as u64,
+                error_code: Some("ERR_EPOCH_STALE".into()),
+                reason: Some("Copy your edits and reload Paraph.".into()),
+                baseline_markdown: None,
+            };
+            if let Ok(frame) = crate::rooms::protocol::encode_auth_status(&status) {
+                let _ = socket.send(Message::Binary(frame.into())).await;
+            }
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4403,
+                    reason: "Reload Paraph".into(),
+                })))
+                .await;
+        });
+    }
     let initial_sync = query.sync.as_deref().and_then(InitialSync::from_query);
 
     // Upgraded sockets outlive the HTTP connection. Track them until Close is written.

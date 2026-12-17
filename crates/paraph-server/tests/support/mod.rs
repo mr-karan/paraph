@@ -401,7 +401,7 @@ impl RawWsClient {
             .map(|o| format!("Origin: {o}\r\n"))
             .unwrap_or_default();
         let req = format!(
-            "GET {path} HTTP/1.1\r\n\
+            "GET {path}?schema=2 HTTP/1.1\r\n\
              Host: {addr}\r\n\
              {bearer}{origin_line}\
              {cookie_line}\

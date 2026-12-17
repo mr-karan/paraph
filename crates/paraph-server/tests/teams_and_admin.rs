@@ -345,7 +345,7 @@ async fn exercise(url: &str, restore: &str) {
     assert!(api!("GET", format!("{docs}/{doc}"), &admin, 200)["teamId"].is_null());
     let (mut peer, _, _) = handshake_ws_auth(addr, doc, &admin).await;
     peer.send_close().await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     task.abort();
 }
 async fn round_trip(source: &str, target: &str, doc: &str, team: &str, user: Uuid) {
@@ -411,6 +411,6 @@ async fn dev_open_access_resolves_admin_requests_to_workspace_owner() {
     for path in ["/api/v1/admin/overview", "/api/v1/admin/audit-logs"] {
         request(addr, "GET", path, &CookieJar::default(), None, 200).await;
     }
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
 }

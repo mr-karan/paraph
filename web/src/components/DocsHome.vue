@@ -2,7 +2,7 @@
 import { isNativeMobile } from "../mobile/native";
 import { formatRelativeTime, initialsFor, slotClass } from "../utils/presentation";
 import {
-  Check, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus,
+  ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus,
   FileText,
   LogOut,
   Moon,
@@ -21,9 +21,9 @@ import {
   PopoverContent,
   PopoverPortal,
   PopoverRoot,
-  PopoverTrigger,
+  PopoverAnchor,
 } from "reka-ui";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   ApiClientError,
@@ -42,8 +42,10 @@ import { useAuthStore } from "../stores/auth";
 import { usePaletteStore } from "../stores/palette";
 import { useDocSessionStore } from "../stores/session";
 import { useTeamsStore } from "../stores/teams";
+import { useSuggestionsStore } from "../stores/suggestions";
 import CommandPaletteTrigger from "./CommandPaletteTrigger.vue";
 import FolderDialog, { type FolderAction } from "./FolderDialog.vue";
+import ListActions, { type ListAction } from "./ListActions.vue";
 import NotificationsBell from "./NotificationsBell.vue";
 
 const router = useRouter();
@@ -51,18 +53,44 @@ const auth = useAuthStore();
 const session = useDocSessionStore();
 const palette = usePaletteStore();
 const teams = useTeamsStore();
-type Space = { kind: "all" | "personal" } | { kind: "team"; teamId: string };
-const space = ref<Space>({ kind: "all" });
-const activeTeamId = computed(() => space.value.kind === "team" ? space.value.teamId : undefined);
+const space = ref("all");
+const inTrash = computed(() => space.value === "trash");
+const activeTeamId = computed(() => teams.mine.find(team => team.id === space.value)?.id);
+const tabs = computed(() => [
+  { id: "all", name: "All" },
+  { id: "personal", name: "Personal" },
+  ...teams.mine,
+  { id: "trash", name: "Trash" },
+]);
 
-function selectSpace(next: Space) {
-  if (searchDebounceTimer !== null) {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
+function selectSpace(id: string) {
+  if (space.value === id) return;
+  space.value = id;
+  if (inTrash.value) {
+    statusFilter.value = "all";
+    selectedTag.value = "";
   }
-  space.value = next;
   void loadDocs();
 }
+
+function navigateTabs(event: KeyboardEvent) {
+  const buttons = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]');
+  const index = [...buttons].indexOf(event.target as HTMLButtonElement);
+  const last = buttons.length - 1;
+  const next = { ArrowLeft: index ? index - 1 : last, ArrowRight: index === last ? 0 : index + 1,
+    Home: 0, End: last }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  buttons[next]?.focus();
+  buttons[next]?.click();
+}
+
+const menuQuery = matchMedia("(max-width: 600px), (pointer: coarse)");
+const compactActions = ref(menuQuery.matches);
+function updateActions() {
+  compactActions.value = menuQuery.matches;
+}
+
 const signingOut = ref<boolean>(false);
 
 const PAGE_SIZE = 50;
@@ -89,6 +117,7 @@ const renameInputRef = ref<HTMLInputElement | null>(null);
 let renameCancelled = false;
 let renameSaving = false;
 
+let actionTrigger: HTMLElement | null = null;
 const openTagPopoverDocId = ref<string | null>(null);
 const newTagDraft = ref<string>("");
 const tagSaving = ref<boolean>(false);
@@ -121,53 +150,95 @@ function canManageDoc(doc: DocRecord): boolean {
 }
 
 const folders = ref<Folder[]>([]);
-const folderActions = [{ kind: "Rename folder", icon: Pencil }, { kind: "Move folder", icon: FolderInput }, { kind: "Delete folder", icon: Trash2 }] as const;
-const collapsed = ref(new Set<string>());
+const collapsedFolders = ref(new Set<string>());
+const collapsedResults = ref(new Set<string>());
+watch([searchInput, statusFilter, selectedTag], () => collapsedResults.value.clear());
 const folderError = ref("");
 const folderAction = ref<FolderAction | null>(null);
-type Row = { kind: "space"; name: string; key: string } |
-  { kind: "folder"; folder: Folder; depth: number; key: string } |
-  { kind: "doc"; doc: DocRecord; depth: number; key: string };
 
-const rows = computed(() => {
-  const result: Row[] = [];
-  const visible = folders.value.filter(f => space.value.kind === "all" || f.teamId === (activeTeamId.value ?? null));
-  const visibleIds = new Set(visible.map(f => f.id));
+function folderActions(folder: Folder): ListAction[] {
+  return [
+    { label: "New subfolder", icon: FolderPlus, run: () => {
+      folderAction.value = { kind: "New folder", parentId: folder.id, teamId: folder.teamId };
+    } },
+    { label: "Rename folder", icon: Pencil, run: () => { folderAction.value = { kind: "Rename folder", folder }; } },
+    { label: "Move folder", icon: FolderInput, run: () => { folderAction.value = { kind: "Move folder", folder }; } },
+    { label: "Delete folder", icon: Trash2, danger: true, run: () => { folderAction.value = { kind: "Delete folder", folder }; } },
+  ];
+}
+
+function documentActions(doc: DocRecord): ListAction[] {
+  const actions: ListAction[] = [];
+  if (canFile(doc)) actions.push({
+    label: "Move to folder", icon: FolderInput, run: () => {
+      folderAction.value = { kind: "Move to folder", docId: doc.id, folderId: doc.folderId, teamId: doc.teamId, ownerId: doc.ownerId };
+    },
+  });
+  actions.push(
+    { label: "Rename document", icon: Pencil, testId: "btn-doc-rename", run: () => startRename(doc) },
+    { label: "Edit tags", icon: Tag, testId: "btn-doc-tags", run: () => handleTagPopoverOpen(doc, true) },
+  );
+  if (canManageDoc(doc)) actions.push({
+    label: "Move to trash", icon: Trash2, testId: "btn-doc-trash", danger: true, run: () => handleTrashDoc(doc),
+  });
+  return actions;
+}
+
+type Row =
+  | { kind: "folder"; folder: Folder; depth: number; count: number }
+  | { kind: "doc"; doc: DocRecord; depth: number };
+
+const filtering = computed(() => Boolean(searchInput.value.trim() || selectedTag.value || statusFilter.value !== "all"));
+// Reveal matches without disturbing the user's collapsed folders when filters clear.
+const collapsed = computed(() => filtering.value ? collapsedResults.value : collapsedFolders.value);
+const groups = computed(() => {
+  const visible = folders.value.filter(f => !inTrash.value &&
+    (space.value === "all" || f.teamId === (activeTeamId.value ?? null)));
+  const byId = new Map(visible.map(folder => [folder.id, folder]));
   const children = new Map<string, Folder[]>();
   const filed = new Map<string, DocRecord[]>();
+  const counts = new Map<string, number>();
   for (const folder of visible) {
-    if (!folder.parentId) continue;
+    if (!folder.parentId || !byId.has(folder.parentId)) continue;
     const siblings = children.get(folder.parentId) ?? [];
     siblings.push(folder);
     children.set(folder.parentId, siblings);
   }
   for (const doc of docs.value) {
-    if (!doc.folderId) continue;
-    const siblings = filed.get(doc.folderId) ?? [];
+    let folder = doc.folderId && byId.get(doc.folderId);
+    if (!folder) continue;
+    const siblings = filed.get(folder.id) ?? [];
     siblings.push(doc);
-    filed.set(doc.folderId, siblings);
-  }
-  function documents(list: DocRecord[], depth: number) {
-    for (const doc of list) result.push({ kind: "doc", doc, depth, key: doc.id });
-  }
-  function branch(folder: Folder, depth: number) {
-    result.push({ kind: "folder", key: folder.id, folder, depth });
-    if (collapsed.value.has(folder.id)) return;
-    for (const sub of children.get(folder.id) ?? []) branch(sub, depth + 1);
-    documents(filed.get(folder.id) ?? [], depth + 1);
-  }
-  if (!visible.length || statusFilter.value !== "all" || selectedTag.value || searchInput.value.trim()) documents(docs.value, 0);
-  else {
-    const scopes = new Set([...visible.map(f => f.teamId), ...docs.value.map(doc => doc.teamId)]);
-    for (const teamId of scopes) {
-      if (space.value.kind === "all") result.push({ kind: "space", key: "space-" + teamId,
-        name: teamId ? teams.mine.find(t => t.id === teamId)?.name ?? docs.value.find(d => d.teamId === teamId)?.teamName ?? "Team" : "Personal" });
-      for (const folder of visible.filter(f => f.teamId === teamId && !f.parentId)) branch(folder, 0);
-      documents(docs.value.filter(d => d.teamId === teamId && (!d.folderId || !visibleIds.has(d.folderId))), 0);
+    filed.set(folder.id, siblings);
+    while (folder) {
+      counts.set(folder.id, (counts.get(folder.id) ?? 0) + 1);
+      folder = folder.parentId && byId.get(folder.parentId);
     }
   }
-  return result;
+
+  const scopes = new Set([...visible.map(f => f.teamId), ...docs.value.map(d => d.teamId)]);
+  return [...scopes].map(teamId => {
+    const rows: Row[] = [];
+    const name = teamId ? teams.mine.find(t => t.id === teamId)?.name ??
+      docs.value.find(d => d.teamId === teamId)?.teamName ?? "Team" : "Personal";
+    function branch(folder: Folder, depth: number) {
+      const count = counts.get(folder.id) ?? 0;
+      if (filtering.value && !count) return;
+      rows.push({ kind: "folder", folder, depth, count });
+      if (collapsed.value.has(folder.id)) return;
+      for (const doc of filed.get(folder.id) ?? []) rows.push({ kind: "doc", doc, depth: depth + 1 });
+      for (const child of children.get(folder.id) ?? []) branch(child, depth + 1);
+    }
+    for (const doc of docs.value) {
+      if (doc.teamId === teamId && (!doc.folderId || !byId.has(doc.folderId))) rows.push({ kind: "doc", doc, depth: 0 });
+    }
+    for (const folder of visible) {
+      if (folder.teamId === teamId && (!folder.parentId || !byId.has(folder.parentId))) branch(folder, 0);
+    }
+    return { teamId, name, rows };
+  }).filter(group => group.rows.length);
 });
+
 function toggleFolder(id: string) {
   if (!collapsed.value.delete(id)) collapsed.value.add(id);
 }
@@ -181,17 +252,19 @@ async function folderSaved() {
   await Promise.all([refreshFolders(), loadDocs()]);
 }
 
-const STATUS_TABS: ReadonlyArray<{
-  value: DocStatusFilter;
-  label: string;
-  testId: string;
-}> = [
-  { value: "all", label: "All", testId: "filter-status-all" },
-  { value: "draft", label: "Draft", testId: "filter-status-draft" },
-  { value: "in_review", label: "In review", testId: "filter-status-in_review" },
-  { value: "approved", label: "Approved", testId: "filter-status-approved" },
-  { value: "trash", label: "Trash", testId: "filter-status-trash" },
-];
+const statuses = {
+  all: "Any status",
+  draft: "Draft",
+  in_review: "In review",
+  approved: "Approved",
+  approved_outdated: "Approval outdated",
+  changes_requested: "Changes requested",
+} satisfies Record<Exclude<DocStatusFilter, "trash">, string>;
+
+function reviewLabel(status: string) {
+  if (status === "all" || status === "draft" || !Object.hasOwn(statuses, status)) return "";
+  return statuses[status as keyof typeof statuses];
+}
 
 const dbBackendLabel = computed(() => {
   if (!health.value) {
@@ -204,13 +277,7 @@ const countLabel = computed(() =>
   total.value === 1 ? "1 document" : `${total.value} documents`,
 );
 
-const hasActiveFilters = computed(
-  () =>
-    searchInput.value.trim().length > 0 ||
-    selectedTag.value.length > 0 ||
-    statusFilter.value !== "all" ||
-    space.value.kind !== "all",
-);
+const hasActiveFilters = computed(() => filtering.value || space.value !== "all");
 
 const showSignedInAccount = computed(
   () => !auth.devOpenAccess && auth.authenticated && auth.user !== null,
@@ -250,20 +317,28 @@ async function loadHealth(): Promise<void> {
   }
 }
 
+function fetchPage(offset: number) {
+  return listDocs({
+    q: searchInput.value.trim() || undefined,
+    status: inTrash.value ? "trash" : statusFilter.value,
+    teamId: activeTeamId.value,
+    scope: activeTeamId.value ? undefined : space.value === "personal" ? "personal" : "all",
+    tag: selectedTag.value || undefined,
+    limit: PAGE_SIZE,
+    offset,
+  });
+}
+
 async function loadDocs(initialPage?: DocListPage): Promise<void> {
+  if (searchDebounceTimer !== null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
   const seq = ++fetchSequence;
   loading.value = true;
   loadingMore.value = false;
   try {
-    const page = initialPage ?? await listDocs({
-      q: searchInput.value.trim() || undefined,
-      status: statusFilter.value,
-      teamId: activeTeamId.value,
-      scope: space.value.kind === "team" ? undefined : space.value.kind,
-      tag: selectedTag.value || undefined,
-      limit: PAGE_SIZE,
-      offset: 0,
-    });
+    const page = initialPage ?? await fetchPage(0);
     if (seq !== fetchSequence) {
       return;
     }
@@ -295,15 +370,7 @@ async function loadMoreDocs(): Promise<void> {
   const seq = fetchSequence;
   loadingMore.value = true;
   try {
-    const page = await listDocs({
-      q: searchInput.value.trim() || undefined,
-      status: statusFilter.value,
-      teamId: activeTeamId.value,
-      scope: space.value.kind === "team" ? undefined : space.value.kind,
-      tag: selectedTag.value || undefined,
-      limit: PAGE_SIZE,
-      offset: docs.value.length,
-    });
+    const page = await fetchPage(docs.value.length);
     if (seq !== fetchSequence) {
       return;
     }
@@ -340,15 +407,7 @@ function scheduleSearchFetch(): void {
   }, 180);
 }
 
-function handleSearchInput(): void {
-  scheduleSearchFetch();
-}
-
 function clearSearch(): void {
-  if (searchDebounceTimer !== null) {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
   searchInput.value = "";
   void loadDocs();
 }
@@ -360,36 +419,8 @@ function handleSearchEscape(): void {
   searchInputRef.value?.blur();
 }
 
-function selectStatus(next: DocStatusFilter): void {
-  if (statusFilter.value === next) {
-    return;
-  }
-  if (searchDebounceTimer !== null) {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
-  statusFilter.value = next;
-  if (next === "trash") {
-    selectedTag.value = "";
-  }
-  void loadDocs();
-}
-
-function selectTag(tag: string): void {
-  if (searchDebounceTimer !== null) {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
-  selectedTag.value = selectedTag.value === tag ? "" : tag;
-  void loadDocs();
-}
-
 function clearAllFilters(): void {
-  space.value = { kind: "all" };
-  if (searchDebounceTimer !== null) {
-    clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
+  space.value = "all";
   searchInput.value = "";
   selectedTag.value = "";
   statusFilter.value = "all";
@@ -437,8 +468,9 @@ async function handleImportDoc(event: Event): Promise<void> {
     const title = Array.from(heading || filename || "Untitled").slice(0, 200).join("");
     if (!isMounted) return;
     const created = await createDoc({ title, teamId });
+    let warnings: string[];
     try {
-      await importMarkdownRevision(created.id, markdown, "edit");
+      ({ warnings } = await importMarkdownRevision(created.id, markdown, "edit"));
     } catch (error) {
       let message = `Could not import "${file.name}". ${formatError(error)}`;
       try {
@@ -449,7 +481,10 @@ async function handleImportDoc(event: Event): Promise<void> {
       }
       throw new Error(message);
     }
-    if (isMounted) await router.push({ name: "document", params: { slug: created.slug }, state: { focusEditor: true } });
+    if (isMounted) {
+      await router.push({ name: "document", params: { slug: created.slug }, state: { focusEditor: true } });
+      if (warnings.length) useSuggestionsStore().notify(warnings.join(" "));
+    }
   } catch (error) {
     if (isMounted) errorMessage.value = formatError(error);
   } finally {
@@ -478,6 +513,7 @@ async function startRename(doc: DocRecord): Promise<void> {
     return;
   }
   openTagPopoverDocId.value = null;
+  actionTrigger = document.activeElement as HTMLElement;
   renamingDocId.value = doc.id;
   renameDraft.value = doc.title;
   renameCancelled = false;
@@ -492,6 +528,7 @@ async function startRename(doc: DocRecord): Promise<void> {
 
 function cancelRename(): void {
   renameCancelled = true;
+  actionTrigger?.focus();
   renamingDocId.value = null;
   renameDraft.value = "";
 }
@@ -502,6 +539,7 @@ async function commitRename(doc: DocRecord): Promise<void> {
   }
   const trimmed = renameDraft.value.trim();
   renamingDocId.value = null;
+  if (document.activeElement === renameInputRef.value) actionTrigger?.focus();
   if (trimmed.length === 0 || trimmed === doc.title) {
     return;
   }
@@ -532,6 +570,7 @@ function handleTagPopoverOpen(doc: DocRecord, open: boolean): void {
       return;
     }
     renamingDocId.value = null;
+    actionTrigger = document.activeElement as HTMLElement;
     openTagPopoverDocId.value = doc.id;
     newTagDraft.value = "";
   } else if (openTagPopoverDocId.value === doc.id) {
@@ -643,59 +682,6 @@ async function handleRestoreDoc(doc: DocRecord): Promise<void> {
   }
 }
 
-function statusBadgeMeta(doc: DocRecord): {
-  label: string;
-  cssClass: string;
-  showDot: boolean;
-  showCheck: boolean;
-} {
-  if (doc.trashedAt !== null) {
-    return {
-      label: "Trashed",
-      cssClass: "badge badge-danger",
-      showDot: false,
-      showCheck: false,
-    };
-  }
-  switch (doc.reviewStatus) {
-    case "in_review":
-      return {
-        label: "In review",
-        cssClass: "badge badge-warn",
-        showDot: true,
-        showCheck: false,
-      };
-    case "approved":
-      return {
-        label: "Approved",
-        cssClass: "badge badge-ok",
-        showDot: false,
-        showCheck: true,
-      };
-    case "approved_outdated":
-      return {
-        label: "Outdated",
-        cssClass: "badge badge-warn",
-        showDot: true,
-        showCheck: false,
-      };
-    case "changes_requested":
-      return {
-        label: "Changes requested",
-        cssClass: "badge badge-danger",
-        showDot: false,
-        showCheck: false,
-      };
-    default:
-      return {
-        label: "Draft",
-        cssClass: "badge",
-        showDot: false,
-        showCheck: false,
-      };
-  }
-}
-
 function handleGlobalKeydown(event: KeyboardEvent): void {
   if (
     event.key !== "/" ||
@@ -709,6 +695,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
   if (
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
     (target instanceof HTMLElement && target.isContentEditable)
   ) {
     return;
@@ -720,6 +707,7 @@ function handleGlobalKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   document.title = "Documents · Paraph";
   session.setTheme(session.theme);
+  menuQuery.addEventListener("change", updateActions);
   window.addEventListener("keydown", handleGlobalKeydown);
   const canList = auth.authenticated || auth.devOpenAccess;
   const initial = takeEmbeddedHomeData(auth.user?.id);
@@ -739,6 +727,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   isMounted = false;
   unregisterPalette();
+  menuQuery.removeEventListener("change", updateActions);
   window.removeEventListener("keydown", handleGlobalKeydown);
   if (searchDebounceTimer !== null) {
     clearTimeout(searchDebounceTimer);
@@ -854,391 +843,255 @@ onBeforeUnmount(() => {
             <RouterLink v-if="isNativeMobile()" to="/connect" class="btn btn-ghost native-switch">
               Switch server
             </RouterLink>
-            <div class="home-count tabular" data-testid="docs-count">
-              {{ countLabel }}
-            </div>
           </div>
-
-          <div class="seg-group home-status-group" role="group" aria-label="Status filter">
-            <button
-              v-for="tab in STATUS_TABS"
-              :key="tab.value"
-              type="button"
-              :class="['seg-btn', statusFilter === tab.value ? 'active' : '']"
-              :data-testid="tab.testId"
-              @click="selectStatus(tab.value)"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
+          <button v-if="(auth.authenticated || auth.devOpenAccess) && !inTrash" class="btn new-folder"
+            @click="folderAction = { kind: 'New folder', parentId: null, teamId: activeTeamId ?? null }">
+            <FolderPlus :size="15" />New folder
+          </button>
         </div>
 
-        <div class="team-spaces">
-          <span class="team-spaces-label" id="team-spaces-label">Team spaces</span>
-          <div class="team-spaces-pills" role="group" aria-labelledby="team-spaces-label">
-            <button type="button" class="tag-chip" :class="{ active: space.kind === 'all' }"
-              :aria-pressed="space.kind === 'all'" @click="selectSpace({ kind: 'all' })">All</button>
-            <button type="button" class="tag-chip" :class="{ active: space.kind === 'personal' }"
-              :aria-pressed="space.kind === 'personal'" @click="selectSpace({ kind: 'personal' })">Personal</button>
-            <button v-for="team in teams.mine" :key="team.id" type="button" class="tag-chip team-chip"
-              :class="{ active: activeTeamId === team.id }" :aria-pressed="activeTeamId === team.id"
-              @click="selectSpace({ kind: 'team', teamId: team.id })">
-              <span :class="['team-dot', slotClass(team.colorIndex)]" aria-hidden="true" />{{ team.name }}
-            </button>
-          </div>
+        <div class="space-tabs" role="tablist" aria-label="Spaces" @keydown="navigateTabs">
+          <button v-for="tab in tabs" :id="`space-${tab.id}`" :key="tab.id"
+            type="button" role="tab" aria-controls="documents-panel"
+            :aria-selected="space === tab.id" :tabindex="space === tab.id ? 0 : -1"
+            :data-testid="tab.id === 'trash' ? 'filter-status-trash' : undefined"
+            :title="tab.name" @click="selectSpace(tab.id)">
+            {{ tab.name }}
+          </button>
         </div>
         <p v-if="teamSpacesError" class="comment-error" role="alert">{{ teamSpacesError }}</p>
 
-        <div class="search-filter-bar">
-          <div class="search-box">
-            <Search :size="15" class="search-icon" />
-            <input
-              ref="searchInputRef"
-              v-model="searchInput"
-              type="text"
-              placeholder="Search titles or document prose..."
-              aria-label="Search documents"
-              data-testid="docs-search-input"
-              @input="handleSearchInput"
-              @keydown.escape.prevent="handleSearchEscape"
-            />
+        <div id="documents-panel" role="tabpanel" :aria-labelledby="`space-${space}`" :aria-busy="loading">
+          <div class="search-filter-bar">
+            <div class="search-box">
+              <Search :size="15" class="search-icon" />
+              <input
+                ref="searchInputRef"
+                v-model="searchInput"
+                type="text"
+                placeholder="Search documents"
+                aria-label="Search documents"
+                data-testid="docs-search-input"
+                @input="scheduleSearchFetch"
+                @keydown.escape.prevent="handleSearchEscape"
+              />
+              <button
+                v-if="searchInput.length > 0"
+                type="button"
+                class="search-clear-btn"
+                aria-label="Clear search"
+                data-testid="btn-clear-search"
+                @click="clearSearch"
+              >
+                <X :size="13" />
+              </button>
+              <span v-else class="kbd">/</span>
+            </div>
+            <select v-if="!inTrash" v-model="statusFilter" aria-label="Status" @change="loadDocs()">
+              <option v-for="(label, value) in statuses" :key="value" :value="value"
+                :data-testid="`filter-status-${value}`">{{ label }}</option>
+            </select>
+            <select v-model="selectedTag" aria-label="Tag" @change="loadDocs()">
+              <option value="" data-testid="tag-chip-all">Any tag</option>
+              <option v-for="tag in availableTags" :key="tag" :value="tag" :data-testid="`tag-chip-${tag}`">#{{ tag }}</option>
+            </select>
+          </div>
+          <span class="sr-only" role="status" data-testid="docs-count">{{ loading ? "Loading…" : countLabel }}</span>
+
+          <div
+            v-if="errorMessage"
+            class="docs-error-banner"
+            role="alert"
+            data-testid="docs-error-banner"
+          >
+            <span>{{ errorMessage }}</span>
             <button
-              v-if="searchInput.length > 0"
               type="button"
-              class="search-clear-btn"
-              aria-label="Clear search"
-              data-testid="btn-clear-search"
-              @click="clearSearch"
+              class="row-action-btn"
+              aria-label="Dismiss error"
+              @click="errorMessage = null"
             >
-              <X :size="13" />
+              <X :size="14" />
             </button>
-            <span v-else class="kbd">/</span>
-          </div>
-        </div>
-
-        <div class="tag-bar" role="group" aria-label="Filter by tag">
-          <button
-            type="button"
-            :class="['tag-chip', selectedTag === '' ? 'active' : '']"
-            data-testid="tag-chip-all"
-            @click="selectTag('')"
-          >
-            All tags
-          </button>
-          <button
-            v-for="tag in availableTags"
-            :key="tag"
-            type="button"
-            :class="['tag-chip', selectedTag === tag ? 'active' : '']"
-            :data-testid="`tag-chip-${tag}`"
-            @click="selectTag(tag)"
-          >
-            #{{ tag }}
-          </button>
-        </div>
-
-        <div
-          v-if="errorMessage"
-          class="docs-error-banner"
-          role="alert"
-          data-testid="docs-error-banner"
-        >
-          <span>{{ errorMessage }}</span>
-          <button
-            type="button"
-            class="row-action-btn"
-            aria-label="Dismiss error"
-            @click="errorMessage = null"
-          >
-            <X :size="14" />
-          </button>
-        </div>
-
-        <p v-if="folderError" role="alert" class="comment-error">{{ folderError }}</p>
-        <button v-if="(auth.authenticated || auth.devOpenAccess) && statusFilter !== 'trash'" class="btn new-folder"
-          @click="folderAction = { kind: 'New folder', parentId: null, teamId: activeTeamId ?? null }"><FolderPlus :size="15" />New folder</button>
-        <FolderDialog v-if="folderAction" :action="folderAction" @close="folderAction = null" @saved="folderSaved" />
-        <div v-if="rows.length" class="doc-list" data-testid="docs-list">
-          <div class="doc-row doc-row-head" aria-hidden="true">
-            <span>Document</span>
-            <span>Tags</span>
-            <span>Owner</span>
-            <span>Status</span>
-            <span class="doc-col-right">Updated</span>
-            <span class="sr-only">Actions</span>
           </div>
 
-          <template v-for="row in rows" :key="row.key">
-          <div v-if="row.kind === 'space'" class="folder-space">{{ row.name }}</div>
-          <div v-else-if="row.kind === 'folder'" class="folder-row" :style="{ '--depth': row.depth }">
-            <button class="folder-toggle" :aria-expanded="!collapsed.has(row.folder.id)" @click="toggleFolder(row.folder.id)">
-              <ChevronRight :size="14" /><FolderIcon :size="15" />{{ row.folder.name }}
-            </button>
-            <button class="row-action-btn" aria-label="New subfolder" title="New subfolder" @click="folderAction = { kind: 'New folder', parentId: row.folder.id, teamId: row.folder.teamId }"><FolderPlus :size="14" /></button>
-            <button v-for="item in folderActions" :key="item.kind" class="row-action-btn" :aria-label="item.kind" :title="item.kind"
-              @click="folderAction = { kind: item.kind, folder: row.folder }"><component :is="item.icon" :size="14" /></button>
-          </div>
-          <div v-else
-            :style="{ '--depth': row.depth }"
-            :class="['doc-row', row.doc.trashedAt !== null ? 'doc-row-trashed' : '']"
-            data-testid="doc-row"
-            :data-doc-slug="row.doc.slug"
-            :data-doc-id="row.doc.id"
-            :tabindex="row.doc.trashedAt === null ? 0 : undefined"
-            @click="handleRowClick(row.doc)"
-            @keydown.enter.self="handleRowClick(row.doc)"
-          >
-            <div :class="['doc-col-main', { 'folder-doc': row.depth > 0 }]">
-              <div class="doc-main-copy">
-                <div v-if="renamingDocId === row.doc.id" @click.stop>
-                  <input
-                    :ref="setRenameInputEl"
-                    v-model="renameDraft"
-                    type="text"
-                    class="doc-rename-input"
-                    data-testid="doc-rename-input"
-                    maxlength="200"
-                    aria-label="Rename document"
-                    @keydown.enter.prevent="commitRename(row.doc)"
-                    @keydown.escape.prevent="cancelRename"
-                    @blur="commitRename(row.doc)"
-                  />
+          <p v-if="folderError" role="alert" class="comment-error">{{ folderError }}</p>
+          <FolderDialog v-if="folderAction" :action="folderAction" @close="folderAction = null" @saved="folderSaved" />
+          <div v-if="groups.length" class="doc-list" data-testid="docs-list">
+            <section v-for="group in groups" :key="group.teamId ?? 'personal'">
+              <h2 v-if="space === 'all'" class="folder-space">{{ group.name }}</h2>
+              <template v-for="row in group.rows" :key="row.kind === 'folder' ? row.folder.id : row.doc.id">
+                <div v-if="row.kind === 'folder'" class="folder-row" :style="{ '--depth': row.depth }">
+                  <button class="folder-toggle" :aria-expanded="!collapsed.has(row.folder.id)" @click="toggleFolder(row.folder.id)">
+                    <ChevronRight :size="15" /><FolderIcon :size="15" />
+                    <span class="folder-name" :title="row.folder.name">{{ row.folder.name }}</span>
+                    <span class="folder-count tabular" :title="docs.length < total ? 'Documents loaded so far' : undefined">
+                      {{ row.count }}{{ docs.length < total ? '+' : '' }}
+                    </span>
+                  </button>
+                  <ListActions :actions="folderActions(row.folder)" :compact="compactActions" :label="`Actions for ${row.folder.name}`" />
                 </div>
-                <div v-else class="doc-row-title">{{ row.doc.title }}</div>
-                <span v-if="row.doc.teamName" class="badge doc-team-badge">{{ row.doc.teamName }}</span>
-                <div v-if="row.doc.excerpt" class="doc-row-sub">{{ row.doc.excerpt }}</div>
-              </div>
-            </div>
-
-            <div class="doc-col-tags">
-              <span
-                v-for="tag in row.doc.tags"
-                :key="tag"
-                class="doc-meta-tag"
-              >
-                #{{ tag }}
-              </span>
-            </div>
-
-            <div class="doc-col-people presence-cluster">
-              <span
-                :class="['avatar', 'doc-owner-avatar', slotClass(row.doc.ownerColorIndex)]"
-                :title="row.doc.ownerName"
-                :aria-label="`Owner: ${row.doc.ownerName}`"
-                data-testid="doc-owner-avatar"
-              >
-                {{ initialsFor(row.doc.ownerName) }}
-              </span>
-            </div>
-
-            <div class="doc-col-status">
-              <span :class="statusBadgeMeta(row.doc).cssClass">
-                <span v-if="statusBadgeMeta(row.doc).showDot" class="badge-dot" />
-                <Check
-                  v-else-if="statusBadgeMeta(row.doc).showCheck"
-                  :size="11"
-                />
-                {{ statusBadgeMeta(row.doc).label }}
-              </span>
-              <span
-                v-if="row.doc.openSuggestionsCount > 0 && row.doc.trashedAt === null"
-                class="doc-sug-count tabular"
-              >
-                {{
-                  row.doc.openSuggestionsCount === 1
-                    ? "1 suggestion"
-                    : `${row.doc.openSuggestionsCount} suggestions`
-                }}
-              </span>
-            </div>
-
-            <div class="doc-col-edited tabular">
-              {{ formatRelativeTime(row.doc.updatedAt) }}
-            </div>
-
-            <div class="doc-col-actions" @click.stop>
-              <template v-if="row.doc.trashedAt === null">
-                <button v-if="canFile(row.doc)"
-                  class="row-action-btn" title="Move to folder" aria-label="Move to folder"
-                  @click="folderAction = { kind: 'Move to folder', docId: row.doc.id, folderId: row.doc.folderId, teamId: row.doc.teamId, ownerId: row.doc.ownerId }"><FolderInput :size="14" /></button>
-                <button
-                  v-if="canEditDoc(row.doc)"
-                  type="button"
-                  class="row-action-btn"
-                  title="Rename"
-                  aria-label="Rename document"
-                  data-testid="btn-doc-rename"
-                  @click.stop="startRename(row.doc)"
+                <div v-else
+                  :style="{ '--depth': row.depth }"
+                  class="doc-row"
+                  :class="{ 'doc-row-trashed': row.doc.trashedAt !== null }"
+                  data-testid="doc-row"
+                  :data-doc-slug="row.doc.slug"
+                  :data-doc-id="row.doc.id"
+                  @click="handleRowClick(row.doc)"
                 >
-                  <Pencil :size="14" />
-                </button>
-
-                <PopoverRoot
-                  v-if="canEditDoc(row.doc)"
-                  :open="openTagPopoverDocId === row.doc.id"
-                  @update:open="(open) => handleTagPopoverOpen(row.doc, open)"
-                >
-                  <PopoverTrigger as-child>
-                    <button
-                      type="button"
-                      class="row-action-btn"
-                      title="Edit tags"
-                      aria-label="Edit tags"
-                      data-testid="btn-doc-tags"
-                      @click.stop
-                    >
-                      <Tag :size="14" />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent
-                      class="tag-popover"
-                      side="bottom"
-                      align="end"
-                      :side-offset="6"
-                      @click.stop
-                    >
-                      <div class="tag-popover-head">Tags</div>
-                      <div v-if="row.doc.tags.length > 0" class="tag-popover-list">
-                        <span
-                          v-for="tag in row.doc.tags"
-                          :key="tag"
-                          class="tag-popover-pill"
-                        >
-                          #{{ tag }}
-                          <button
-                            type="button"
-                            class="tag-pill-remove"
-                            :aria-label="`Remove tag ${tag}`"
-                            :disabled="tagSaving"
-                            @click.stop="removeTagFromDoc(row.doc, tag)"
-                          >
-                            <X :size="11" />
-                          </button>
-                        </span>
-                      </div>
-                      <form
-                        class="tag-popover-form"
-                        @submit.prevent="addTagToDoc(row.doc)"
+                  <div class="doc-title-line">
+                    <div v-if="renamingDocId === row.doc.id" class="doc-row-title" @click.stop>
+                      <input
+                        :ref="setRenameInputEl"
+                        v-model="renameDraft"
+                        type="text"
+                        class="doc-rename-input"
+                        data-testid="doc-rename-input"
+                        maxlength="200"
+                        aria-label="Rename document"
+                        @keydown.enter.prevent="commitRename(row.doc)"
+                        @keydown.escape.prevent="cancelRename"
+                        @blur="commitRename(row.doc)"
+                      />
+                    </div>
+                    <span v-else-if="row.doc.trashedAt" class="doc-row-title" :title="row.doc.title">{{ row.doc.title }}</span>
+                    <button v-else type="button" class="doc-row-title" :title="row.doc.title">{{ row.doc.title }}</button>
+                    <span v-if="row.doc.tags.length" class="doc-meta-tag" :title="`#${row.doc.tags.join(' #')}`">
+                      #{{ row.doc.tags.join(" #") }}
+                    </span>
+                  </div>
+                  <div class="doc-row-sub">{{ row.doc.excerpt }}</div>
+                  <div v-if="!row.doc.trashedAt && (reviewLabel(row.doc.reviewStatus) || row.doc.openSuggestionsCount)"
+                    class="doc-col-status">
+                    <span v-if="reviewLabel(row.doc.reviewStatus)" :class="row.doc.reviewStatus">
+                      {{ reviewLabel(row.doc.reviewStatus) }}
+                    </span>
+                    <span v-if="row.doc.openSuggestionsCount > 0" class="doc-sug-count tabular">
+                      {{ row.doc.openSuggestionsCount }} {{ row.doc.openSuggestionsCount === 1 ? "suggestion" : "suggestions" }}
+                    </span>
+                  </div>
+                  <span :class="['avatar', 'doc-owner-avatar', slotClass(row.doc.ownerColorIndex)]"
+                    :title="row.doc.ownerName" :aria-label="`Owner: ${row.doc.ownerName}`" data-testid="doc-owner-avatar">
+                    {{ initialsFor(row.doc.ownerName) }}
+                  </span>
+                  <time class="doc-col-edited tabular" :datetime="row.doc.updatedAt">
+                    {{ formatRelativeTime(row.doc.updatedAt) }}
+                  </time>
+                  <button v-if="row.doc.trashedAt && canManageDoc(row.doc)" type="button"
+                    class="btn doc-restore" data-testid="btn-doc-restore" @click.stop="handleRestoreDoc(row.doc)">
+                    <RotateCcw :size="13" />Restore
+                  </button>
+                  <PopoverRoot v-else-if="!row.doc.trashedAt && canEditDoc(row.doc)"
+                    :open="openTagPopoverDocId === row.doc.id"
+                    @update:open="(open) => handleTagPopoverOpen(row.doc, open)">
+                    <PopoverAnchor class="doc-col-actions" @click.stop>
+                      <ListActions :actions="documentActions(row.doc)" :compact="compactActions"
+                        :label="`Actions for ${row.doc.title}`" />
+                    </PopoverAnchor>
+                    <PopoverPortal>
+                      <PopoverContent
+                        class="tag-popover"
+                        aria-label="Edit tags"
+                        @escape-key-down="actionTrigger?.focus()"
+                        side="bottom"
+                        align="end"
+                        :side-offset="6"
+                        @click.stop
                       >
-                        <input
-                          v-model="newTagDraft"
-                          type="text"
-                          class="tag-popover-input"
-                          placeholder="Add tag..."
-                          maxlength="32"
-                          aria-label="Add tag"
-                          data-testid="doc-tags-input"
-                        />
-                        <button
-                          type="submit"
-                          class="btn btn-primary"
-                          data-testid="btn-doc-tag-add"
-                          :disabled="tagSaving || normalizeTagDraft(newTagDraft).length === 0"
+                        <div class="tag-popover-head">Tags</div>
+                        <div v-if="row.doc.tags.length > 0" class="tag-popover-list">
+                          <span
+                            v-for="tag in row.doc.tags"
+                            :key="tag"
+                            class="tag-popover-pill"
+                          >
+                            #{{ tag }}
+                            <button
+                              type="button"
+                              class="tag-pill-remove"
+                              :aria-label="`Remove tag ${tag}`"
+                              :disabled="tagSaving"
+                              @click.stop="removeTagFromDoc(row.doc, tag)"
+                            >
+                              <X :size="11" />
+                            </button>
+                          </span>
+                        </div>
+                        <form
+                          class="tag-popover-form"
+                          @submit.prevent="addTagToDoc(row.doc)"
                         >
-                          Add
-                        </button>
-                      </form>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </PopoverRoot>
-
-                <button
-                  v-if="canManageDoc(row.doc)"
-                  type="button"
-                  class="row-action-btn row-action-danger"
-                  title="Move to trash"
-                  aria-label="Move to trash"
-                  data-testid="btn-doc-trash"
-                  @click.stop="handleTrashDoc(row.doc)"
-                >
-                  <Trash2 :size="14" />
-                </button>
+                          <input
+                            v-model="newTagDraft"
+                            type="text"
+                            class="tag-popover-input"
+                            placeholder="Add tag..."
+                            maxlength="32"
+                            aria-label="Add tag"
+                            data-testid="doc-tags-input"
+                          />
+                          <button
+                            type="submit"
+                            class="btn btn-primary"
+                            data-testid="btn-doc-tag-add"
+                            :disabled="tagSaving || normalizeTagDraft(newTagDraft).length === 0"
+                          >
+                            Add
+                          </button>
+                        </form>
+                      </PopoverContent>
+                    </PopoverPortal>
+                  </PopoverRoot>
+                </div>
               </template>
-
-              <template v-else-if="canManageDoc(row.doc)">
-                <button
-                  type="button"
-                  class="btn"
-                  data-testid="btn-doc-restore"
-                  @click.stop="handleRestoreDoc(row.doc)"
-                >
-                  <RotateCcw :size="13" />
-                  <span>Restore</span>
-                </button>
-              </template>
-            </div>
+            </section>
           </div>
-          </template>
-        </div>
 
-        <div
-          v-if="docs.length > 0 && docs.length < total"
-          class="docs-load-more"
-        >
-          <button
-            type="button"
-            class="btn"
-            data-testid="btn-load-more"
-            :disabled="loadingMore || loading"
-            @click="loadMoreDocs"
+          <div
+            v-if="docs.length > 0 && docs.length < total"
+            class="docs-load-more"
           >
-            {{
-              loadingMore
-                ? "Loading..."
-                : `Load more (${docs.length} of ${total})`
-            }}
-          </button>
-        </div>
+            <button
+              type="button"
+              class="btn"
+              data-testid="btn-load-more"
+              :disabled="loadingMore || loading"
+              @click="loadMoreDocs"
+            >
+              {{
+                loadingMore
+                  ? "Loading..."
+                  : `Load more (${docs.length} of ${total})`
+              }}
+            </button>
+          </div>
 
-        <div
-          v-if="!loading && (docs.length === 0 || !hasActiveFilters)"
-          class="empty-cta-card"
-          :data-testid="docs.length === 0 ? 'docs-empty-state' : undefined"
-        >
-          <div class="docs-empty-icon" aria-hidden="true">
-            <FileText :size="18" />
+          <div v-if="!loading && !errorMessage && !docs.length" data-testid="docs-empty-state"
+            :class="hasActiveFilters ? 'docs-no-results' : 'empty-cta-card'">
+            <template v-if="hasActiveFilters">
+              No documents
+              <button v-if="filtering" type="button" data-testid="btn-clear-filters" @click="clearAllFilters">
+                Clear filters
+              </button>
+            </template>
+            <template v-else>
+              <div class="docs-empty-icon" aria-hidden="true"><FileText :size="18" /></div>
+              <div class="docs-empty-title">No documents yet</div>
+              <button
+                type="button"
+                class="btn btn-primary"
+                data-testid="btn-empty-new-doc"
+                :disabled="creating"
+                @click="handleCreateDoc"
+              >
+                <Plus :size="14" />
+                <span>New doc</span>
+              </button>
+            </template>
           </div>
-          <div class="docs-empty-title">
-            {{
-              hasActiveFilters
-                ? statusFilter === "trash" && searchInput.trim().length === 0
-                  ? "Trash is empty"
-                  : "No matching documents"
-                : "New Markdown document"
-            }}
-          </div>
-          <button
-            v-if="hasActiveFilters"
-            type="button"
-            class="btn"
-            data-testid="btn-clear-filters"
-            @click="clearAllFilters"
-          >
-            Clear filters
-          </button>
-          <button
-            v-else
-            type="button"
-            class="btn btn-primary"
-            data-testid="btn-empty-new-doc"
-            :disabled="creating"
-            @click="handleCreateDoc"
-          >
-            <Plus :size="14" />
-            <span>New doc</span>
-          </button>
         </div>
       </div>
     </main>
   </div>
 </template>
-
-<style scoped>
-.new-folder { margin-bottom: 12px; }
-.folder-space { padding: 8px 16px; font-weight: 600; background: var(--bg-subtle); }
-.folder-row { display: flex; align-items: center; padding: 6px 12px; padding-left: calc(12px + min(var(--depth) * 14px, 14vw)); border-top: 1px solid var(--border-subtle); }
-.folder-toggle { display: flex; align-items: center; gap: 8px; margin-right: auto; padding: 6px; overflow-wrap: anywhere; text-align: left; }
-.folder-toggle[aria-expanded="true"] svg:first-child { transform: rotate(90deg); }
-.folder-doc { padding-inline-start: calc(28px + min(var(--depth) * 14px, 14vw)); }
-</style>

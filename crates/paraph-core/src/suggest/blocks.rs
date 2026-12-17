@@ -18,7 +18,10 @@ fn child_blocks(list: &LoroList, range: Range<usize>) -> Result<Vec<LoroMap>, Co
     range
         .map(|idx| match list.get(idx) {
             Some(ValueOrContainer::Container(Container::Map(node)))
-                if !matches!(read_node_name(&node)?.as_str(), "hardBreak" | "image") =>
+                if !matches!(
+                    read_node_name(&node)?.as_str(),
+                    "hardBreak" | "image" | "footnoteReference"
+                ) =>
             {
                 Ok(node)
             }
@@ -129,7 +132,10 @@ fn tag_inserted_content(
             {
                 return Err(invalid("cannot copy blocks with open suggestions"));
             }
-            if matches!(node["type"].as_str(), Some("hardBreak" | "image")) {
+            if matches!(
+                node["type"].as_str(),
+                Some("hardBreak" | "image" | "footnoteReference")
+            ) {
                 pm_attrs(node).insert(
                     SUGGESTION_BLOCK_KEY.to_owned(),
                     with_op(meta, BlockOp::Insert),
@@ -198,14 +204,17 @@ impl BlockEdit {
                 if block_suggestion(&node).is_some() {
                     return Err(invalid("block already carries a structural suggestion"));
                 }
+                if has_pending_descendants(&node) {
+                    return Err(invalid(PENDING_BLOCK));
+                }
                 let op = if self.source_op == BlockOp::Join && i == 0 {
                     BlockOp::Delete
                 } else {
                     self.source_op
                 };
                 let mut marker = with_op(&meta, op);
+                marker["sourceDigest"] = block_source_digest(&node)?.into();
                 if let Some(group) = &source_group {
-                    marker["sourceDigest"] = block_source_digest(&node)?.into();
                     marker["sourceGroup"] = group.clone().into();
                 }
                 if self.source_op == BlockOp::Attr {

@@ -39,6 +39,7 @@ fn json<T: Serialize + ?Sized>(value: &T) -> String {
 /// Frontmatter and body parsed from a Markdown file.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Parsed {
+    pub(super) unknown_metadata: bool,
     pub(super) id: Option<Uuid>,
     pub(super) slug: Option<String>,
     pub(super) title: Option<String>,
@@ -87,6 +88,7 @@ pub(super) fn parse_file(text: &str) -> Parsed {
         let line = header[index];
         index += 1;
         let Some((key, value)) = line.split_once(':') else {
+            parsed.unknown_metadata |= !line.trim().is_empty();
             continue;
         };
         let value = value.trim();
@@ -106,7 +108,8 @@ pub(super) fn parse_file(text: &str) -> Parsed {
                 parsed.tags = Some(tags);
             }
             "tags" => parsed.tags = Some(sequence(value)),
-            _ => {}
+            "folder" => {}
+            _ => parsed.unknown_metadata = true,
         }
     }
     parsed

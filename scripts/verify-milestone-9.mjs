@@ -13,7 +13,7 @@ const adminLink = testId("link-admin-console");
 const newDoc = testId("btn-new-doc");
 const oidcLogin = testId("btn-oidc-login");
 const adminMain = ".admin-wrap";
-const spaces = '[role="group"][aria-labelledby="team-spaces-label"]';
+const spaces = '[role="tablist"][aria-label="Spaces"]';
 const share = testId("share-dialog");
 const signoff = testId("review-sign-off-panel");
 const adminName = "Acme Admin";
@@ -214,7 +214,7 @@ async function showTeamMembers(session, team) {
 async function setSpace(session, name) {
   await hasText(session, `${spaces} button`, name);
   await clickButton(session, spaces, name);
-  await hasText(session, `${spaces} [aria-pressed="true"]`, name);
+  await hasText(session, `${spaces} [aria-selected="true"]`, name);
 }
 
 async function createDoc(session, title) {
@@ -417,16 +417,18 @@ try {
   const teamDoc = await createDoc(admin, "Engineering handover");
   assert(teamDoc.teamId === engineering.id, "New document should belong to Engineering");
   await admin.navigate(server.baseUrl);
-  await hasText(admin, `${teamDoc.row} .doc-team-badge`, "Engineering");
-  await hasText(admin, `${spaces} [aria-pressed="true"]`, "All");
+  await hasText(admin, `section:has(${teamDoc.row}) .folder-space`, "Engineering");
+  await hasText(admin, `${spaces} [aria-selected="true"]`, "All");
   await setSpace(admin, "Personal");
   await admin.waitForSelector(testId("docs-empty-state"));
   assert(!await admin.evaluate(`document.querySelector('${teamDoc.row}') != null`),
     "Engineering document should be absent under Personal");
   await setSpace(admin, "Engineering");
-  await hasText(admin, `${teamDoc.row} .doc-team-badge`, "Engineering");
+  await admin.waitForSelector(teamDoc.row);
+  assert(!await admin.evaluate('Boolean(document.querySelector(".folder-space"))'),
+    "The team tab should omit the redundant space heading");
   await teammate.navigate(server.baseUrl);
-  await hasText(teammate, `${teamDoc.row} .doc-team-badge`, "Engineering");
+  await hasText(teammate, `section:has(${teamDoc.row}) .folder-space`, "Engineering");
   await setSpace(teammate, "Engineering");
   await teammate.clickSelector(teamDoc.row);
   await teammate.waitForEditorLive();
@@ -526,7 +528,7 @@ try {
       await admin.clickSelector(testId("toggle-theme"));
     }
     await hasText(admin, `${spaces} button`, "Engineering");
-    await hasText(admin, `${teamDoc.row} .doc-team-badge`, "Engineering");
+    await hasText(admin, `section:has(${teamDoc.row}) .folder-space`, "Engineering");
     await admin.waitForSelector(`html[data-theme="${theme}"]`);
     await capture(admin, "team-spaces", theme);
     await admin.clickSelector(adminLink);

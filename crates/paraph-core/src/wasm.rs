@@ -65,12 +65,14 @@ export type WasmSuggestionKind =
     | "block_insert" | "block_delete" | "block_split" | "block_join" | "block_attr" | "multi_block";
 export interface WasmSuggestionSummary {
     id: string;
+    revision: string;
     parentId: string | null;
     authorId: string;
     authorName: string;
     createdAt: number;
     kind: WasmSuggestionKind;
     summaryText: string;
+    conflict?: string;
     anchorContainerId: ContainerID;
     blockCount: number;
     childIds: string[];
@@ -120,6 +122,7 @@ export type MarkdownWriteMode =
     | { type: "directEdit" }
     | { type: "asSuggestion"; sugId: string; nowMs: number };
 export interface MarkdownDiffStats {
+    warnings: string[];
     blocksUnchanged: number;
     blocksModified: number;
     blocksInserted: number;

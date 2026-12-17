@@ -1,3 +1,9 @@
+/// Same precondition for native and browser replicas. Loro encodes sorted frontier IDs.
+pub fn frontiers_hash(doc: &loro::LoroDoc) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(doc.oplog_frontiers().encode()))
+}
+
 pub mod approval;
 pub mod error;
 pub mod markdown;
@@ -24,8 +30,8 @@ pub use markdown_diff::{
 };
 pub use resolution::{
     accept_all_suggestions, accept_suggestion, extract_open_suggestions, reject_all_suggestions,
-    reject_suggestion, BulkResolutionOutcome, ResolutionOutcome, SkippedResolution, SuggestionKind,
-    SuggestionSummary,
+    reject_suggestion, resolve_reviewed_suggestions, BulkResolutionOutcome, ResolutionOutcome,
+    SkippedResolution, SuggestionKind, SuggestionSummary,
 };
 pub use schema::{
     configure_loro_styles, export_prosemirror_json, import_prosemirror_json, init_empty_doc,

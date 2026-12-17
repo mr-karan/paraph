@@ -5,6 +5,7 @@ import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
 import { useSuggestionsStore } from "../stores/suggestions";
 import SuggestionCard from "./SuggestionCard.vue";
 import CommentCard from "./CommentCard.vue";
+import AuthorName from "./AuthorName.vue";
 import CommentBody from "./CommentBody.vue";
 
 defineProps<{ mobile: boolean; canComment: boolean; canReply: boolean }>();
@@ -51,7 +52,9 @@ function step(delta: number) {
       <section v-if="comments.open.length" class="comment-history-group">
         <h3>Open <span class="count-pill">{{ comments.open.length }}</span></h3>
         <article v-for="thread in comments.open" :key="thread.id" class="comment-history-link">
-          <button class="btn btn-ghost" type="button" @click="goTo(thread.id)">{{ thread.messages[0]?.displayName }}</button>
+          <button v-if="thread.messages[0]" class="btn btn-ghost" type="button" @click="goTo(thread.id)">
+            <AuthorName :name="thread.messages[0].displayName" :agent="!!thread.messages[0].authorTokenId" />
+          </button>
           <CommentBody :body="thread.messages[0]?.bodyMd ?? ''" />
         </article>
       </section>

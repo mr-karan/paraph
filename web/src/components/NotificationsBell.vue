@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { AtSign, Bell, ChevronLeft, ChevronRight, MessageSquare, PenLine, ShieldCheck, UserRoundCheck } from "lucide-vue-next";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { ref, watch } from "vue";
@@ -94,7 +94,7 @@ async function follow(item: NotificationItem) {
                   <time :datetime="item.createdAt">{{ formatRelativeTime(item.createdAt) }}</time>
                 </span>
                 <strong class="inbox-doc">{{ item.docTitle }}</strong>
-                <span v-if="item.actorName" class="inbox-actor">{{ item.actorName }} <AgentBadge v-if="item.actorTokenId" /></span>
+                <AuthorName v-if="item.actorName" class="inbox-actor" :name="item.actorName" :agent="!!item.actorTokenId" />
                 <span v-if="item.excerpt" class="inbox-excerpt">{{ item.excerpt }}</span>
               </span>
               <span v-if="!item.readAt" class="inbox-dot"><span class="sr-only">Unread</span></span>

@@ -51,8 +51,8 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     ("suggestions_list", "List open suggestions", "docId"),
     (
         "suggestion_resolve",
-        "Accept or reject suggestions",
-        "docId action suggestionId?",
+        "Use suggestionId and revision from suggestions_list for one proposal, or suggestions containing each reviewed id and revision for bulk decisions.",
+        "docId action suggestionId? revision? suggestions?",
     ),
     (
         "comments_list",
@@ -89,8 +89,8 @@ pub(crate) const TOOLS: &[(&str, &str, &str)] = &[
     ),
     (
         "approval_submit",
-        "Submit a nominated reviewer’s decision (API tokens require an Edit or Owner ceiling)",
-        "docId status note?",
+        "Submit a nominated reviewer’s decision. Approval requires expectedFrontiersHash from doc_read. API tokens require Edit or Owner.",
+        "docId status note? expectedFrontiersHash?",
     ),
     ("doc_members_list", "List document members", "docId"),
     (
@@ -122,7 +122,7 @@ fn kind(key: &str) -> &'static str {
     match key {
         "limit" | "offset" | "expiresInSecs" | "maxUses" => "integer",
         "trashed" | "resolved" | "ifMissing" | "requireLogin" => "boolean",
-        "tags" | "reviewerIds" | "teamIds" => "array",
+        "tags" | "reviewerIds" | "teamIds" | "suggestions" => "array",
         _ => "string",
     }
 }
@@ -143,7 +143,9 @@ pub(super) fn tools() -> Value {
                 {
                     schema["format"] = json!("uuid");
                 }
-                if kind(key) == "array" {
+                if key == "suggestions" {
+                    schema["items"] = json!({"type":"object","properties":{"id":{"type":"string"},"revision":{"type":"string"}},"required":["id","revision"],"additionalProperties":false});
+                } else if kind(key) == "array" {
                     schema["items"] = json!({"type":"string"});
                 }
                 let options: &[&str] = match (*name, key) {
@@ -206,6 +208,7 @@ pub(super) fn validate(name: &str, args: &Value) -> Result<(), String> {
             "string" => v.is_string(),
             "boolean" => v.is_boolean(),
             "integer" => v.as_u64().is_some(),
+            "array" if key == "suggestions" => v.is_array(),
             "array" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
             _ => false,
         } {

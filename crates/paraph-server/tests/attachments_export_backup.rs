@@ -441,7 +441,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
 
     editor.send_close().await;
     reader.send_close().await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 
@@ -578,7 +578,7 @@ async fn exercise(source_url: &str, target_url: &str, portable_url: &str) {
     .await;
     assert_status(&linker, 201);
     server.abort();
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 
     let backup = temp.path.join("backup.tar.zst");
     assert!(source
@@ -819,7 +819,7 @@ async fn zip_rejects_a_bundle_over_the_size_cap() {
     });
     let path = format!("/api/v1/docs/{}/export?format=zip", doc.id);
     let response = http_req(addr, "GET", &path, None, None).await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     assert_status(&response, 413);
@@ -1010,7 +1010,7 @@ async fn linking_doc(store: &DbStore, slug: &str) {
     .await;
     assert_status(&created, 201);
     server.abort();
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }
 
 #[test]

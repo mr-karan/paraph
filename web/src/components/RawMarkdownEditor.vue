@@ -41,6 +41,7 @@ const props = defineProps<{
   anchoredTexts: string[];
   undoManager?: UndoManager;
 }>();
+const warnings = ref<string[]>([]);
 const emit = defineEmits<{ error: [error: unknown] }>();
 
 const wikiMatcher = new MatchDecorator({
@@ -256,7 +257,7 @@ function flush(): boolean {
       undoGroup = props.undoManager;
     }
     const anchors = mode.type === "asSuggestion" ? props.anchoredTexts : undefined;
-    activeDoc.applyRawMarkdownEdit(source.toString(), JSON.stringify(mode), JSON.stringify(props.actor), anchors);
+    warnings.value = activeDoc.applyRawMarkdownEdit(source.toString(), JSON.stringify(mode), JSON.stringify(props.actor), anchors).warnings;
     dirty.value = false;
     saveError.value = "";
     if (mode.type === "asSuggestion") {
@@ -312,7 +313,7 @@ function editAccess() {
   return [EditorState.readOnly.of(!editable), EditorView.editable.of(editable)];
 }
 
-defineExpose({ dirty, finishEditing, dispose: destroy });
+defineExpose({ draft: () => dirty.value ? view?.state.doc.toString() : undefined, dirty, warnings, finishEditing, dispose: destroy });
 
 function mount() {
   if (!host.value) return;
@@ -373,6 +374,7 @@ function destroy() {
   clearTimeout(timer);
   endUndoGroup();
   saveError.value = "";
+  warnings.value = [];
   subscription?.unsubscribe();
   subscription = undefined;
   view?.destroy();
@@ -420,6 +422,7 @@ watch(critic, () => {
       </div>
       <span class="source-format">UTF-8 · GFM</span>
     </header>
+    <div v-if="warnings.length" role="alert">{{ warnings.join(" ") }}</div>
     <div ref="host" class="source-editor" />
   </section>
 </template>

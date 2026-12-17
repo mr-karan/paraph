@@ -6,7 +6,7 @@ import {
 import { api, card, clickButton, key, waitFor } from "./verify-milestone-5.mjs";
 
 const binary = resolve(import.meta.dir, "../target/debug/paraph");
-const tokenName = "Milestone 10 editorial agent";
+const tokenName = "Claude Code";
 const targetTitle = "Release copy";
 const otherTitle = "Support notes";
 const baseline = ["The release is ready.", "Support updated the guide."];
@@ -275,6 +275,20 @@ try {
   await hasText(session, ".ProseMirror [data-suggestion-id]", "for review");
   const firstCard = await session.evaluate('document.querySelector(".ProseMirror [data-suggestion-id]").dataset.suggestionId');
   await session.waitForSelector(card(firstCard));
+  const author = await session.evaluate(`(() => {
+    const head = document.querySelector('${card(firstCard)} .m-author');
+    return {
+      title: head.querySelector(".m-author-name").title,
+      person: head.querySelector("strong")?.textContent,
+      tool: head.querySelector(".author-tool")?.textContent.trim(),
+      icon: !!head.querySelector('.author-tool svg[aria-hidden="true"] path'),
+      initials: head.querySelector(".avatar").textContent.trim(),
+      suffix: head.querySelector(".sr-only")?.textContent,
+    };
+  })()`);
+  assert(author.title === `${user.displayName} via ${tokenName}` && author.person === user.displayName &&
+    author.tool === `via ${tokenName}` && author.icon && author.initials === "WO" && author.suffix === ", agent",
+    `Unexpected suggestion attribution: ${JSON.stringify(author)}`);
   assert(readUpdates() > updatesBeforeHttp, "HTTP proposal did not reach Chromium on the document WebSocket");
 
   const updatesBeforeStdio = readUpdates();
@@ -318,10 +332,11 @@ try {
   const deleteReply = await deleteResponse.json();
   assert(deleteReply.id === deleteId && deleteReply.error?.code === -32602 &&
     deleteReply.error.message === "unknown tool", "The unregistered doc_delete call should be rejected");
+  const reviewed = await success("suggestions_list", { docId });
   // Trashing via doc_update_meta separately verifies the role check on the real operation.
   for (const [name, args, errorCode] of [
     ["doc_edit_markdown", { docId, mode: "edit", markdown: "Unreviewed edit." }, "FORBIDDEN"],
-    ["suggestion_resolve", { docId, action: "accept", suggestionId: firstCard }, "FORBIDDEN"],
+    ["suggestion_resolve", { docId, action: "accept", suggestionId: firstCard, revision: reviewed.items.find(item => item.id === firstCard).revision }, "FORBIDDEN"],
     ["doc_update_meta", { docId, trashed: true }, "FORBIDDEN"],
     ["doc_read", { docId: other.id }, "TOKEN_SCOPE_DENIED"],
   ]) {

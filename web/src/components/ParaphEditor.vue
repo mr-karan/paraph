@@ -85,6 +85,7 @@ export interface ParaphTestHook {
   isEditable: () => boolean;
   getRole: () => DocRole;
   getMode: () => EditorInteractionMode;
+  hasUnsentEdits: () => boolean;
   getSyncError: () => SyncErrorInfo | null;
   getAccessRevoked: () => boolean;
   setOffline: (offline: boolean) => void;
@@ -255,13 +256,13 @@ let isUnmounted = false;
 let approvalRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 function scheduleApprovalRefresh() {
-  if (!session.docUuid || session.connectionStatus !== "connected" || approvals.reviewStatus !== "approved_outdated") return;
+  if (!session.docUuid || session.connectionStatus !== "connected" || (!approvals.open && approvals.reviewStatus !== "approved_outdated")) return;
   clearTimeout(approvalRefreshTimer);
   approvalRefreshTimer = setTimeout(() => {
-    if (session.connectionStatus === "connected" && approvals.reviewStatus === "approved_outdated" && !isSessionLocked()) {
+    if (session.connectionStatus === "connected" && (approvals.open || approvals.reviewStatus === "approved_outdated") && !isSessionLocked()) {
       void approvals.refresh(session.docUuid);
     }
-  }, 2500);
+  }, approvals.open ? 250 : 2500);
 }
 
 function parseRole(raw: unknown): DocRole {
@@ -530,6 +531,12 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
     initialSnapshotEpoch: resetSeed?.snapshotEpoch,
     initialRestoreEpoch: resetSeed?.restoreEpoch,
     callbacks: {
+      sourceDraft: () => source.value?.draft(),
+      onAccountChanged: () => window.location.reload(),
+      onDocumentChange: () => {
+        approvals.documentChanged(client.doc.frontiersHash());
+        scheduleApprovalRefresh();
+      },
       onStatusChange: (status) => {
         session.connectionStatus = status;
         if (
@@ -650,6 +657,7 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
     },
   });
   collabClient = client;
+  approvals.documentChanged(client.doc.frontiersHash());
   session.isHydrated = client.isHydrated();
 
   const suggestController: SuggestModeController = {
@@ -732,6 +740,7 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
     isEditable: () => editor.isEditable,
     getRole: () => session.role,
     getMode: () => session.mode,
+    hasUnsentEdits: () => client.hasUnsentEdits(),
     getSyncError: () => session.syncError,
     getAccessRevoked: () => session.accessRevoked,
     setOffline: (offline: boolean) => {
@@ -831,12 +840,14 @@ function teardownSession(saveSource = true): void {
 
 async function recoverOfflineCopy(slug?: string): Promise<void> {
   await collabClient?.discardLocalStateAndResync(async () => {
+    epochConflict.value = null;
     if (slug) await router.push({ name: "document", params: { slug } });
     else await mountDocumentSession();
   });
 }
 
 watch(() => [session.docUuid, session.connectionStatus], () => {
+  if (collabClient) approvals.documentChanged(collabClient.doc.frontiersHash());
   if (session.docUuid && session.connectionStatus === "connected") {
     void approvals.refresh(session.docUuid);
   }
@@ -1050,7 +1061,7 @@ function showOperationError(message: string, error: unknown) {
 }
 
 function notifyImported(stats: MarkdownDiffStats) {
-  suggestions.notify(`Imported Markdown · ${stats.blocksInserted} added · ${stats.blocksModified} changed · ${stats.blocksDeleted} removed`);
+  suggestions.notify(stats.warnings.length ? stats.warnings.join(" ") : `Imported Markdown · ${stats.blocksInserted} added · ${stats.blocksModified} changed · ${stats.blocksDeleted} removed`);
 }
 
 function handleAddImage() {
@@ -1061,6 +1072,7 @@ function selectSurface(next: boolean, focus = false) {
   if (!sourceDoc.value || !session.isHydrated || isSessionLocked()) return false;
   if (next === markdown.value) return true;
   if (source.value?.finishEditing() === false) return false;
+  if (!next && source.value?.warnings.length) suggestions.notify(source.value.warnings.join(" "));
   focusMarkdown.value = next && focus;
   markdown.value = next;
   syncEditorEditable();
@@ -1155,12 +1167,13 @@ function handleEditorKeydown(event: KeyboardEvent): void {
     if (selectSurface(!markdown.value, true)) event.preventDefault();
     return;
   }
-  if (!markdown.value && session.mode === "editing" && suggestions.canUndoDecision &&
-      (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z" &&
-      !target?.closest('input, textarea, select, [role="textbox"], dialog, [role="dialog"]')) {
+  if (!markdown.value && session.mode === "editing" &&
+      (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "z" &&
+      !target?.closest('input, textarea, select, [role="textbox"]:not(.ProseMirror), dialog, [role="dialog"]') &&
+      suggestions.toggleDecision(event.shiftKey)) {
     event.preventDefault();
     event.stopPropagation();
-    undoReview();
+    editorRef.value?.view.focus();
     return;
   }
   if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey &&
@@ -1185,12 +1198,25 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   }
 }
 
-function confirmLeave(): boolean {
-  return !collabClient?.hasUnsentEdits() || window.confirm("Leave and lose unsent edits?");
+watch(sourceMode, (mode, previous) => {
+  if (mode !== previous && !epochConflict.value && source.value?.dirty) collabClient?.rescueDraft();
+}, { flush: "sync" });
+
+function hasDraft() {
+  return source.value?.dirty || epochConflict.value !== null || collabClient?.hasUnsentEdits();
+}
+
+async function confirmLeave(): Promise<boolean> {
+  if (sourceMode.value === "edit") source.value?.finishEditing();
+  // Give the ordinary batch a chance to commit before prompting about a recent keystroke.
+  if (session.connectionStatus === "connected" && collabClient?.hasUnsentEdits()) {
+    await collabClient.waitForSave();
+  }
+  return !hasDraft() || window.confirm("Leave and lose unsaved edits?");
 }
 
 function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (!collabClient?.hasUnsentEdits()) return;
+  if (!hasDraft()) return;
   event.preventDefault();
   event.returnValue = true;
 }
@@ -1245,6 +1271,7 @@ onBeforeUnmount(() => {
     <VersionHistoryDrawer v-if="versions.open" :can-write="canWriteHistory" />
     <ReviewSignOffPanel
       v-if="approvals.open"
+      :doc="sourceDoc"
       :can-request="canWriteHistory && auth.user !== null"
       :can-decide="canDecideReview"
     />

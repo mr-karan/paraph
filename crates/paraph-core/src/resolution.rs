@@ -3,9 +3,10 @@ use std::ops::Range;
 
 use loro::{
     CommitOptions, Container, ContainerID, ContainerTrait, LoroDoc, LoroList, LoroMap, LoroText,
-    LoroValue, ValueOrContainer,
+    LoroValue, ToJson, ValueOrContainer,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::error::CoreError;
 use crate::schema::{
@@ -15,7 +16,10 @@ use crate::schema::{
     validate_doc_schema, BlockOp, BlockReplacement, ViewProjection, CHILDREN_KEY, NODE_NAME_KEY,
     ROOT_DOC_KEY, SUGGESTION_BLOCK_KEY,
 };
-use crate::suggest::{extract_parent_id, extract_str_field, is_active_mark_value, validate_sug_id};
+use crate::suggest::{
+    extract_parent_id, extract_str_field, has_pending_descendants, is_active_mark_value,
+    validate_sug_id, PENDING_BLOCK,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,12 +40,15 @@ pub enum SuggestionKind {
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionSummary {
     pub id: String,
+    pub revision: String,
     pub parent_id: Option<String>,
     pub author_id: String,
     pub author_name: String,
     pub created_at: i64,
     pub kind: SuggestionKind,
     pub summary_text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<&'static str>,
     #[serde(serialize_with = "serialize_container_id")]
     pub anchor_container_id: ContainerID,
     pub block_count: usize,
@@ -132,7 +139,60 @@ fn without_block_fields(meta: &LoroValue) -> LoroValue {
     LoroValue::Map(fields.into())
 }
 
+pub(crate) fn format_change(mark: &str, old: Option<&LoroValue>, proposal: &LoroValue) -> String {
+    let add = extract_str_field(proposal, "op") == Some("add");
+    if mark == "link" {
+        let destination = |attrs: Option<&LoroValue>| {
+            let Some(attrs) = attrs else {
+                return "no link".to_owned();
+            };
+            let href = extract_str_field(attrs, "href").unwrap_or_default();
+            match extract_str_field(attrs, "title").filter(|title| !title.is_empty()) {
+                Some(title) => format!("{href} {title:?}"),
+                None => href.to_owned(),
+            }
+        };
+        let new = match proposal {
+            LoroValue::Map(fields) if add => fields.get("markAttrs"),
+            _ => None,
+        };
+        return format!("Link {} → {}", destination(old), destination(new));
+    }
+    let state = |enabled| if enabled { "on" } else { "off" };
+    format!(
+        "{mark} {} → {}",
+        state(old.is_some_and(is_active_mark_value)),
+        state(add)
+    )
+}
+
+fn block_format(node: &LoroMap) -> String {
+    let kind = read_node_name(node).unwrap_or_default();
+    let attrs = node_attrs(node)
+        .map(|a| a.get_deep_value().to_json_value())
+        .unwrap_or_default();
+    let field = |name: &str| attrs[name].as_str().unwrap_or_default();
+    match kind.as_str() {
+        "paragraph" => "Paragraph".into(),
+        "heading" => format!("Heading {}", attrs["level"].as_u64().unwrap_or(1)),
+        "blockquote" => "Blockquote".into(),
+        "bulletList" => "Bullet list".into(),
+        "orderedList" => format!("Ordered list from {}", attrs["start"].as_u64().unwrap_or(1)),
+        "taskList" => attrs["start"]
+            .as_u64()
+            .map_or_else(|| "Task list".into(), |n| format!("Task list from {n}")),
+        "taskItem" if attrs["checked"] == true => "Checked".into(),
+        "taskItem" => "Unchecked".into(),
+        "codeBlock" => format!("Code ({})", field("language")),
+        "footnoteReference" | "footnoteDefinition" => format!("[^{}]", field("label")),
+        "image" => crate::markdown::image_markdown(node, false),
+        "tableCell" | "tableHeader" => format!("Alignment ({})", field("align")),
+        _ => kind,
+    }
+}
+
 struct OpenSuggestion {
+    proposal: Sha256,
     anchor: ContainerID,
     ordinal: usize,
     meta: LoroValue,
@@ -144,7 +204,10 @@ struct OpenSuggestion {
     block_ops: Vec<BlockOp>,
     inserted: String,
     deleted: String,
-    format: Option<String>,
+    formats: BTreeSet<String>,
+    old_blocks: Vec<String>,
+    new_blocks: Vec<String>,
+    conflict: Option<&'static str>,
 }
 
 type Suggestions = BTreeMap<String, OpenSuggestion>;
@@ -160,6 +223,7 @@ fn register<'a>(
     let open = index
         .entry(id.to_owned())
         .or_insert_with(|| OpenSuggestion {
+            proposal: Sha256::new(),
             anchor,
             ordinal,
             meta: value.clone(),
@@ -171,7 +235,10 @@ fn register<'a>(
             block_ops: Vec::new(),
             inserted: String::new(),
             deleted: String::new(),
-            format: None,
+            formats: BTreeSet::new(),
+            old_blocks: Vec::new(),
+            new_blocks: Vec::new(),
+            conflict: None,
         });
     open.nodes.insert(block);
     if let Some(author) = extract_str_field(value, "authorId") {
@@ -203,19 +270,60 @@ fn visit_runs(text: &LoroText, mut visit: impl FnMut(Range<usize>, &str, &loro::
     }
 }
 
+const CHANGED_BLOCK: &str = "This suggestion conflicts with changes to its source block. Reject it and suggest the change again.";
+const CHANGED_TEXT: &str =
+    "The text marked for deletion has changed. Reject this suggestion and select the text again.";
+const OVERLAP: &str =
+    "Another suggestion covers this text. Review the overlapping suggestions before deleting it.";
+
+fn block_conflict(node: &LoroMap, op: BlockOp, meta: &LoroValue) -> Option<&'static str> {
+    if op.is_insertion() {
+        return None;
+    }
+    if has_pending_descendants(node) {
+        return Some(PENDING_BLOCK);
+    }
+    // Existing standalone deletions have no snapshot. They still target the marked block.
+    let expected = extract_str_field(meta, "sourceDigest")?;
+    (block_source_digest(node).ok().as_deref() != Some(expected)).then_some(CHANGED_BLOCK)
+}
+
 fn collect_node(
     node: &LoroMap,
     index: &mut Suggestions,
-    filter: &impl Fn(&str) -> bool,
+    // Validation only needs authors for touched ids. Skip review checks on that path.
+    authors_only: Option<&BTreeSet<String>>,
     enclosing_group: Option<&str>,
+    revisions: bool,
 ) {
     let mut group = None;
     if let Some(value) = block_suggestion(node) {
         if let (Some(id), Some(op)) = (extract_str_field(&value, "id"), block_op(&value)) {
-            if filter(id) {
+            if authors_only.is_none_or(|ids| ids.contains(id)) {
                 let open = register(index, id, &value, node.id(), node.id());
                 if enclosing_group != Some(id) {
                     open.block_ops.push(op);
+                    if revisions {
+                        // Include the actual before/after trees, not their abbreviated card labels.
+                        open.proposal.update(
+                            serde_json::json!([
+                                node.id().to_string(),
+                                value.to_json_value(),
+                                block_source_digest(node).ok(),
+                            ])
+                            .to_string(),
+                        );
+                    }
+                    if op == BlockOp::Attr {
+                        open.old_blocks.push(block_format(node));
+                    } else if op == BlockOp::Insert
+                        && extract_str_field(&value, "sourceGroup").is_some()
+                    {
+                        open.new_blocks.push(block_format(node));
+                    }
+                    if authors_only.is_none() && open.conflict.is_none() {
+                        open.conflict = block_conflict(node, op, &value);
+                    }
                 }
             }
             if op.is_insertion() {
@@ -229,10 +337,19 @@ fn collect_node(
     for i in 0..children.len() {
         match children.get(i) {
             Some(ValueOrContainer::Container(Container::Map(child))) => {
-                collect_node(&child, index, filter, group.as_deref().or(enclosing_group));
+                collect_node(
+                    &child,
+                    index,
+                    authors_only,
+                    group.as_deref().or(enclosing_group),
+                    revisions,
+                );
             }
             Some(ValueOrContainer::Container(Container::Text(text))) => {
-                visit_runs(&text, |_, content, attrs| {
+                // Formatting can split a span into multiple runs. Hash all its marked
+                // characters in document order, independently of neighboring spans.
+                let mut spans = BTreeMap::new();
+                visit_runs(&text, |range, content, attrs| {
                     // Loro value maps have no stable iteration order.
                     let marks: BTreeMap<_, _> = attrs.iter().collect();
                     for (key, value) in marks {
@@ -242,36 +359,78 @@ fn collect_node(
                         let Some((id, op)) = inline_op(key) else {
                             continue;
                         };
-                        if !filter(id) {
+                        if authors_only.is_some_and(|ids| !ids.contains(id)) {
                             continue;
                         }
                         let open = register(index, id, value, text.id(), node.id());
+                        if revisions {
+                            // Character identities stay fixed when other text is inserted before this run.
+                            let anchor = |pos| {
+                                text.get_cursor(pos, loro::cursor::Side::Middle)
+                                    .and_then(|cursor| cursor.id)
+                                    .map(|id| id.to_string())
+                            };
+                            open.proposal.update(
+                                serde_json::json!([
+                                    text.id().to_string(),
+                                    anchor(range.start),
+                                    anchor(range.end - 1),
+                                    key,
+                                    content,
+                                    LoroValue::Map(attrs.clone()).to_json_value(),
+                                ])
+                                .to_string(),
+                            );
+                        }
                         match op {
                             InlineOp::Insert => {
                                 open.insertion_meta.get_or_insert_with(|| value.clone());
                                 open.inserted.push_str(content);
                             }
-                            InlineOp::Delete => open.deleted.push_str(content),
+                            InlineOp::Delete => {
+                                open.deleted.push_str(content);
+                                if authors_only.is_some() {
+                                    continue;
+                                }
+                                // Explicit nested edits may delete their parent's inserted text.
+                                let parent = extract_str_field(value, "parentId");
+                                if attrs.iter().any(|(other, meta)| {
+                                    is_active_mark_value(meta)
+                                        && inline_op(other).is_some_and(|(other, op)| {
+                                            other != id
+                                                && !(matches!(op, InlineOp::Insert)
+                                                    && Some(other) == parent)
+                                        })
+                                }) {
+                                    open.conflict = Some(OVERLAP);
+                                }
+                                // Legacy marks have no snapshot. Preserve their marked-range semantics.
+                                if let Some(source) = extract_str_field(value, "deletionSource") {
+                                    spans
+                                        .entry((id.to_owned(), source.to_owned()))
+                                        .or_insert_with(Sha256::new)
+                                        .update(content);
+                                }
+                            }
                             InlineOp::Format(mark) => {
-                                let action = if extract_str_field(value, "op") == Some("remove") {
-                                    "Remove"
-                                } else {
-                                    "Add"
-                                };
-                                let label = match mark {
-                                    "bold" => "Bold",
-                                    "italic" => "Italic",
-                                    "strike" => "Strike",
-                                    "code" => "Code",
-                                    "link" => "Link",
-                                    _ => "unknown mark",
-                                };
-                                open.format
-                                    .get_or_insert_with(|| format!("Format: {action} {label}"));
+                                open.formats
+                                    .insert(format_change(mark, attrs.get(mark), value));
                             }
                         }
                     }
                 });
+                for ((id, source), hash) in spans {
+                    if source
+                        .rsplit_once(':')
+                        .is_none_or(|(_, expected)| expected != format!("{:x}", hash.finalize()))
+                    {
+                        index
+                            .get_mut(&id)
+                            .expect("registered deletion")
+                            .conflict
+                            .get_or_insert(CHANGED_TEXT);
+                    }
+                }
             }
             _ => {}
         }
@@ -280,7 +439,7 @@ fn collect_node(
 
 fn collect(doc: &LoroDoc) -> Suggestions {
     let mut index = BTreeMap::new();
-    collect_node(&doc.get_map(ROOT_DOC_KEY), &mut index, &|_| true, None);
+    collect_node(&doc.get_map(ROOT_DOC_KEY), &mut index, None, None, false);
     index
 }
 
@@ -298,8 +457,9 @@ pub(crate) fn foreign_suggestion_id(
         collect_node(
             &doc.get_map(ROOT_DOC_KEY),
             &mut index,
-            &|id| ids.contains(id),
+            Some(ids),
             None,
+            false,
         );
         index
     };
@@ -340,7 +500,16 @@ impl OpenSuggestion {
         } else if self.block_ops.contains(&BlockOp::Join) {
             (BlockJoin, "Join blocks".to_owned())
         } else if self.block_ops.contains(&BlockOp::Attr) {
-            (BlockAttr, "Change block formatting".to_owned())
+            let summary = if self.new_blocks.is_empty() {
+                "Change block formatting".to_owned()
+            } else {
+                format!(
+                    "Format: {} (was {})",
+                    self.new_blocks.join(", "),
+                    self.old_blocks.join(", ")
+                )
+            };
+            (BlockAttr, summary)
         } else if sources > 0 && inserts > 0 {
             (MultiBlock, format!("Replace {count} blocks"))
         } else if inserts > 0 {
@@ -371,12 +540,17 @@ impl OpenSuggestion {
         } else if !self.deleted.is_empty() {
             (Delete, format!("Delete: {:?}", self.deleted))
         } else {
-            (
-                Format,
-                self.format
-                    .clone()
-                    .unwrap_or_else(|| "Format text".to_owned()),
-            )
+            (Format, "Format text".to_owned())
+        };
+        let summary = if self.formats.is_empty() {
+            summary
+        } else {
+            let changes = self.formats.iter().cloned().collect::<Vec<_>>().join(", ");
+            if kind == Format {
+                format!("Format: {changes}")
+            } else {
+                format!("{summary} · Format: {changes}")
+            }
         };
         (kind, summary, count)
     }
@@ -394,8 +568,28 @@ fn child_index(index: &Suggestions) -> BTreeMap<&str, Vec<&str>> {
 
 pub fn extract_open_suggestions(doc: &LoroDoc) -> Result<Vec<SuggestionSummary>, CoreError> {
     validate_doc_schema(doc)?;
-    let index = collect(doc);
+    let mut index = BTreeMap::new();
+    collect_node(&doc.get_map(ROOT_DOC_KEY), &mut index, None, None, true);
     let children = child_index(&index);
+    let revision = |id: &str| {
+        let mut hash = Sha256::new();
+        let mut pending = vec![id];
+        let mut seen = BTreeSet::new();
+        while let Some(current) = pending.pop() {
+            if !seen.insert(current) {
+                continue;
+            }
+            let item = &index[current];
+            hash.update(
+                serde_json::json!([current, item.anchor.to_string(), item.conflict]).to_string(),
+            );
+            hash.update(item.proposal.clone().finalize());
+            if let Some(nested) = children.get(current) {
+                pending.extend(nested);
+            }
+        }
+        format!("{:x}", hash.finalize())
+    };
     // register assigns consecutive ordinals in document order.
     let mut ordered = vec![None; index.len()];
     for (id, open) in &index {
@@ -416,6 +610,7 @@ pub fn extract_open_suggestions(doc: &LoroDoc) -> Result<Vec<SuggestionSummary>,
             };
             SuggestionSummary {
                 id: id.clone(),
+                revision: revision(id),
                 parent_id: open.parents.first().cloned(),
                 author_id: extract_str_field(&open.meta, "authorId")
                     .unwrap_or_default()
@@ -426,6 +621,7 @@ pub fn extract_open_suggestions(doc: &LoroDoc) -> Result<Vec<SuggestionSummary>,
                 created_at,
                 kind,
                 summary_text,
+                conflict: open.conflict,
                 anchor_container_id: open.anchor.clone(),
                 block_count,
                 child_ids: children
@@ -570,10 +766,7 @@ impl Resolution<'_> {
                     "suggestion '{id}' conflicts with changes to its source block range"
                 )));
             }
-            if !op.is_insertion()
-                && (has_replacement || source_digest.is_some())
-                && source_digest != Some(block_source_digest(node)?.as_str())
-            {
+            if !op.is_insertion() && has_replacement && source_digest.is_none() {
                 return Err(CoreError::InvalidInput(format!(
                     "suggestion '{id}' conflicts with changes to its source block"
                 )));
@@ -731,10 +924,15 @@ fn resolve_one(
     id: &str,
     decision: Decision,
 ) -> Result<ResolutionOutcome, CoreError> {
-    if !index.contains_key(id) {
-        return Err(CoreError::InvalidInput(format!(
-            "suggestion '{id}' was not found"
-        )));
+    let open = index
+        .get(id)
+        .ok_or_else(|| CoreError::InvalidInput(format!("suggestion '{id}' was not found")))?;
+    if decision == Decision::Accept {
+        if let Some(reason) = open.conflict {
+            return Err(CoreError::InvalidInput(format!(
+                "suggestion '{id}' conflict: {reason}"
+            )));
+        }
     }
     let mut cascade = BTreeSet::new();
     if decision == Decision::Reject {
@@ -778,11 +976,12 @@ fn plan_bulk(
     trial: &LoroDoc,
     decision: Decision,
     isolate_failures: bool,
+    excluded: &BTreeSet<String>,
 ) -> Result<(Vec<String>, Vec<SkippedResolution>), CoreError> {
     let mut index = collect(trial);
     let mut skipped = Vec::new();
     let mut applied = Vec::new();
-    let mut failed = BTreeSet::new();
+    let mut failed = excluded.clone();
     loop {
         let children = child_index(&index);
         let next = index
@@ -843,6 +1042,7 @@ fn resolve(
     doc: &LoroDoc,
     id: Option<&str>,
     decision: Decision,
+    excluded: &BTreeSet<String>,
 ) -> Result<BulkResolutionOutcome, CoreError> {
     validate_doc_schema(doc)?;
     if let Some(id) = id {
@@ -855,25 +1055,28 @@ fn resolve(
     }
     let trial = doc.fork();
     configure_loro_styles(&trial);
-    let (applied, skipped) = if let Some(id) = id {
-        resolve_one(&trial, &collect(&trial), id, decision)?;
+    // The trial starts at the same version as the live document.
+    let mut single = id.map(|_| collect(doc));
+    let (applied, skipped) = if let (Some(id), Some(index)) = (id, &single) {
+        resolve_one(&trial, index, id, decision)?;
         finish_resolution(&trial)?;
         (vec![id.to_owned()], Vec::new())
     } else {
-        match plan_bulk(&trial, decision, false) {
+        match plan_bulk(&trial, decision, false, excluded) {
             Ok(plan) => plan,
             Err(_) => {
                 // A failed edit can leave its trial partially changed. Retry from the original.
                 let retry = doc.fork();
                 configure_loro_styles(&retry);
-                plan_bulk(&retry, decision, true)?
+                plan_bulk(&retry, decision, true, excluded)?
             }
         }
     };
     configure_loro_styles(doc);
     let mut resolutions = Vec::new();
     for id in applied {
-        resolutions.push(resolve_one(doc, &collect(doc), &id, decision)?);
+        let index = single.take().unwrap_or_else(|| collect(doc));
+        resolutions.push(resolve_one(doc, &index, &id, decision)?);
         finish_resolution(doc)?;
     }
     let outcome = BulkResolutionOutcome {
@@ -887,21 +1090,68 @@ fn resolve(
 }
 
 pub fn accept_suggestion(doc: &LoroDoc, sug_id: &str) -> Result<ResolutionOutcome, CoreError> {
-    Ok(resolve(doc, Some(sug_id), Decision::Accept)?
-        .resolutions
-        .remove(0))
+    Ok(
+        resolve(doc, Some(sug_id), Decision::Accept, &BTreeSet::new())?
+            .resolutions
+            .remove(0),
+    )
 }
 
 pub fn reject_suggestion(doc: &LoroDoc, sug_id: &str) -> Result<ResolutionOutcome, CoreError> {
-    Ok(resolve(doc, Some(sug_id), Decision::Reject)?
-        .resolutions
-        .remove(0))
+    Ok(
+        resolve(doc, Some(sug_id), Decision::Reject, &BTreeSet::new())?
+            .resolutions
+            .remove(0),
+    )
 }
 
 pub fn accept_all_suggestions(doc: &LoroDoc) -> Result<BulkResolutionOutcome, CoreError> {
-    resolve(doc, None, Decision::Accept)
+    resolve(doc, None, Decision::Accept, &BTreeSet::new())
 }
 
 pub fn reject_all_suggestions(doc: &LoroDoc) -> Result<BulkResolutionOutcome, CoreError> {
-    resolve(doc, None, Decision::Reject)
+    resolve(doc, None, Decision::Reject, &BTreeSet::new())
+}
+
+/// Resolve only the proposals reviewed at the start of the command. Changes caused
+/// by earlier steps of the same bulk action must not invalidate later steps.
+pub fn resolve_reviewed_suggestions(
+    doc: &LoroDoc,
+    reviewed: &BTreeMap<String, String>,
+    accept: bool,
+) -> Result<BulkResolutionOutcome, CoreError> {
+    let open = extract_open_suggestions(doc)?;
+    let mut excluded = BTreeSet::new();
+    for item in &open {
+        if reviewed.get(&item.id) != Some(&item.revision) {
+            excluded.insert(item.id.clone());
+        }
+    }
+    // Reject cascades. Never remove a child omitted from the request.
+    if !accept {
+        loop {
+            let count = excluded.len();
+            for item in &open {
+                if item.child_ids.iter().any(|id| excluded.contains(id)) {
+                    excluded.insert(item.id.clone());
+                }
+            }
+            if count == excluded.len() {
+                break;
+            }
+        }
+    }
+    let decision = if accept {
+        Decision::Accept
+    } else {
+        Decision::Reject
+    };
+    let mut outcome = resolve(doc, None, decision, &excluded)?;
+    outcome
+        .skipped
+        .extend(excluded.into_iter().map(|sug_id| SkippedResolution {
+            sug_id,
+            reason: "Review the updated suggestion.".into(),
+        }));
+    Ok(outcome)
 }

@@ -14,6 +14,8 @@ const props = defineProps<{
 const auth = useAuthStore();
 
 const message = computed(() => ({
+  ERR_ACCOUNT_CHANGED: "Your account changed. Copy your edits before reloading.",
+  ERR_WRITE_REJECTED: "The server rejected your edit. Copy it before reloading.",
   ERR_EPOCH_STALE: "The document history was compacted while you were offline.",
   ERR_RESTORE_EPOCH: "The document was restored while you were offline.",
   ERR_WRITE_REVOKED: "Your permission to edit changed while you were offline.",
@@ -88,7 +90,7 @@ async function discard() {
       <span><strong>Offline edits need your attention.</strong> {{ message }}</span>
     </p>
     <div class="rescue-actions">
-      <button v-if="auth.user !== null" type="button" class="btn btn-primary" :disabled="busy || conflict.localMarkdown === null" @click="saveCopy">Save my offline edits as a new doc</button>
+      <button v-if="auth.user !== null && conflict.errorCode !== 'ERR_ACCOUNT_CHANGED'"  type="button" class="btn btn-primary" :disabled="busy || conflict.localMarkdown === null" @click="saveCopy">Save my offline edits as a new doc</button>
       <button type="button" class="btn" :disabled="busy || conflict.localMarkdown === null" @click="copyMarkdown">{{ copied ? "Copied" : "Copy Markdown diff" }}</button>
       <button type="button" class="btn" :disabled="busy" @click="discard">Discard local edits &amp; reload</button>
     </div>

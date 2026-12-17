@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isAgentActor } from "../utils/presentation";
-import AgentBadge from "./AgentBadge.vue";
+import AuthorName from "./AuthorName.vue";
 import { ArrowLeft, RotateCcw, Star } from "lucide-vue-next";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { computed, onMounted, ref } from "vue";
@@ -120,11 +120,11 @@ onMounted(async () => {
                   <span>v{{ version.versionNum }} · <time :datetime="version.createdAt">{{ formatRelativeTime(version.createdAt) }}</time></span>
                   <span class="badge" :class="{ 'badge-ok': version.kind === 'approval' }">{{ kindLabels[version.kind] }}</span>
                 </span>
-                <span v-if="version.createdByAgentName">Saved by {{ version.createdByAgentName }} <AgentBadge /></span>
+                <span v-if="version.createdByAgentName">Saved by <AuthorName :name="version.createdByAgentName" :agent="!!version.createdByTokenId" /></span>
                 <strong v-if="version.label">{{ version.label }}</strong>
                 <span v-if="version.authorsSummary.length" class="history-authors">
                   <span v-for="author in authors(version.authorsSummary)" :key="author.actorKey" :class="['history-author', slotClass(author.colorIndex)]">
-                    <span class="badge-dot" />{{ author.name }} <AgentBadge v-if="isAgentActor(author.actorKey)" />
+                    <span class="badge-dot" /><AuthorName :name="author.name" :agent="isAgentActor(author.actorKey)" />
                   </span>
                 </span>
               </button>

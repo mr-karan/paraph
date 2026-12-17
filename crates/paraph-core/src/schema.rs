@@ -35,6 +35,8 @@ const ALLOWED_BLOCK_OR_INLINE_NODES: &[&str] = &[
     "horizontalRule",
     "hardBreak",
     "image",
+    "footnoteReference",
+    "footnoteDefinition",
 ];
 
 pub(crate) const ALLOWED_CONTENT_MARKS: &[&str] = &["bold", "italic", "strike", "code", "link"];
@@ -346,10 +348,19 @@ fn validate_block_suggestion(node_name: &str, value: &ValueOrContainer) -> Resul
             _ => return Err(invalid("invalid previous heading level")),
         }
     }
-    if previous_type.unwrap_or(node_name) == "image"
-        && previous_attrs.is_some_and(|attrs| !matches!(attrs.get("src"), Some(LoroValue::String(src)) if is_safe_image_src(src.as_str())))
-    {
-        return Err(invalid("invalid previous image source"));
+    if previous_type.unwrap_or(node_name) == "image" {
+        if let Some(attrs) = previous_attrs {
+            if !matches!(attrs.get("src"), Some(LoroValue::String(src)) if is_safe_image_src(src.as_str()))
+            {
+                return Err(invalid("invalid previous image source"));
+            }
+            if attrs
+                .get("href")
+                .is_some_and(|href| !valid_image_link(href))
+            {
+                return Err(invalid("invalid previous image link"));
+            }
+        }
     }
     Ok(())
 }
@@ -520,7 +531,36 @@ fn validate_node_map(map: &LoroMap, depth: usize) -> Result<(), SchemaError> {
                 }
             }
         }
+    } else if node_name == "taskList" {
+        match attrs_map_opt.as_ref().and_then(|m| m.get("start")) {
+            None | Some(ValueOrContainer::Value(LoroValue::Null | LoroValue::I64(0..))) => {}
+            Some(ValueOrContainer::Value(LoroValue::Double(n))) if n >= 0.0 && n.fract() == 0.0 => {
+            }
+            _ => {
+                return Err(SchemaError::InvalidContainerChild {
+                    parent: node_name,
+                    reason: "expected a nonnegative list start".into(),
+                })
+            }
+        }
+    } else if matches!(
+        node_name.as_str(),
+        "footnoteReference" | "footnoteDefinition"
+    ) {
+        if !matches!(attrs_map_opt.as_ref().and_then(|m| m.get("label")),
+            Some(ValueOrContainer::Value(LoroValue::String(label))) if !label.trim().is_empty() && !label.contains(['\n', '\r']))
+        {
+            return Err(SchemaError::InvalidContainerChild {
+                parent: node_name,
+                reason: "expected a single-line footnote label".into(),
+            });
+        }
     } else if node_name == "image" {
+        if let Some(href) = attrs_map_opt.as_ref().and_then(|m| m.get("href")) {
+            if !matches!(href, ValueOrContainer::Value(ref value) if valid_image_link(value)) {
+                return Err(SchemaError::UnsafeLinkHref("invalid image link".into()));
+            }
+        }
         let src_val = attrs_map_opt.as_ref().and_then(|m| m.get("src"));
         match src_val {
             Some(ValueOrContainer::Value(LoroValue::String(src)))
@@ -547,7 +587,10 @@ fn validate_node_map(map: &LoroMap, depth: usize) -> Result<(), SchemaError> {
         }
     };
 
-    let is_leaf = matches!(node_name.as_str(), "horizontalRule" | "hardBreak" | "image");
+    let is_leaf = matches!(
+        node_name.as_str(),
+        "horizontalRule" | "hardBreak" | "image" | "footnoteReference"
+    );
     if is_leaf {
         if let Some(list) = children_opt {
             if !list.is_empty() {
@@ -615,11 +658,13 @@ fn validate_node_map(map: &LoroMap, depth: usize) -> Result<(), SchemaError> {
 
 fn validate_parent_child_pair(parent: &str, child: &str) -> Result<(), SchemaError> {
     let valid = match parent {
-        "doc" | "blockquote" | "listItem" | "taskItem" | "tableHeader" | "tableCell" => matches!(
+        "doc" | "blockquote" | "footnoteDefinition" | "listItem" | "taskItem" | "tableHeader"
+        | "tableCell" => matches!(
             child,
             "paragraph"
                 | "heading"
                 | "blockquote"
+                | "footnoteDefinition"
                 | "bulletList"
                 | "orderedList"
                 | "taskList"
@@ -631,7 +676,7 @@ fn validate_parent_child_pair(parent: &str, child: &str) -> Result<(), SchemaErr
         "taskList" => child == "taskItem",
         "table" => child == "tableRow",
         "tableRow" => matches!(child, "tableHeader" | "tableCell"),
-        "paragraph" | "heading" => matches!(child, "hardBreak" | "image"),
+        "paragraph" | "heading" => matches!(child, "hardBreak" | "image" | "footnoteReference"),
         "codeBlock" => false,
         _ => false,
     };
@@ -716,6 +761,34 @@ fn validate_mark_key_and_value(key: &str, val: &LoroValue) -> Result<(), SchemaE
     Err(SchemaError::InvalidMarkKey(key.to_owned()))
 }
 
+// Storage policy only. The editor must never use this as permission to navigate or fetch.
+fn inert_destination(url: &str) -> bool {
+    if url.contains('\\') || url.chars().any(char::is_control) {
+        return false;
+    }
+    let first = url.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some((scheme, _)) = first.split_once(':') else {
+        return true;
+    };
+    !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'))
+        && !matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "javascript"
+                | "data"
+                | "vbscript"
+                | "file"
+                | "blob"
+                | "filesystem"
+                | "about"
+                | "view-source"
+                | "jar"
+                | "intent"
+        )
+}
+
 pub fn is_safe_link_href(href: &str) -> bool {
     let trimmed = href.trim();
     if trimmed.is_empty() {
@@ -733,7 +806,15 @@ pub fn is_safe_link_href(href: &str) -> bool {
         return !trimmed.contains('\\');
     }
     let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:")
+        || inert_destination(trimmed)
+}
+
+fn valid_image_link(value: &LoroValue) -> bool {
+    matches!(value, LoroValue::Null)
+        || matches!(value, LoroValue::String(url) if is_safe_link_href(url.as_str()))
 }
 
 pub fn is_safe_image_src(src: &str) -> bool {
@@ -750,7 +831,7 @@ pub fn is_safe_image_src(src: &str) -> bool {
         return !rest.is_empty() && !rest.contains('\\');
     }
     let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://")
+    lower.starts_with("https://") || lower.starts_with("http://") || inert_destination(trimmed)
 }
 
 /// Exports the canonical `LoroDoc` container tree as ProseMirror JSON (`Full` or `AcceptedBaseline`).

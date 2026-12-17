@@ -272,6 +272,11 @@ impl LoroDoc {
             .map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = frontiersHash)]
+    pub fn frontiers_hash(&self) -> String {
+        crate::frontiers_hash(&self.inner)
+    }
+
     #[wasm_bindgen(js_name = oplogVersion)]
     pub fn oplog_version(&self) -> VersionVector {
         VersionVector(self.inner.oplog_vv())
@@ -785,6 +790,11 @@ impl UndoManager {
     #[wasm_bindgen(js_name = endGroup)]
     pub fn end_group(&self) {
         self.inner.group_end();
+    }
+
+    #[wasm_bindgen(js_name = undoCount)]
+    pub fn undo_count(&self) -> usize {
+        self.inner.undo_count()
     }
 
     #[wasm_bindgen(js_name = canUndo)]

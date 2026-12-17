@@ -1048,7 +1048,7 @@ async function runVerification() {
     const preAttackBob = await getDocSnapshot(bob);
     assert(preAttackAlice.html === preAttackBob.html, "pre-attack HTML mismatch");
 
-    const rogueWsUrl = `ws://${listenAddr}/api/v1/docs/spike-b/ws?name=Rogue&role=suggest&color=4`;
+    const rogueWsUrl = `ws://${listenAddr}/api/v1/docs/spike-b/ws?schema=2&name=Rogue&role=suggest&color=4`;
 
     // Attack 1: Raw baseline deletion.
     await injectForgedSuggestAttack(rogueWsUrl, "raw baseline deletion", (doc) => {

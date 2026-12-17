@@ -115,7 +115,7 @@ async fn exercise(url: &str) {
     let response = any_service(protected).call(anonymous, ()).await;
     assert_eq!(response.status(), 401);
     assert_eq!(response.headers()["www-authenticate"], "Bearer");
-    protected_hub.shutdown_all().await;
+    protected_hub.shutdown_all().await.unwrap();
     let (app, hub) = build_app(cfg, store);
     let server = tokio::spawn(async move {
         axum::serve(
@@ -380,7 +380,7 @@ async fn exercise(url: &str) {
         agent
             .tool(
                 "suggestion_resolve",
-                json!({"docId":doc,"action":"accept_all"})
+                json!({"docId":doc,"action":"accept_all","suggestions":[]})
             )
             .await["isError"],
         true
@@ -442,13 +442,20 @@ async fn exercise(url: &str) {
         );
     }
     // A different source string forces the Markdown diff past its exact-match shortcut.
-    let equivalent_markdown = format!("{}\n\n", info["markdown"].as_str().unwrap());
+    let equivalent_markdown = format!(
+        "{}\n\n[unused]: docs/index.md\n",
+        info["markdown"].as_str().unwrap()
+    );
     let equivalent = cursor
         .success(
             "doc_edit_markdown",
             json!({"docId":doc,"mode":"suggest","markdown":equivalent_markdown}),
         )
         .await;
+    assert!(equivalent["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("Unused"));
     assert!(equivalent.get("suggestionId").is_none());
     assert_eq!(equivalent["frontiersHash"], patch["frontiersHash"]);
     assert_eq!(
@@ -533,18 +540,25 @@ async fn exercise(url: &str) {
             200,
         )
         .await;
+    let listed = admin
+        .success("suggestions_list", json!({"docId":doc}))
+        .await;
     admin
         .success(
             "suggestion_resolve",
-            json!({"docId":doc,"action":"accept_all"}),
+            json!({"docId":doc,"action":"accept_all","suggestions":listed["items"].as_array().unwrap().iter().map(|item| json!({"id":item["id"],"revision":item["revision"]})).collect::<Vec<_>>()}),
         )
         .await;
+    let replacement =
+        "Replacement body.\n\n[![CI](badge.svg)](build)\n\nNote.[^1]\n\n[^1]: Text\n\n1. [x] done";
     admin
         .success(
             "doc_patch_section",
-            json!({"docId":doc,"heading":"Scope","newText":"Replacement body.","mode":"edit"}),
+            json!({"docId":doc,"heading":"Scope","newText":replacement,"mode":"edit"}),
         )
         .await;
+    let read = agent.success("doc_read", json!({"docId":doc})).await;
+    assert!(read["markdown"].as_str().unwrap().contains(replacement));
     assert_eq!(
         agent.success("doc_outline", json!({"docId":doc})).await["headings"][0]["title"],
         "Scope"
@@ -600,7 +614,18 @@ async fn exercise(url: &str) {
             json!({"docId":doc,"reviewerIds":[paraph_server::store::DEFAULT_OWNER_ID]}),
         )
         .await;
-    let decision = json!({"docId":doc,"status":"approved"});
+    let reviewed = cursor.success("doc_read", json!({"docId":doc})).await;
+    let decision =
+        json!({"docId":doc,"status":"approved","expectedFrontiersHash":reviewed["frontiersHash"]});
+    assert_eq!(
+        cursor
+            .tool(
+                "approval_submit",
+                json!({"docId":doc,"status":"approved","expectedFrontiersHash":"stale"})
+            )
+            .await["isError"],
+        true
+    );
     assert_eq!(
         agent.tool("approval_submit", decision.clone()).await["isError"],
         true
@@ -831,7 +856,7 @@ async fn exercise(url: &str) {
     .await
     .unwrap();
     ws.send_close().await;
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     let _ = server.await;
 }

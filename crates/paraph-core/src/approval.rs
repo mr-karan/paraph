@@ -204,24 +204,54 @@ pub fn diff_prosemirror_versions(
 type InlineUnit = (char, Rc<str>);
 
 fn collect_units(node: &Value, out: &mut Vec<InlineUnit>) {
+    let attrs = &node["attrs"];
+    let label = |key: &str| attrs[key].as_str().unwrap_or_default();
+    let mut marker = match kind(node) {
+        "footnoteReference" => format!("[^{}]", label("label")),
+        "footnoteDefinition" => format!("[^{}]: ", label("label")),
+        "image" => format!("![{}]({})", label("alt"), label("src")),
+        "taskList" => attrs["start"]
+            .as_u64()
+            .map_or_else(String::new, |n| format!("{n}. ")),
+        "taskItem" if attrs["checked"] == true => "[x] ".into(),
+        "taskItem" => "[ ] ".into(),
+        _ => String::new(),
+    };
+    if kind(node) == "image" && attrs["href"].is_string() {
+        marker = format!("[{marker}]({})", label("href"));
+    }
+    if !marker.is_empty() {
+        let style: Rc<str> = attrs.to_string().into();
+        out.extend(marker.chars().map(|ch| (ch, Rc::clone(&style))));
+    }
     let text = match kind(node) {
         "text" => node["text"].as_str(),
-        "image" => node["attrs"]["alt"].as_str(),
         "hardBreak" => Some("\n"),
         _ => None,
     };
     if let Some(text) = text {
-        let style = if kind(node) == "image" {
-            node["attrs"].to_string()
-        } else {
-            node["marks"].to_string()
-        };
-        let style: Rc<str> = style.into();
+        let style: Rc<str> = node["marks"].to_string().into();
         out.extend(text.chars().map(|ch| (ch, Rc::clone(&style))));
+        for mark in node["marks"].as_array().into_iter().flatten() {
+            if mark["type"] == "link" {
+                if let Some(href) = mark["attrs"]["href"].as_str() {
+                    out.extend(
+                        format!(" ({href})")
+                            .chars()
+                            .map(|ch| (ch, Rc::clone(&style))),
+                    );
+                }
+            }
+        }
         return;
     }
     for (index, child) in content(node).iter().enumerate() {
-        if index > 0 && !matches!(kind(child), "text" | "image" | "hardBreak") {
+        if index > 0
+            && !matches!(
+                kind(child),
+                "text" | "image" | "hardBreak" | "footnoteReference"
+            )
+        {
             // An empty style distinguishes a block separator from an inline newline.
             out.push(('\n', Rc::from("")));
         }

@@ -177,8 +177,7 @@ const statusLabel = computed(() => {
           :class="['avatar-live', slotClass(peer.colorIndex)]"
           :name="peer.name"
           :agent="isAgentActor(peer.userId)"
-          :aria-label="isAgentActor(peer.userId) ? peer.name + ' (agent)' : peer.name"
-          :title="`${peer.name}${isAgentActor(peer.userId) ? ' (agent)' : ''}${peer.isSelf ? ' (you)' : ''}`"
+          :self="peer.isSelf"
           :data-user-name="peer.name"
           :data-is-self="peer.isSelf ? 'true' : 'false'"
         />

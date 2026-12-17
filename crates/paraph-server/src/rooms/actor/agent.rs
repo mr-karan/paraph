@@ -1,9 +1,10 @@
+use super::decisions::Resolution;
 use super::*;
+use paraph_core::frontiers_hash as hash;
 use paraph_core::{
     apply_raw_markdown_edit_with_anchors, extract_open_suggestions, project_markdown, WriteMode,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 pub(crate) enum AgentAction {
@@ -16,12 +17,6 @@ pub(crate) enum AgentAction {
     },
     Resolve(Resolution),
 }
-pub(crate) enum Resolution {
-    Accept(String),
-    Reject(String),
-    AcceptAll,
-    RejectAll,
-}
 pub(crate) enum MarkdownChange {
     Replace(String),
     Section { heading: String, text: String },
@@ -31,6 +26,8 @@ pub(crate) struct AgentRequest {
     pub action: AgentAction,
     pub actor: VerifiedActor,
     pub user_id: Option<Uuid>,
+    pub restore_epoch: u64,
+    pub link_id: Option<Uuid>,
     pub color: u8,
 }
 impl RoomHub {
@@ -43,26 +40,28 @@ impl RoomHub {
             .await
     }
 }
-fn hash(doc: &LoroDoc) -> String {
-    crate::auth::tokens::hex_encode(&Sha256::digest(doc.oplog_frontiers().encode()))
-}
 fn apply_agent_markdown_edit(
     staged: &LoroDoc,
     markdown: &str,
     mode: WriteMode,
     actor: &VerifiedActor,
     anchors: &BTreeSet<String>,
-) -> Result<Option<String>, ServerError> {
+) -> Result<(Option<String>, Vec<String>), ServerError> {
     let candidate = match &mode {
         WriteMode::AsSuggestion { sug_id, .. } => Some(sug_id.clone()),
         WriteMode::DirectEdit => None,
     };
-    apply_raw_markdown_edit_with_anchors(staged, markdown, mode, actor, anchors)?;
-    let Some(id) = candidate else { return Ok(None) };
-    Ok(extract_open_suggestions(staged)?
-        .iter()
-        .any(|mark| mark.id == id)
-        .then_some(id))
+    let stats = apply_raw_markdown_edit_with_anchors(staged, markdown, mode, actor, anchors)?;
+    let Some(id) = candidate else {
+        return Ok((None, stats.warnings));
+    };
+    Ok((
+        extract_open_suggestions(staged)?
+            .iter()
+            .any(|mark| mark.id == id)
+            .then_some(id),
+        stats.warnings,
+    ))
 }
 
 fn ambiguous() -> ServerError {
@@ -133,11 +132,30 @@ impl MarkdownChange {
     }
 }
 impl DocRoomActor {
+    pub(super) fn check_frontiers(&self, expected: &str) -> Result<(), ServerError> {
+        if expected != hash(&self.doc) {
+            return Err(ServerError::Conflict {
+                code: "FRONTIERS_CONFLICT",
+                message: "Document changed. Review the latest changes.".into(),
+            });
+        }
+        Ok(())
+    }
+
     pub(super) async fn agent_action(
         &mut self,
         request: AgentRequest,
     ) -> Result<Value, ServerError> {
+        if request.restore_epoch != self.restore_epoch {
+            return Err(ServerError::Conflict {
+                code: "FRONTIERS_CONFLICT",
+                message: "The document was restored. Review it again.".into(),
+            });
+        }
         let mut suggestion_id = None;
+        let mut outcome = None;
+        let mut checkpoint = None;
+        let mut warnings = Vec::new();
         let staged = match request.action {
             AgentAction::Read(mode) => {
                 let (projection, summary) = project_markdown_and_summary(&self.doc, mode)?;
@@ -147,18 +165,17 @@ impl DocRoomActor {
             }
             AgentAction::Suggestions => {
                 let items = extract_open_suggestions(&self.doc)?;
-                return Ok(json!({"summary":{"openSuggestionsCount":items.len()},"items":items}));
+                return Ok(
+                    json!({"frontiersHash":hash(&self.doc),"summary":{"openSuggestionsCount":items.len()},"items":items}),
+                );
             }
             AgentAction::Edit {
                 edit,
                 mode,
                 expected,
             } => {
-                if expected.is_some_and(|v| v != hash(&self.doc)) {
-                    return Err(ServerError::Conflict {
-                        code: "FRONTIERS_CONFLICT",
-                        message: "document changed since it was read".into(),
-                    });
+                if let Some(expected) = expected {
+                    self.check_frontiers(&expected)?;
                 }
                 let markdown = edit.apply(&self.doc)?;
                 let staged = self.doc.fork();
@@ -167,27 +184,30 @@ impl DocRoomActor {
                     .store
                     .markdown_comment_anchors(self.doc_id, &mode)
                     .await?;
-                suggestion_id =
+                (suggestion_id, warnings) =
                     apply_agent_markdown_edit(&staged, &markdown, mode, &request.actor, &anchors)?;
                 staged
             }
             AgentAction::Resolve(action) => {
                 let staged = self.doc.fork();
                 configure_loro_styles(&staged);
-                match action {
-                    Resolution::Accept(id) => {
-                        paraph_core::accept_suggestion(&staged, &id)?;
-                    }
-                    Resolution::Reject(id) => {
-                        paraph_core::reject_suggestion(&staged, &id)?;
-                    }
-                    Resolution::AcceptAll => {
-                        paraph_core::accept_all_suggestions(&staged)?;
-                    }
-                    Resolution::RejectAll => {
-                        paraph_core::reject_all_suggestions(&staged)?;
-                    }
+                let replaced = match &action {
+                    Resolution::Undo { decision_id } => Some(*decision_id),
+                    _ => None,
+                };
+                outcome = self
+                    .decisions
+                    .apply(&staged, &request.actor.actor_key, action)?;
+                if outcome
+                    .as_ref()
+                    .is_some_and(|result| result.resolutions.is_empty())
+                {
+                    return Ok(
+                        json!({"docId": self.doc_id, "frontiersHash": hash(&self.doc),
+                        "openSuggestionsCount":extract_open_suggestions(&self.doc)?.len(), "outcome":outcome}),
+                    );
                 }
+                checkpoint = Some((self.doc.oplog_frontiers(), replaced));
                 staged
             }
         };
@@ -211,7 +231,7 @@ impl DocRoomActor {
             actor_name: crate::auth::actor_token_id(&request.actor.actor_key)
                 .map(|_| request.actor.display_name.clone()),
             actor_user_id: request.user_id,
-            actor_link_id: None,
+            actor_link_id: request.link_id,
             actor_key: request.actor.actor_key.clone(),
             update_blob: update,
         };
@@ -235,6 +255,14 @@ impl DocRoomActor {
                 color_index: request.color,
             },
         );
+        let decision_id = checkpoint.map(|(before, replaced)| {
+            self.decisions.record(
+                batch.actor_key.clone(),
+                before,
+                self.doc.oplog_frontiers(),
+                replaced,
+            )
+        });
         self.validation_shadow = None;
         self.approx_snapshot_bytes = size;
         self.dirty_since_compaction = true;
@@ -243,6 +271,11 @@ impl DocRoomActor {
         self.broadcast_all(&encode_sync_update(self.snapshot_epoch, &batch.update_blob));
         self.reconcile_approval(Some(count)).await;
         let mut response = json!({"docId":self.doc_id,"frontiersHash":hash(&self.doc),"openSuggestionsCount":count});
+        if let Some(id) = decision_id {
+            response["decisionId"] = json!(id);
+        }
+        response["outcome"] = json!(outcome);
+        response["warnings"] = json!(warnings);
         if let Some(id) = suggestion_id {
             response["suggestionId"] = json!(id);
         }
@@ -294,6 +327,7 @@ mod tests {
                 &BTreeSet::new(),
             )
             .unwrap()
+            .0
         };
 
         // Leaving "depot" out of the source leaves the owner's pending insertion alone.

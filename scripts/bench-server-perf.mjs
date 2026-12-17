@@ -39,7 +39,7 @@ async function request(path, headers = {}, body) {
 
 async function sync(id) {
   const start = performance.now();
-  const ws = new WebSocket("ws://" + host + "/api/v1/docs/" + id + "/ws", { headers: { Cookie: cookie, Origin: base } });
+  const ws = new WebSocket("ws://" + host + "/api/v1/docs/" + id + "/ws?schema=2", { headers: { Cookie: cookie, Origin: base } });
   ws.binaryType = "arraybuffer";
   try {
     await new Promise((resolve, reject) => {

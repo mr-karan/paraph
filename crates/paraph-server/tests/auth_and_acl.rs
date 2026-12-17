@@ -27,7 +27,9 @@ use paraph_server::auth::oidc::GroupAdditionalClaims;
 use paraph_server::auth::tokens::{generate_cap_grant_token, generate_session_token, sha256_bytes};
 use paraph_server::config::OidcConfig;
 use paraph_server::error::ServerError;
-use paraph_server::rooms::protocol::{encode_sync_update, AuthStatusPayload, MSG_AUTH_STATUS};
+use paraph_server::rooms::protocol::{
+    encode_sync_update, AuthStatusPayload, MSG_AUTH_STATUS, MSG_SYNC, SYNC_COMMITTED,
+};
 use paraph_server::rooms::{PeerIdentity, RoomHub};
 use paraph_server::store::CreateShareLinkInput;
 use paraph_server::{build_app, Config, DbStore};
@@ -967,7 +969,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         assert_eq!(resp.status, expected_status);
         assert_eq!(resp.json()["error"]["code"], expected_code);
         assert!(resp.set_cookies().is_empty());
-        disabled_hub.shutdown_all().await;
+        disabled_hub.shutdown_all().await.unwrap();
         server.abort();
     }
 
@@ -1267,7 +1269,12 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
     guest_ws
         .send_binary(&encode_sync_update(0, &forged_view_delta))
         .await;
-    let err_frame = guest_ws.recv_binary().await;
+    let err_frame = loop {
+        let frame = guest_ws.recv_binary().await;
+        if !frame.starts_with(&[MSG_SYNC, SYNC_COMMITTED]) {
+            break frame;
+        }
+    };
     assert_eq!(err_frame[0], MSG_AUTH_STATUS);
     let err_payload: AuthStatusPayload = serde_json::from_slice(&err_frame[2..]).unwrap();
     assert_eq!(err_payload.error_code.as_deref(), Some("ERR_READ_ONLY"));
@@ -1351,7 +1358,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         .await;
         assert_eq!(no_oidc_res.status, 400);
         assert_eq!(no_oidc_res.json()["error"]["code"], "OIDC_NOT_CONFIGURED");
-        no_oidc_hub.shutdown_all().await;
+        no_oidc_hub.shutdown_all().await.unwrap();
         no_oidc_server.abort();
     }
 
@@ -2189,7 +2196,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
             "distributed password unlock attempts for same link must trigger secondary per-link 429"
         );
 
-        proxy_hub.shutdown_all().await;
+        proxy_hub.shutdown_all().await.unwrap();
     }
 
     // 14. Minor 14 & Minor 16: Trashed document WS oracle protection (401 for unauth, 410 for owner)
@@ -2332,7 +2339,7 @@ async fn run_full_auth_and_acl_suite(db_url: &str, expected_backend: &str) {
         );
     }
 
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }
 
 async fn wait_for_revoked_close(ws: &mut RawWsClient) -> u16 {

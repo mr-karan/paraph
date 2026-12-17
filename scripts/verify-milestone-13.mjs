@@ -122,7 +122,7 @@ async function verifyNewDocument(session, network) {
   assert(await session.evaluate("window.__PARAPH_TEST_HOOK__.editor.isEmpty"),
     "One-click New doc should open an empty editor");
   const focused = 'document.activeElement.matches(".ProseMirror")';
-  const autofocus = await session.evaluate(focused);
+  await waitFor(session, "new document autofocus", focused);
   await session.send("Emulation.setDeviceMetricsOverride", phone);
   await session.navigate(await session.evaluate("location.href"));
   await session.waitForEditorLive();
@@ -140,7 +140,7 @@ async function verifyNewDocument(session, network) {
     }
     taps.push(await session.evaluate(focused));
   }
-  assert(autofocus && taps.every(Boolean), `New doc focus: ${autofocus}, empty sheet taps (phone, desktop): ${taps}`);
+  assert(taps.every(Boolean), `Empty sheet taps (phone, desktop): ${taps}`);
   await absent(session, outline);
   await session.clickSelector(`${outlineToggle}[aria-expanded="false"]`);
   await hasText(session, `${outline} .outline-empty`, "No headings yet.");
@@ -198,6 +198,7 @@ async function verifyPlainOutline(session, network) {
   await hasText(session, `${outline} [aria-current="location"]`, headings[3]);
 
   const timeOrigin = await session.evaluate("performance.timeOrigin");
+  await waitFor(session, "edits committed before reload", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
   await session.send("Page.reload");
   await waitFor(session, "the document has reloaded", `performance.timeOrigin !== ${timeOrigin}`);
   await session.waitForEditorLive();

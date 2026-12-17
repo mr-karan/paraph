@@ -7,7 +7,7 @@
 // It starts the server with a fresh demo database, puts a TCP proxy in front of it
 // that delays every chunk by half the RTT in each direction (so HTTP and the
 // WebSocket both pay the link), signs in one demo guest, then measures:
-//   doc:  navigation to /d/queue-rfc until the editor shows "Live" with seeded text
+//   doc:  navigation to /d/jobs-rfc until the editor shows "Live" with seeded text
 //   home: navigation to / until the seeded RFC appears in the document list
 // for a warm cache (assets cached, the repeat-visit case) and a cold cache.
 // It prints one JSON line per sample and a summary with median and range per case,
@@ -105,10 +105,10 @@ const PROBE = `
 (() => {
   const mark = (k) => { if (window[k] === undefined) window[k] = performance.now(); };
   const check = () => {
-    const live = [...document.querySelectorAll('.badge, [class*="status"]')].some((e) => /^\\s*Live\\s*$/.test(e.textContent || ''));
+    const live = document.querySelector('[data-testid="connection-pill"]')?.textContent.trim() === "Live";
     const body = document.querySelector('.ProseMirror');
-    if (live && body && body.textContent.includes('Hold the morning digest')) mark('__tDoc');
-    if (location.pathname === '/' && [...document.querySelectorAll('a, td, li, div')].some((e) => e.children.length === 0 && e.textContent.trim() === 'RFC: One digest per depot')) mark('__tHome');
+    if (live && body?.textContent.includes('We run a Redis cluster')) mark('__tDoc');
+    if (location.pathname === '/' && document.querySelector('[data-doc-slug="jobs-rfc"] .doc-row-title')?.textContent.trim() === 'RFC: Run background jobs in Postgres') mark('__tHome');
   };
   new MutationObserver(check).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   document.addEventListener('DOMContentLoaded', check);
@@ -266,7 +266,7 @@ try {
   await session.evaluate(`[...document.querySelectorAll('button')].find(b=>/Enter demo/.test(b.textContent)).click()`);
   await sleep(RTT * 4 + 500);
   // Warm the asset cache and the server once before timing.
-  await measure(session, base + "/d/queue-rfc", "__tDoc", false);
+  await measure(session, base + "/d/jobs-rfc", "__tDoc", false);
   await measure(session, base + "/", "__tHome", false);
 
   // Warm cases first, cold cases after: a cold case clears the HTTP cache, which
@@ -275,7 +275,7 @@ try {
   for (const c of ordered) for (let run = 0; run < RUNS; run++) {
     {
       const [page, cache] = c.split("-");
-      const url = page === "doc" ? base + "/d/queue-rfc" : base + "/";
+      const url = page === "doc" ? base + "/d/jobs-rfc" : base + "/";
       const r = await measure(session, url, page === "doc" ? "__tDoc" : "__tHome", cache === "cold");
       if (r.ms === null) errors += 1;
       errors += r.failed;

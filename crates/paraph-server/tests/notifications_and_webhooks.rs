@@ -289,7 +289,7 @@ async fn exercise(url: &str) {
         201,
     )
     .await;
-    api(
+    let review = api(
         &s,
         &format!("{base}/review-request"),
         Method::POST,
@@ -303,7 +303,7 @@ async fn exercise(url: &str) {
         &format!("{base}/approvals"),
         Method::POST,
         &member,
-        json!({"status":"approved"}),
+        json!({"status":"approved","expectedFrontiersHash":review["data"]["frontiersHash"]}),
         200,
     )
     .await;

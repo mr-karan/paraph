@@ -96,6 +96,7 @@ pub struct SyncReport {
     pub written: Vec<String>,
     pub deleted: Vec<String>,
     pub skipped: Vec<String>,
+    pub warnings: Vec<String>,
     pub commit: Option<String>,
     pub pushed: bool,
 }
@@ -670,6 +671,11 @@ impl Sync<'_> {
             };
             let pulled_hash = sha256_hex(text.as_bytes());
             let parsed = parse_file(&text);
+            if parsed.unknown_metadata {
+                self.report.warnings.push(format!(
+                    "{path}: unknown front matter is not imported into Paraph"
+                ));
+            }
             let tracked = self
                 .entries
                 .iter()
@@ -750,7 +756,12 @@ impl Sync<'_> {
             Some(tags) => normalize_tags(tags)?,
             None => doc.tags.clone(),
         };
-        let body = self.canonical(&parsed.body)?;
+        let snapshot = build_initial_doc_snapshot(
+            Some((&parsed.body, self.actor.clone())),
+            self.max_doc_bytes,
+        )?;
+        self.record_warnings(path, &snapshot.warnings);
+        let body = snapshot.content_md;
         let git_hash = sha256_hex(render(doc, &title, &tags, folder, &body).as_bytes());
         if last.as_deref() == Some(git_hash.as_str()) {
             // Renamed within its folder: track the new path; push restores the canonical name.
@@ -878,6 +889,7 @@ impl Sync<'_> {
             Some((&parsed.body, self.actor.clone())),
             self.max_doc_bytes,
         )?;
+        self.record_warnings(path, &snapshot.warnings);
         self.report.created.push(path.to_owned());
         if self.args.dry_run {
             return Ok(None);
@@ -951,11 +963,10 @@ impl Sync<'_> {
         Ok(parent)
     }
 
-    fn canonical(&self, body: &str) -> Result<String, ServerError> {
-        Ok(
-            build_initial_doc_snapshot(Some((body, self.actor.clone())), self.max_doc_bytes)?
-                .content_md,
-        )
+    fn record_warnings(&mut self, path: &str, warnings: &[String]) {
+        self.report
+            .warnings
+            .extend(warnings.iter().map(|warning| format!("{path}: {warning}")));
     }
 
     async fn apply(

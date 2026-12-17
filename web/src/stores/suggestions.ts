@@ -1,9 +1,9 @@
 import { hapticSuccess, hapticWarning } from "../mobile/native";
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import { LoroList, LoroMap, type LoroDoc, type Subscription, type WasmBulkResolutionOutcome, type WasmSuggestionSummary } from "loro-prosemirror/wasm";
-import { ATTRIBUTES_KEY, NODE_NAME_KEY, getSuggestionBlock, type CommentAnchor, type LoroUndoPluginState } from "loro-prosemirror";
-import { listDocMembers } from "../api/client";
+import { type LoroDoc, type Subscription, type WasmSuggestionSummary } from "loro-prosemirror/wasm";
+import { type CommentAnchor, type LoroUndoPluginState } from "loro-prosemirror";
+import { ApiClientError, listDocMembers, resolveSuggestions } from "../api/client";
 import { authorSlotFromId, ownerActorKey, slotClass } from "../utils/presentation";
 import { useCommentsStore } from "./comments";
 import { useDocSessionStore } from "./session";
@@ -27,7 +27,11 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
   const byId = computed(() => new Map(openSuggestions.value.map((suggestion) => [suggestion.id, suggestion])));
   const visible = computed(() => session.mode !== "viewing" || showInViewing.value);
   const activeId = computed(() => visible.value && byId.value.has(comments.activeId ?? "") ? comments.activeId : null);
-  const canReview = computed(() => session.isHydrated && session.canEditRole && session.mode !== "viewing" &&
+  const deciding = ref(false);
+  const checkpoint = shallowRef<{ decisionId: string; redo: boolean; depth: number } | null>(null);
+  let nextShortcut: boolean | null = null;
+  let queuedShortcut: boolean | null = null;
+  const canReview = computed(() => !deciding.value && session.connectionStatus === "connected" && session.isHydrated && session.canEditRole && session.mode !== "viewing" &&
     !session.docTrashed && !session.accessDenied && !session.accessRevoked);
   const locked = computed(() => !session.isHydrated || session.docTrashed || session.accessDenied || session.accessRevoked);
 
@@ -71,31 +75,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
     refreshTimer = undefined;
     if (!doc || !session.isHydrated) return;
     const previous = activeId.value;
-    const next = doc.extractOpenSuggestions().map((suggestion) => {
-      if (suggestion.kind !== "block_attr") return suggestion;
-      const siblings = doc?.getContainerById(suggestion.anchorContainerId)?.parent();
-      if (!(siblings instanceof LoroList)) return suggestion;
-      for (const block of siblings.toArray()) {
-        if (!(block instanceof LoroMap)) continue;
-        const attrs = block.get(ATTRIBUTES_KEY);
-        if (!(attrs instanceof LoroMap)) continue;
-        const marker = getSuggestionBlock(attrs.get("suggestionBlock"));
-        if (marker?.id !== suggestion.id || marker.op !== "insert") continue;
-        const node = block.get(NODE_NAME_KEY);
-        let label: string;
-        switch (node) {
-          case "paragraph": label = "Paragraph"; break;
-          case "heading": label = `Heading ${attrs.get("level") ?? 1}`; break;
-          case "blockquote": label = "Blockquote"; break;
-          case "bulletList": label = "Bullet list"; break;
-          case "orderedList": label = "Ordered list"; break;
-          case "taskList": label = "Task list"; break;
-          default: return suggestion;
-        }
-        return { ...suggestion, summaryText: `Format: ${label}` };
-      }
-      return suggestion;
-    });
+    const next = doc.extractOpenSuggestions();
     if (JSON.stringify(next) !== JSON.stringify(openSuggestions.value)) openSuggestions.value = next;
     if (previous && !byId.value.has(previous)) {
       comments.activeId = null;
@@ -109,7 +89,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
     doc = next;
     anchorFor = getAnchor;
     subscription = doc.subscribe((event) => {
-      if (event.by === "local" && toast.value?.undo) dismissToast();
+      if (event.by === "local" && toast.value?.undo === "withdraw") dismissToast();
       if (event.by === "local" && (event.origin === "loroSyncPlugin" || event.origin === "sys:suggest")) {
         refreshTimer ??= setTimeout(refresh, SUGGESTION_REFRESH_INTERVAL_MS);
       } else {
@@ -130,6 +110,9 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
     subscription?.unsubscribe();
     subscription = undefined;
     doc = undefined;
+    checkpoint.value = null;
+    deciding.value = false;
+    nextShortcut = queuedShortcut = null;
     anchorFor = undefined;
     openSuggestions.value = [];
     showInViewing.value = false;
@@ -172,23 +155,64 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
     }
   }
 
+  function finishDecision(current: LoroDoc) {
+    if (current !== doc) return;
+    deciding.value = false;
+    const queued = queuedShortcut;
+    nextShortcut = queuedShortcut = null;
+    if (queued !== null) toggleDecision(queued);
+  }
+
+  function toggleDecision(redo = false, explicit = false): boolean {
+    // The live update can arrive before the HTTP response with its undo checkpoint.
+    if (deciding.value && nextShortcut === redo) {
+      queuedShortcut = redo;
+      return true;
+    }
+    const current = doc;
+    const last = checkpoint.value;
+    if (!current || !last || !canReview.value || redo !== last.redo) return false;
+    if (!explicit && history && history.undoManager.undoCount() > last.depth) return false;
+    deciding.value = true;
+    nextShortcut = !redo;
+    dismissToast();
+    void resolveSuggestions(session.docUuid, { action: "undo", decisionId: last.decisionId }).then(({ decisionId }) => {
+      if (current === doc && decisionId) checkpoint.value = { decisionId, redo: !redo, depth: last.depth };
+    }).catch((error) => {
+      if (current !== doc) return;
+      if (error instanceof ApiClientError && error.status === 409) checkpoint.value = null;
+      showError(error);
+    }).finally(() => {
+      finishDecision(current);
+    });
+    return true;
+  }
+
   function undoDecision() {
+    if (toast.value?.undo === "review") return toggleDecision(false, true);
     if (!canUndoDecision.value || !history) return false;
     const undone = history.undoManager.undo();
     dismissToast();
     return undone;
   }
 
-  function decision(action: "accept" | "reject", id?: string) {
+  async function decision(action: "accept" | "reject", id?: string) {
     if (!doc || !canReview.value) return;
+    const current = doc;
+    const item = id ? byId.value.get(id) : undefined;
+    if (id && !item) return notify("Suggestion changed. Review it again.");
+    deciding.value = true;
+    nextShortcut = false;
+    history?.recordNewCheckpoint();
+    const depth = history?.undoManager.undoCount() ?? 0;
     try {
-      const current = doc;
-      const outcome = withCheckpoint<WasmBulkResolutionOutcome>(() => {
-        if (!id) return action === "accept" ? current.acceptAllSuggestions() : current.rejectAllSuggestions();
-        const resolved = action === "accept" ? current.acceptSuggestion(id) : current.rejectSuggestion(id);
-        return { resolutions: [resolved], skipped: [] };
-      });
-      const { resolutions, skipped } = outcome;
+      const result = await resolveSuggestions(session.docUuid, item
+        ? { action, suggestionId: item.id, revision: item.revision }
+        : { action: action === "accept" ? "accept_all" : "reject_all",
+            suggestions: openSuggestions.value.map(({ id, revision }) => ({ id, revision })) });
+      if (current !== doc || !result.outcome) return;
+      const { resolutions, skipped } = result.outcome;
+      if (result.decisionId) checkpoint.value = { decisionId: result.decisionId, redo: false, depth };
       const cascaded = resolutions.reduce((count, item) => count + item.cascadedChildIds.length, 0);
       const verb = action === "accept" ? "Accepted" : "Rejected";
       const count = resolutions.length;
@@ -203,7 +227,9 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
         : "";
       notify([applied + nested, conflicts].filter(Boolean).join(". "), count > 0 ? "review" : null);
     } catch (error) {
-      showError(error);
+      if (current === doc) showError(error);
+    } finally {
+      finishDecision(current);
     }
   }
 
@@ -232,7 +258,7 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
 
   return {
     openSuggestions, byId, visible, activeId, hoveredId, showInViewing, toast, canReview, canWithdraw,
-    authorColors, authorSlot, rememberPeers, canUndoDecision, undoDecision, dismissToast,
+    checkpoint, toggleDecision, authorColors, authorSlot, rememberPeers, canUndoDecision, undoDecision, dismissToast,
     attach, refresh, getOpenCount, reset, notify, showError, step, anchor: (id: string) => anchorFor?.(id) ?? null,
     accept: (id: string) => decision("accept", id), reject: (id: string) => decision("reject", id),
     withdraw, acceptAll: () => decision("accept"), rejectAll: () => decision("reject"),

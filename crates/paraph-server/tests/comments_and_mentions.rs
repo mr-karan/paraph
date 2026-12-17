@@ -833,7 +833,7 @@ async fn exercise(db_url: &str) {
     drop(peer);
     editor.send_close().await;
     drop(editor);
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }

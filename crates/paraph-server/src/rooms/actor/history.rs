@@ -30,7 +30,10 @@ pub(super) enum HistoryCommand {
         reply: oneshot::Sender<Result<VersionSummary, ServerError>>,
     },
     Approvals(oneshot::Sender<Result<ApprovalReport, ServerError>>),
-    ApprovalDiff(oneshot::Sender<Result<Vec<DiffBlock>, ServerError>>),
+    ApprovalDiff(
+        Option<String>,
+        oneshot::Sender<Result<Vec<DiffBlock>, ServerError>>,
+    ),
     RequestReview {
         actor_id: Uuid,
         reviewer_ids: Vec<Uuid>,
@@ -40,6 +43,7 @@ pub(super) enum HistoryCommand {
     SubmitReview {
         actor_id: Uuid,
         decision: ReviewDecision,
+        expected: Option<String>,
         note: Option<String>,
         audit: NewAuditLog,
         reply: oneshot::Sender<Result<ApprovalReport, ServerError>>,
@@ -51,6 +55,7 @@ impl HistoryCommand {
         matches!(
             self,
             Self::Agent(..)
+                | Self::Restore { .. }
                 | Self::Create { .. }
                 | Self::SubmitReview {
                     decision: ReviewDecision::Approved,
@@ -75,7 +80,7 @@ impl HistoryCommand {
             | Self::SubmitReview { reply, .. } => {
                 let _ = reply.send(Err(error));
             }
-            Self::ApprovalDiff(reply) => {
+            Self::ApprovalDiff(_, reply) => {
                 let _ = reply.send(Err(error));
             }
         }
@@ -145,8 +150,15 @@ impl RoomHub {
         self.history(doc_id, HistoryCommand::Approvals).await
     }
 
-    pub(crate) async fn approval_diff(&self, doc_id: Uuid) -> Result<Vec<DiffBlock>, ServerError> {
-        self.history(doc_id, HistoryCommand::ApprovalDiff).await
+    pub(crate) async fn approval_diff(
+        &self,
+        doc_id: Uuid,
+        expected: Option<String>,
+    ) -> Result<Vec<DiffBlock>, ServerError> {
+        self.history(doc_id, |reply| {
+            HistoryCommand::ApprovalDiff(expected, reply)
+        })
+        .await
     }
 
     pub(crate) async fn request_review(
@@ -170,12 +182,14 @@ impl RoomHub {
         doc_id: Uuid,
         actor_id: Uuid,
         decision: ReviewDecision,
+        expected: Option<String>,
         note: Option<String>,
         audit: NewAuditLog,
     ) -> Result<ApprovalReport, ServerError> {
         self.history(doc_id, |reply| HistoryCommand::SubmitReview {
             actor_id,
             decision,
+            expected,
             note,
             audit,
             reply,
@@ -224,8 +238,8 @@ impl DocRoomActor {
             HistoryCommand::Approvals(reply) => {
                 let _ = reply.send(self.approval_report().await);
             }
-            HistoryCommand::ApprovalDiff(reply) => {
-                let _ = reply.send(self.approval_diff().await);
+            HistoryCommand::ApprovalDiff(expected, reply) => {
+                let _ = reply.send(self.approval_diff(expected).await);
             }
             HistoryCommand::RequestReview {
                 actor_id,
@@ -241,11 +255,15 @@ impl DocRoomActor {
             HistoryCommand::SubmitReview {
                 actor_id,
                 decision,
+                expected,
                 note,
                 audit,
                 reply,
             } => {
-                let _ = reply.send(self.submit_review(actor_id, decision, note, audit).await);
+                let _ = reply.send(
+                    self.submit_review(actor_id, decision, expected, note, audit)
+                        .await,
+                );
             }
         }
     }
@@ -358,10 +376,15 @@ impl DocRoomActor {
         self.authors = authors;
         self.validation_shadow = None;
         self.restore_epoch += 1;
+        self.decisions = Default::default();
         self.reset_persistence(snapshot_bytes);
         self.shallow_on_idle = snapshot_bytes >= self.crdt.shallow_threshold_bytes;
         self.sweep_expired_peers().await;
-        self.broadcast_all(&encode_sync_update(self.snapshot_epoch, &update));
+        self.broadcast_all(&crate::rooms::protocol::encode_epoch_update(
+            self.snapshot_epoch,
+            self.restore_epoch,
+            &update,
+        ));
         let peers: Vec<_> = self.peers.keys().copied().collect();
         for id in peers {
             self.send_auth_status(id, None, None);
@@ -376,9 +399,13 @@ impl DocRoomActor {
         &mut self,
         actor_id: Uuid,
         decision: ReviewDecision,
+        expected: Option<String>,
         note: Option<String>,
         mut audit: NewAuditLog,
     ) -> Result<ApprovalReport, ServerError> {
+        if matches!(decision, ReviewDecision::Approved) {
+            self.check_frontiers(expected.as_deref().unwrap_or_default())?;
+        }
         let content = VersionContent::capture(&self.doc, &self.authors)?;
         let version = match decision {
             ReviewDecision::Approved => Some(NewVersion::capture(
@@ -442,7 +469,13 @@ impl DocRoomActor {
         Ok(self.refresh_approval(None).await?.report)
     }
 
-    async fn approval_diff(&mut self) -> Result<Vec<DiffBlock>, ServerError> {
+    async fn approval_diff(
+        &mut self,
+        expected: Option<String>,
+    ) -> Result<Vec<DiffBlock>, ServerError> {
+        if let Some(hash) = expected {
+            self.check_frontiers(&hash)?;
+        }
         let version_id = self
             .refresh_approval(None)
             .await?

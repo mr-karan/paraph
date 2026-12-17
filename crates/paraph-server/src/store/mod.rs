@@ -1198,6 +1198,7 @@ pub fn parse_rfc3339_utc(raw: &str) -> Result<OffsetDateTime, ServerError> {
 }
 
 pub(crate) struct InitialDocSnapshot {
+    pub warnings: Vec<String>,
     pub version_vector: Vec<u8>,
     pub frontiers: Vec<u8>,
     pub snapshot_blob: Vec<u8>,
@@ -1210,13 +1211,15 @@ pub(crate) fn build_initial_doc_snapshot(
 ) -> Result<InitialDocSnapshot, ServerError> {
     let doc = LoroDoc::new();
     init_empty_doc(&doc)?;
+    let mut warnings = Vec::new();
     if let Some((text, actor)) = markdown {
-        paraph_core::apply_raw_markdown_edit(
+        warnings = paraph_core::apply_raw_markdown_edit(
             &doc,
             text,
             paraph_core::WriteMode::DirectEdit,
             &actor,
-        )?;
+        )?
+        .warnings;
     }
     let snapshot_blob = doc
         .export(ExportMode::Snapshot)
@@ -1231,6 +1234,7 @@ pub(crate) fn build_initial_doc_snapshot(
     let frontiers = doc.oplog_frontiers().encode();
     let content_md = project_markdown(&doc, MarkdownExportMode::AcceptedBaseline)?.markdown;
     Ok(InitialDocSnapshot {
+        warnings,
         version_vector,
         frontiers,
         snapshot_blob,

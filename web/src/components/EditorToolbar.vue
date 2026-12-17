@@ -134,7 +134,7 @@ function runUndo(): void {
   if (!view) {
     return;
   }
-  undo(view.state, view.dispatch, view);
+  if (!suggestions.toggleDecision()) undo(view.state, view.dispatch, view);
 }
 
 function runRedo(): void {
@@ -145,7 +145,7 @@ function runRedo(): void {
   if (!view) {
     return;
   }
-  redo(view.state, view.dispatch, view);
+  if (!suggestions.toggleDecision(true)) redo(view.state, view.dispatch, view);
 }
 
 function insertDefaultTable(): void {
@@ -232,7 +232,7 @@ function setBlockStyle(event: Event): void {
         class="tool-btn"
         title="Undo (Mod-Z)"
         data-testid="btn-undo"
-        :disabled="isBlockMutationDisabled || !session.canUndo"
+        :disabled="isBlockMutationDisabled || (!session.canUndo && suggestions.checkpoint?.redo !== false)"
         @mousedown.prevent
         @click="runUndo"
       >
@@ -243,7 +243,7 @@ function setBlockStyle(event: Event): void {
         class="tool-btn"
         title="Redo (Mod-Shift-Z)"
         data-testid="btn-redo"
-        :disabled="isBlockMutationDisabled || !session.canRedo"
+        :disabled="isBlockMutationDisabled || (!session.canRedo && !suggestions.checkpoint?.redo)"
         @mousedown.prevent
         @click="runRedo"
       >

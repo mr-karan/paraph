@@ -18,14 +18,24 @@ await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login
     await screenshot(page, "PARAPH_M14_PREVIEW_DIR", name);
   }
   const base = await page.evaluate("location.origin");
+  await page.waitForSelector('[data-testid="docs-empty-state"] [data-testid="btn-empty-new-doc"]:enabled');
+  await screenshot(page, "PARAPH_LIST_SCREENSHOTS", "empty");
   const target = await api(page, "/api/v1/docs", "POST", { title: "Style guide", slug: "style-guide" });
+  await api(page, `/api/v1/docs/${target.id}`, "DELETE");
+  await page.clickSelector("#space-trash");
+  await page.waitForSelector('[data-doc-slug="style-guide"] [data-testid="btn-doc-restore"]');
+  await screenshot(page, "PARAPH_LIST_SCREENSHOTS", "trash");
+  await page.clickSelector('[data-testid="btn-doc-restore"]');
+  await page.waitForSelector('[data-testid="docs-empty-state"]');
+  await page.clickSelector("#space-all");
+  await page.waitForSelector('[data-doc-slug="style-guide"]');
   const source = await api(page, "/api/v1/docs", "POST", { title: "Editorial notes", slug: "editorial-notes" });
   await page.navigate(base);
   async function folder(button, name) {
     await page.clickSelector(button);
     await page.setInputValue("dialog input", name);
     await page.clickSelector(submit);
-    await waitFor(page, name, `[...document.querySelectorAll(".folder-toggle")].some(el => el.textContent.trim() === ${JSON.stringify(name)})`);
+    await waitFor(page, name, `[...document.querySelectorAll(".folder-name")].some(el => el.textContent.trim() === ${JSON.stringify(name)})`);
   }
   await folder(".new-folder", "Publications");
   await folder('[aria-label="New subfolder"]', "Editorial");
@@ -49,7 +59,9 @@ await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login
   await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   assert(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Folder tree overflows phone viewport");
   await page.send("Emulation.clearDeviceMetricsOverride");
-  await page.clickSelector(row);
+  await page.evaluate(`document.querySelector('${row} .doc-row-title').focus()`);
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", windowsVirtualKeyCode: 13 });
   await page.waitForEditorLive();
   await page.clickSelector('.editor-header [aria-label="Move to folder"]');
   await page.waitForSelector(`dialog option[value="${child.id}"]`);
@@ -71,6 +83,7 @@ await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login
   await page.waitForSelector(link);
   const exportText = `fetch('/api/v1/docs/${source.id}/export?format=md').then(r => r.text())`;
   await waitFor(page, "persisted Markdown", `(async () => (await ${exportText}).includes("[[style-guide]]"))()`);
+  await waitFor(page, "wiki-link committed", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
   await page.navigate(base + "/d/" + source.slug);
   await page.waitForEditorLive();
   assert(await page.evaluate(`document.querySelector('${link}')?.textContent === "[[style-guide]]"`), "Stored wiki-link changed");
@@ -92,6 +105,7 @@ await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login
   await key(page, "Enter");
   await waitFor(page, "suggested wiki-link", 'document.querySelector(".ProseMirror").textContent.includes("[[editorial-notes]]")');
   await waitFor(page, "suggested Markdown export", `fetch("/api/v1/docs/${target.id}/export?format=critic").then(r => r.text()).then(md => md.includes("{++[[editorial-notes]]++}"))`);
+  await waitFor(page, "suggestion committed", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
   const proposed = await snapshot(page);
   assert(proposed.open.length > 0 && !proposed.markdown.includes("editorial"), "Autocomplete must leave the accepted baseline unchanged");
 

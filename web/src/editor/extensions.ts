@@ -2,7 +2,7 @@ import { ParaphImage, type ImageUploadOptions } from "./image-upload";
 import { codeHighlightPlugin, codeLanguages } from "./code-highlight";
 import { MathRenderError, renderMath } from "./math";
 import { renderMermaid } from "./mermaid";
-import { Extension, Mark as TiptapMark, mergeAttributes } from "@tiptap/core";
+import { Extension, Mark as TiptapMark, Node as TiptapNode, mergeAttributes } from "@tiptap/core";
 import Blockquote from "@tiptap/extension-blockquote";
 import Bold from "@tiptap/extension-bold";
 import BulletList from "@tiptap/extension-bullet-list";
@@ -29,6 +29,7 @@ import { LoroList, LoroMap, LoroText } from "loro-prosemirror/wasm";
 import {
   CHILDREN_KEY,
   type CursorEphemeralStore,
+  type CursorPluginOptions,
   type LoroDocType,
   LoroEphemeralCursorPlugin,
   LoroSyncPlugin,
@@ -54,7 +55,9 @@ import {
   type SuggestModeController,
 } from "./editor-suggestions";
 
-import { authorSlotFromId } from "../utils/presentation";
+import { h, render } from "vue";
+import AuthorName from "../components/AuthorName.vue";
+import { authorSlotFromId, isAgentActor, slotClass } from "../utils/presentation";
 
 const suggestingModePluginKey = new PluginKey("paraphSuggestingMode");
 
@@ -609,7 +612,17 @@ export const SuggestionDeleteMark = TiptapMark.create<SuggestionColorOptions>({
     return { resolveAuthorSlot: authorSlotFromId };
   },
   addAttributes() {
-    return commonSuggestionMarkAttributes("data-suggestion-delete");
+    return {
+      ...commonSuggestionMarkAttributes("data-suggestion-delete"),
+      deletionSource: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.getAttribute("data-deletion-source"),
+        renderHTML: (attrs: Record<string, unknown>) =>
+          typeof attrs["deletionSource"] === "string"
+            ? { "data-deletion-source": attrs["deletionSource"] }
+            : {},
+      },
+    };
   },
   parseHTML() {
     return [{ tag: "span[data-suggestion-delete]" }];
@@ -723,6 +736,32 @@ function leaveTable(view: EditorView, down: boolean, controller?: SuggestModeCon
   return true;
 }
 
+const createCursor: CursorPluginOptions["createCursor"] = (peerKey, { user }, view, focusPos) => {
+  const cursor = document.createElement("span");
+  cursor.className = `remote-cursor ${slotClass(user.colorIndex)}`;
+  cursor.dataset.peer = peerKey;
+  cursor.dataset.user = user.name;
+  cursor.contentEditable = "false";
+  const flag = document.createElement("span");
+  flag.className = "cursor-flag";
+  if (isAgentActor(user.id)) {
+    render(h(AuthorName, { name: user.name, agent: true }), flag);
+  } else {
+    flag.textContent = user.name;
+  }
+  cursor.append(flag);
+
+  // As with the default Loro cursor, put the flag below a wrapped line.
+  requestAnimationFrame(() => {
+    if (view.isDestroyed || !cursor.isConnected) return;
+    const pos = view.state.doc.resolve(Math.min(focusPos, view.state.doc.content.size));
+    if (pos.depth && view.coordsAtPos(pos.pos).top - view.coordsAtPos(pos.start()).top > 10) {
+      flag.classList.add("flag-below");
+    }
+  });
+  return cursor;
+};
+
 export function createLoroCollabExtension(
   doc: LoroDocType,
   ephemeralStore: CursorEphemeralStore,
@@ -740,7 +779,7 @@ export function createLoroCollabExtension(
         LoroSyncPlugin({ doc }),
         CommentHighlightPlugin(),
         LoroUndoPlugin({ doc, mergeInterval: 500 }),
-        LoroEphemeralCursorPlugin(ephemeralStore),
+        LoroEphemeralCursorPlugin(ephemeralStore, { createCursor }),
         keymap({
           ArrowDown: (_state, _dispatch, view) => !!view && leaveTable(view, true, suggestController),
           ArrowRight: (_state, _dispatch, view) => !!view && leaveTable(view, false, suggestController),
@@ -764,7 +803,7 @@ const SuggestionBlockAttributes = Extension.create<SuggestionColorOptions>({
     return [{
       types: ["paragraph", "heading", "blockquote", "bulletList", "orderedList", "taskList",
         "listItem", "taskItem", "codeBlock", "table", "tableRow", "tableCell", "tableHeader",
-        "horizontalRule", "hardBreak"],
+        "horizontalRule", "hardBreak", "footnoteReference", "footnoteDefinition", "image"],
       attributes: {
         suggestionBlock: {
           default: null,
@@ -1015,7 +1054,37 @@ export function createParaphEditorExtensions(
     BulletList,
     OrderedList,
     ListItem,
-    TaskList.configure({ HTMLAttributes: { class: "doc-tasklist" } }),
+    TaskList.extend({
+      addAttributes() {
+        return { start: { default: null, parseHTML: () => null } };
+      },
+      renderHTML({ node, HTMLAttributes }) {
+        return [node.attrs.start == null ? "ul" : "ol",
+          mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { "data-type": this.name }), 0];
+      },
+    }).configure({ HTMLAttributes: { class: "doc-tasklist" } }),
+    TiptapNode.create({
+      name: "footnoteReference",
+      group: "inline",
+      inline: true,
+      atom: true,
+      addAttributes() { return { label: { default: null, rendered: false } }; },
+      renderHTML({ node, HTMLAttributes }) {
+        return ["sup", HTMLAttributes, "[^" + String(node.attrs.label) + "]"];
+      },
+    }),
+    TiptapNode.create({
+      name: "footnoteDefinition",
+      group: "block",
+      content: "block*",
+      defining: true,
+      addAttributes() { return { label: { default: null, rendered: false } }; },
+      renderHTML({ node, HTMLAttributes }) {
+        return ["aside", HTMLAttributes,
+          ["span", { contenteditable: "false" }, "[^" + String(node.attrs.label) + "]:"],
+          ["div", 0]];
+      },
+    }),
     TaskItem.configure({ nested: true }),
     Table.configure({ resizable: false, HTMLAttributes: { class: "doc-table" } }),
     TableRow,
@@ -1023,7 +1092,16 @@ export function createParaphEditorExtensions(
     TableCell,
     HorizontalRule,
     HardBreak,
-    Link.extend({ inclusive: false }).configure({
+    Link.extend({
+      inclusive: false,
+      renderHTML(context) {
+        const href: unknown = context.HTMLAttributes.href;
+        if (typeof href !== "string" || !/^(https?:\/\/|mailto:)/i.test(href)) {
+          return ["span", { "data-destination": String(href ?? ""), title: String(href ?? "") }, 0];
+        }
+        return this.parent!(context);
+      },
+    }).configure({
       openOnClick: false,
       autolink: true,
     }),

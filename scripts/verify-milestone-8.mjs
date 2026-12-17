@@ -175,7 +175,7 @@ try {
   await offline(alice, false);
   await alice.waitForEditorLive();
   await hasProse(owner, "a local database");
-  assert(await alice.evaluate(unloadAllowed), "Synced editor still blocks reload");
+  await waitFor(alice, "durable acknowledgement allows reload", unloadAllowed);
   await key(alice, "z", 2);
   await hasProse(owner, baseline);
 
@@ -197,6 +197,28 @@ try {
     await hasText(reviewer, ".signoff-banner", "Your review is requested");
     await clickButton(reviewer, ".signoff-banner", "Review document");
     await reviewer.setInputValue("#signoff-note", "Ready for the next release.");
+    if (reviewer === alice) {
+      await alice.evaluate(`(() => {
+        const request = window.fetch;
+        window.fetch = (url, init) => {
+          if (!String(url).endsWith("/approvals") || init?.method !== "POST") return request(url, init);
+          window.fetch = request;
+          return new Promise(resolve => { window.releaseApproval = () => resolve(request(url, init)); });
+        };
+      })()`);
+      await clickButton(alice, review, "Approve");
+      await waitFor(alice, "approval held", "!!window.releaseApproval");
+      await replace(owner, "embedded database", "shared database");
+      await hasProse(alice, "shared database");
+      alice.expectedConflict = "/approvals";
+      await alice.evaluate("window.releaseApproval()");
+      await hasText(alice, review, "Review it again");
+      await hasText(alice, `${review} [data-testid="author-diff"] ins`, "shared");
+      const unchanged = await api(owner, `${path}/approvals`);
+      assert(unchanged.reviewers.every(item => item.status === "pending"), "Stale approval was recorded");
+      await replace(owner, "shared database", "embedded database");
+      await hasProse(alice, "embedded database");
+    }
     await clickButton(reviewer, review, "Approve");
     await hasStatus(owner, expected);
     await clickButton(reviewer, review, "Close review");
@@ -208,6 +230,11 @@ try {
   await clickButton(owner, review, "Diff since approval");
   await hasText(owner, `${review} [data-testid="author-diff"] ins`, "SQLite");
   await capture(owner, "review-panel-dark.png");
+  await hasProse(alice, "SQLite");
+  await replace(alice, "SQLite", "PostgreSQL");
+  await hasText(owner, `${review} [data-testid="author-diff"] ins`, "PostgreSQL");
+  await replace(alice, "PostgreSQL", "SQLite");
+  await hasText(owner, `${review} [data-testid="author-diff"] ins`, "SQLite");
   await clickButton(owner, review, "Close review");
 
   await owner.evaluate(`(() => {
