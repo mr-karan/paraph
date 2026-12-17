@@ -157,7 +157,10 @@ export function applySuggestFormatOnSelection(
   const hasExistingMark = schemaMark
     ? view.state.doc.rangeHasMark(from, to, schemaMark)
     : false;
-  const op: WasmSuggestFormatOp = hasExistingMark ? "remove" : "add";
+  // Replacing a link proposes the new destination, even over a linked range.
+  const op: WasmSuggestFormatOp = markType === "link"
+    ? (markAttrs ? "add" : "remove")
+    : (hasExistingMark ? "remove" : "add");
 
   const result = controller.applyFormatEdit(
     resolved.containerId,

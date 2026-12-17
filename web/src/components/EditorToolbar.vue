@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isSafeLinkHref } from "loro-prosemirror/wasm";
+import type { EditorSelection } from "../editor/editor-comments";
 import type { Editor } from "@tiptap/vue-3";
 import {
   Bold,
@@ -25,7 +27,7 @@ import {
 } from "lucide-vue-next";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { type EditorInteractionMode, redo, undo } from "loro-prosemirror";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import type { WasmBlockConversion, WasmNodeAttrs } from "loro-prosemirror";
 import { useSuggestionsStore } from "../stores/suggestions";
 import { useDocSessionStore } from "../stores/session";
@@ -34,6 +36,9 @@ const props = defineProps<{
   editor: Editor | undefined;
   canAddComment: boolean;
   hasCommentSelection: boolean;
+  selection: EditorSelection | null;
+  mobile: boolean;
+  suggestLink: (href: string | null) => boolean;
   markdown: boolean;
   canUploadImage: boolean;
 }>();
@@ -49,7 +54,15 @@ const emit = defineEmits<{
 
 const session = useDocSessionStore();
 const suggestions = useSuggestionsStore();
+const marks = [
+  { name: "bold", title: "Bold", icon: Bold },
+  { name: "italic", title: "Italic", icon: Italic },
+  { name: "strike", title: "Strikethrough", icon: Strikethrough },
+  { name: "code", title: "Inline Code", icon: Code },
+] as const;
 const linkOpen = ref(false);
+const selectionLink = ref(false);
+const linkField = ref<HTMLInputElement>();
 const linkAddress = ref("");
 const linkError = ref(false);
 const editorTick = ref(0);
@@ -158,22 +171,47 @@ function insertDefaultTable(): void {
     .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
     .run();
 }
-function openLinkEditor(open: boolean): void {
-  linkOpen.value = open;
+
+const showFormats = computed(() => !props.mobile && !isInlineFormatDisabled.value && !props.selection?.code);
+const selectionLeft = computed(() => {
+  const margin = selectionLink.value ? 184 : showFormats.value ? 128 : 54;
+  return Math.max(margin, Math.min(window.innerWidth - margin, props.selection?.left ?? 0));
+});
+watch(showFormats, enabled => { if (!enabled) selectionLink.value = false; });
+watch(() => props.selection, selection => { if (!selection) selectionLink.value = false; });
+
+function openLinkEditor(open: boolean, floating = false): void {
+  linkOpen.value = open && !floating;
+  selectionLink.value = open && floating;
   if (!open) return;
   const href: unknown = props.editor?.getAttributes("link")["href"];
   linkAddress.value = typeof href === "string" ? href : "";
   linkError.value = false;
+  if (floating) void nextTick(() => {
+    linkField.value?.focus({ preventScroll: true });
+    linkField.value?.select();
+  });
+}
+
+function closeLink() {
+  linkOpen.value = selectionLink.value = false;
+  props.editor?.view.focus();
 }
 
 function applyLink(remove = false): void {
-  if (!props.editor || isBlockMutationDisabled.value) return;
-  const chain = props.editor.chain().focus().extendMarkRange("link");
-  if (remove ? chain.unsetLink().run() : chain.setLink({ href: linkAddress.value.trim() }).run()) {
-    linkOpen.value = false;
-  } else {
+  const editor = props.editor;
+  if (!editor?.isEditable || isInlineFormatDisabled.value) return;
+  const href = linkAddress.value.trim();
+  if (!remove && (!href || !isSafeLinkHref(href) || !editor.can().setLink({ href }))) {
     linkError.value = true;
+    return;
   }
+  editor.commands.extendMarkRange("link");
+  const applied = session.mode === "suggesting"
+    ? props.suggestLink(remove ? null : href)
+    : remove ? editor.commands.unsetLink() : editor.commands.setLink({ href });
+  if (applied) closeLink();
+  else linkError.value = true;
 }
 
 function applyBlockStyle(type: WasmBlockConversion, level?: 1 | 2, toggle = false) {
@@ -269,49 +307,15 @@ function setBlockStyle(event: Event): void {
       <div class="tool-divider" />
 
       <button
-        type="button"
-        :class="['tool-btn', editor?.isActive('bold') ? 'is-active' : '']"
-        title="Bold"
-        data-testid="btn-bold"
+        v-for="mark in marks" :key="mark.name"
+        type="button" class="tool-btn"
+        :class="{ 'is-active': editor?.isActive(mark.name) }"
+        :title="mark.title" :aria-label="mark.title"
+        :data-testid="'btn-' + mark.name"
         :disabled="isInlineFormatDisabled"
         @mousedown.prevent
-        @click="handleInlineFormat('bold')"
-      >
-        <Bold :size="13" />
-      </button>
-      <button
-        type="button"
-        :class="['tool-btn', editor?.isActive('italic') ? 'is-active' : '']"
-        title="Italic"
-        data-testid="btn-italic"
-        :disabled="isInlineFormatDisabled"
-        @mousedown.prevent
-        @click="handleInlineFormat('italic')"
-      >
-        <Italic :size="13" />
-      </button>
-      <button
-        type="button"
-        :class="['tool-btn', editor?.isActive('strike') ? 'is-active' : '']"
-        title="Strikethrough"
-        data-testid="btn-strike"
-        :disabled="isInlineFormatDisabled"
-        @mousedown.prevent
-        @click="handleInlineFormat('strike')"
-      >
-        <Strikethrough :size="13" />
-      </button>
-      <button
-        type="button"
-        :class="['tool-btn', editor?.isActive('code') ? 'is-active' : '']"
-        title="Inline Code"
-        data-testid="btn-code"
-        :disabled="isInlineFormatDisabled"
-        @mousedown.prevent
-        @click="handleInlineFormat('code')"
-      >
-        <Code :size="13" />
-      </button>
+        @click="handleInlineFormat(mark.name)"
+      ><component :is="mark.icon" :size="13" /></button>
       <button
         type="button"
         class="tool-btn"
@@ -329,7 +333,7 @@ function setBlockStyle(event: Event): void {
             :class="{ 'is-active': editor?.isActive('link') }"
             title="Link"
             aria-label="Link"
-            :disabled="isBlockMutationDisabled || (!editor?.isActive('link') && (editor?.state.selection.empty ?? true))"
+            :disabled="isInlineFormatDisabled || (!editor?.isActive('link') && (editor?.state.selection.empty ?? true))"
             @mousedown.prevent
           ><Link2 :size="15" /></button>
         </PopoverTrigger>
@@ -489,5 +493,34 @@ function setBlockStyle(event: Event): void {
         </button>
       </div>
     </div>
+  </div>
+  <div
+    v-if="selection && !linkOpen"
+    class="selection-toolbar" :class="{ 'comment-only': !showFormats }"
+    role="toolbar" aria-label="Text selection"
+    :style="{ left: selectionLeft + 'px', top: selection.top + 'px' }"
+  >
+    <template v-if="showFormats">
+      <form v-if="selectionLink" class="toolbar-link-form" @submit.prevent="applyLink()" @keydown.esc.stop.prevent="closeLink">
+        <input ref="linkField" v-model="linkAddress" class="text-input" aria-label="Link address"
+          placeholder="Link address" required :aria-invalid="linkError" @input="linkError = false" @keydown.enter.prevent="applyLink()" />
+        <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+        <button v-if="editor?.isActive('link')" type="button" class="btn btn-ghost btn-sm" @click="applyLink(true)">Remove</button>
+        <span v-if="linkError" class="comment-error" role="alert">Cannot apply link</span>
+      </form>
+      <template v-else>
+        <button v-for="mark in marks" :key="mark.name" type="button" class="tool-btn"
+          :class="{ 'is-active': editor?.isActive(mark.name) }" :aria-pressed="editor?.isActive(mark.name)"
+          :title="mark.title" :aria-label="mark.title" @mousedown.prevent @click="handleInlineFormat(mark.name)"
+        ><component :is="mark.icon" :size="14" /></button>
+        <button type="button" class="tool-btn" title="Link" aria-label="Link"
+          :class="{ 'is-active': editor?.isActive('link') }" @mousedown.prevent @click="openLinkEditor(true, true)"
+        ><Link2 :size="15" /></button>
+        <div class="tool-divider" />
+      </template>
+    </template>
+    <button v-if="!selectionLink" type="button" class="tool-btn comment-selection-pill" data-testid="add-comment-selection"
+      @pointerdown.prevent @click="emit('addComment')"
+    ><MessageSquare :size="13" /> Comment</button>
   </div>
 </template>

@@ -11,6 +11,8 @@ import {
 export {
   default as initParaphCore,
   paraphCoreVersion,
+  isSafeLinkHref,
+  BlockProtection,
   createInitializedSnapshot,
   diffProsemirrorVersions,
   LoroDoc,

@@ -45,6 +45,16 @@ The intervals and thresholds are set under `[server]` and `[crdt]` in [`config.s
 - **Comments** anchor to Loro stable cursors, so threads stay attached while surrounding text moves. A thread whose text is deleted is marked orphaned rather than lost.
 - **Approvals** store the approved ProseMirror projection and a SHA-256 attestation over the Loro frontiers. The reviewer's browser sends the hash of the text it showed, and the server refuses the approval if the document has moved on. When approvals are read, `check_approval_staleness` compares that projection with the current document and reports `Fresh` or `Outdated { edit_count }`.
 
+### Reordering blocks
+
+A ProseMirror drop normally deletes and reinserts content. The binding can match equal siblings by content, and a Loro list insertion creates a new map and new text containers. Copying the suggestion marks alone would leave comment and presence cursors pointing at unreachable text. Concurrent writes to that text would also become invisible.
+
+In Editing mode, a move normally reinserts just the selected top-level block. If it has an open or resolved comment, draft, or pending suggestion, the editor preserves its containers and reinserts the crossed siblings instead. It refuses to recreate annotated blocks on either side, split a comment or structural replacement, or move a top-level structural proposal. Delete also refuses annotated blocks. A remote cursor on the selected block favors preserving it when the crossed siblings have no annotations or remote cursors. With cursors on both sides and no annotations, the editor copies just the selected block. Each move is one undoable commit.
+
+**Concurrency limit.** A move or Undo gives reinserted blocks new IDs, so unsynced typing or proposals targeting their old containers can become invisible and new comments or presence cursors can be orphaned. This includes the selected block if the editor has not yet received the other writer’s cursor or updates.
+
+Suggesting mode has no block controls. Structural replacements require contiguous groups and reject pending descendants. A delete and an insert with a shared ID would neither preserve the original subtree on acceptance nor enforce an indivisible move. Supporting that needs a proposal referencing a stable block and destination, validated and resolved together, plus storage that can reorder blocks by identity.
+
 ## Markdown round trips
 
 Rich mode edits the Loro document through ProseMirror. Markdown mode edits the projected GFM source in CodeMirror 6. A Markdown edit is diffed block by block against the current projection and applied as the smallest set of Loro operations, so untouched blocks keep their comment anchors and open suggestions. In Suggesting mode the same diff is applied as suggestion marks instead of direct edits.

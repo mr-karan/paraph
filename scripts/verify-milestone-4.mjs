@@ -206,6 +206,9 @@ async function main() {
 
   console.log("[1/6] Draft, mentions, ACL, and live role visibility");
   await selectText(commenter, phrase);
+  await commenter.waitForSelector(pill);
+  assert(await commenter.evaluate('document.querySelectorAll(".selection-toolbar button").length === 1'),
+    "Comment-only role must see only the comment action");
   await commenter.clickSelector(pill);
   await commenter.waitForSelector(".comment-highlight-draft");
   await commenter.clickSelector(".ProseMirror p:first-child");

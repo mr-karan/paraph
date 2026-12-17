@@ -2421,15 +2421,118 @@ body,
   border-radius: 3px;
 }
 
-.comment-selection-pill {
+@media (width >= 1024px) {
+  .reading-col { padding-left: 40px; }
+  .reading-measure.prose { position: relative; }
+}
+
+@media (width < 1024px) {
+  .block-controls { display: none; }
+}
+
+.block-grip {
+  position: absolute;
+  left: -34px;
+  padding: 0 5px;
+  color: var(--ink-tertiary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.block-grip::after {
+  content: "";
+  position: absolute;
+  inset: 0 -9px 0 0;
+}
+
+.block-grip:active { cursor: grabbing; }
+
+.block-menu {
+  position: absolute;
+  left: -34px;
+  z-index: 16;
+  min-width: 178px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.block-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  font: 500 12px var(--font-ui);
+  border-radius: var(--r-xs);
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.block-menu button:disabled { opacity: 0.4; cursor: default; }
+.block-menu button:hover:enabled { background: var(--bg-subtle); }
+.block-menu button:last-child { color: var(--status-danger-fg); }
+.block-menu kbd { margin-left: auto; color: var(--ink-tertiary); font: 11px var(--font-ui); }
+
+.block-drop {
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.block-drop::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: -3px;
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: inherit;
+}
+
+.selection-toolbar {
   position: fixed;
   z-index: 15;
   transform: translate(-50%, -100%);
-  border-radius: var(--r-pill);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
   background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+}
+
+.selection-toolbar.comment-only {
+  border-radius: var(--r-pill);
   border-color: var(--comment-bd);
+}
+
+.selection-toolbar .comment-selection-pill {
   color: var(--comment-fg);
-  box-shadow: var(--shadow-sm);
+}
+
+.selection-toolbar .toolbar-link-form {
+  flex-wrap: wrap;
+  width: 340px;
+  padding: 2px;
+}
+
+.selection-toolbar .text-input {
+  flex: 1;
+}
+
+.selection-toolbar .comment-error {
+  flex-basis: 100%;
+  padding-left: 4px;
 }
 
 .m-card {
@@ -3130,7 +3233,7 @@ body,
 }
 
 @media (pointer: coarse) {
-  .comment-selection-pill {
+  .selection-toolbar {
     display: none;
   }
 
@@ -4776,7 +4879,7 @@ body,
   }
 
   .editor-shell :is(.editor-header, .editor-toolbar, .outline-rail, .comment-rail, .margin-rail,
-    .resolved-drawer, .mob-sheet, .signoff-banner, .review-strip, .rescue-banner, .raw-markdown, .comment-selection-pill,
+    .resolved-drawer, .mob-sheet, .signoff-banner, .review-strip, .rescue-banner, .raw-markdown, .selection-toolbar, .block-controls,
     .comment-service-error, .slash-menu, .doc-codebar button, .doc-codebar select, .remote-cursor, .cursor-flag, .sheet-title,
     .doc-trashed-banner),
   :is(.editorial-dialog, .editorial-dialog-overlay, .modal-overlay, .signoff-panel, .history-dialog,

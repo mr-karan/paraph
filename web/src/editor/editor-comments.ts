@@ -1,3 +1,4 @@
+import { NodeSelection } from "prosemirror-state";
 import type { Editor } from "@tiptap/core";
 import {
   captureCommentAnchor, commentPluginKey, loroSyncPluginKey,
@@ -8,6 +9,14 @@ import { ApiClientError, refreshCommentAnchor, type CommentAnchorUpdate } from "
 import { DRAFT_COMMENT_ID, useCommentsStore } from "../stores/comments";
 import { useDocSessionStore } from "../stores/session";
 import { useSuggestionsStore } from "../stores/suggestions";
+
+export interface EditorSelection {
+  from: number;
+  to: number;
+  left: number;
+  top: number;
+  code: boolean;
+}
 
 export function useEditorComments(
   editor: Readonly<ShallowRef<Editor | undefined>>,
@@ -22,7 +31,9 @@ export function useEditorComments(
   const coarseQuery = matchMedia("(pointer: coarse)");
   const mobile = ref(mobileQuery.matches);
   const coarse = ref(coarseQuery.matches);
-  const selection = ref<{ from: number; to: number; left: number; top: number } | null>(null);
+  const selection = ref<EditorSelection | null>(null);
+  let dragging = false;
+  let dismissed: EditorSelection | null = null;
   const locked = computed(() => session.docTrashed || session.accessRevoked || session.accessDenied);
   const canComment = computed(() => session.isHydrated && !!session.docUuid &&
     session.role !== "view" && !locked.value);
@@ -128,10 +139,20 @@ export function useEditorComments(
   function measureSelection() {
     selectionFrame = null;
     const view = editor.value?.view;
+    // Focusing the URL field replaces the native range. Keep the editor range
+    // until the field is closed, or a document change invalidates it.
+    if (document.activeElement?.closest(".selection-toolbar") && view && selection.value) {
+      const { from, to } = view.state.selection;
+      if (selection.value.from === from && selection.value.to === to) return;
+      selection.value = null;
+      return;
+    }
     const native = window.getSelection();
-    if (!canComment.value || !view || view.isDestroyed || !native || native.isCollapsed ||
+    if (dragging || !canComment.value || !view || view.isDestroyed ||
+        view.state.selection instanceof NodeSelection || !native || native.isCollapsed ||
         !native.anchorNode || !native.focusNode ||
         !view.dom.contains(native.anchorNode) || !view.dom.contains(native.focusNode)) {
+      if (native?.isCollapsed) dismissed = null;
       selection.value = null;
       return;
     }
@@ -143,11 +164,23 @@ export function useEditorComments(
     }
     const from = Math.min(start, end);
     const to = Math.max(start, end);
+    if (dismissed?.from === from && dismissed.to === to) return;
+    dismissed = null;
     const rect = native.getRangeAt(0).getBoundingClientRect();
+    const viewport = canvas.value?.closest(".workspace-split")?.getBoundingClientRect();
+    if (!native.toString() || (viewport && (rect.bottom < viewport.top || rect.top > viewport.bottom))) {
+      selection.value = null;
+      return;
+    }
+    let code = false;
+    view.state.doc.nodesBetween(from, to, node => {
+      if (node.type.name === "codeBlock") code = true;
+      return !code;
+    });
     selection.value = {
-      from, to,
-      left: Math.max(46, Math.min(window.innerWidth - 46, rect.left + rect.width / 2)),
-      top: Math.max(52, rect.top - 8),
+      from, to, code,
+      left: rect.left + rect.width / 2,
+      top: Math.max(52, viewport?.top ?? 0, rect.top - 8),
     };
   }
 
@@ -169,7 +202,7 @@ export function useEditorComments(
       comments.draftAnchor = anchor;
     }
     activate(DRAFT_COMMENT_ID);
-    selection.value = null;
+    dismissSelection();
     return true;
   }
 
@@ -183,14 +216,30 @@ export function useEditorComments(
     if (id) activate(id);
   }
 
+  function finishDrag() {
+    if (!dragging) return;
+    dragging = false;
+    scheduleSelection();
+  }
+
+  function dismissSelection() {
+    dismissed = selection.value;
+    selection.value = null;
+  }
+
   function onOutsidePointer(event: PointerEvent) {
     const element = targetFor(event);
-    if (!element) return;
+    if (!element || element.closest(".selection-toolbar")) return;
+    dismissed = null;
+    if (canvas.value?.contains(element) && event.pointerType === "mouse") {
+      dragging = true;
+      selection.value = null;
+    }
     if (comments.draftAnchor && !comments.draftBody.trim() &&
-        !element.closest("[data-card-id='draft'], .mob-sheet, .comment-selection-pill, .mobile-add-comment")) {
+        !element.closest("[data-card-id='draft'], .mob-sheet, .mobile-add-comment")) {
       comments.discardDraft();
     }
-    if (!element.closest(".comment-card, .suggestion-card, .review-strip, .resolved-drawer, .mob-sheet, .comment-highlight, [data-suggestion-id], .comment-selection-pill, .mobile-add-comment")) {
+    if (!element.closest(".comment-card, .suggestion-card, .review-strip, .resolved-drawer, .mob-sheet, .comment-highlight, [data-suggestion-id], .mobile-add-comment")) {
       comments.activeId = null;
     }
   }
@@ -231,6 +280,8 @@ export function useEditorComments(
     comments.reset();
     selection.value = null;
     visitedHash = "";
+    dismissed = null;
+    dragging = false;
     if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     scrollFrame = null;
   }
@@ -269,6 +320,10 @@ export function useEditorComments(
   onMounted(() => {
     document.addEventListener("selectionchange", scheduleSelection);
     document.addEventListener("pointerdown", onOutsidePointer);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    window.addEventListener("blur", finishDrag);
+    window.addEventListener("dragend", finishDrag);
     window.addEventListener("scroll", scheduleSelection, { capture: true, passive: true });
     window.addEventListener("resize", viewportChanged);
     coarseQuery.addEventListener("change", viewportChanged);
@@ -276,6 +331,10 @@ export function useEditorComments(
   onBeforeUnmount(() => {
     document.removeEventListener("selectionchange", scheduleSelection);
     document.removeEventListener("pointerdown", onOutsidePointer);
+    window.removeEventListener("pointerup", finishDrag);
+    window.removeEventListener("pointercancel", finishDrag);
+    window.removeEventListener("blur", finishDrag);
+    window.removeEventListener("dragend", finishDrag);
     window.removeEventListener("scroll", scheduleSelection, true);
     window.removeEventListener("resize", viewportChanged);
     coarseQuery.removeEventListener("change", viewportChanged);
@@ -285,6 +344,6 @@ export function useEditorComments(
 
   return {
     comments, mobile, coarse, selection, canComment,
-    activate, focusThread, onCanvasClick, onTransaction, reset, startDraft,
+    activate, dismissSelection, focusThread, onCanvasClick, onTransaction, reset, startDraft,
   };
 }

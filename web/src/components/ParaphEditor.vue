@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { hapticLight } from "../mobile/native";
-import { Check, CodeXml, Eye, Heading, History, MessageSquare, PanelLeft, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
+import { Check, CodeXml, Eye, Heading, History, PanelLeft, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -63,6 +63,7 @@ import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
 import DocumentOutlineRail, { type OutlineHeading } from "./DocumentOutlineRail.vue";
 import EditorHeader from "./EditorHeader.vue";
+import BlockControls from "./BlockControls.vue";
 import EditorToolbar from "./EditorToolbar.vue";
 import OfflineRescueBanner from "./OfflineRescueBanner.vue";
 import ReviewBar from "./ReviewBar.vue";
@@ -858,6 +859,12 @@ watch(() => [session.docUuid, session.connectionStatus], () => {
   }
 });
 
+function suggestLink(href: string | null) {
+  const editor = editorRef.value;
+  if (!editor?.isEditable || isSessionLocked() || !activeSuggestController || session.mode !== "suggesting") return false;
+  return applySuggestFormatOnSelection(editor.view, activeSuggestController, "link", href ? { href } : null);
+}
+
 function handleSuggestFormat(
   markType: "bold" | "italic" | "strike" | "code",
 ): void {
@@ -1166,6 +1173,9 @@ const unregisterPalette = palette.registerActions(() => {
 
 function handleEditorKeydown(event: KeyboardEvent): void {
   const target = event.target instanceof Element ? event.target : null;
+  if (event.key === "Escape" && selection.value && !target?.closest(".selection-toolbar, input, textarea, dialog")) {
+    editorComments.dismissSelection();
+  }
   if (!event.defaultPrevented && !event.repeat && !event.isComposing &&
       (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey &&
       event.key.toLowerCase() === "m" && !target?.closest('dialog, [role="dialog"]')) {
@@ -1336,6 +1346,9 @@ onBeforeUnmount(() => {
       :markdown="markdown"
       :can-upload-image="imageUpload.canUpload()"
       :can-add-comment="canComment && !markdown"
+      :selection="!slashMenu && !wikiMenu && !coarse && canComment && !markdown ? selection : null"
+      :mobile="mobile"
+      :suggest-link="suggestLink"
       :has-comment-selection="selection !== null || comments.draftAnchor !== null"
       @select-surface="selectSurface($event, true)"
       @add-image="handleAddImage"
@@ -1391,6 +1404,8 @@ onBeforeUnmount(() => {
               @click="handleCanvasClick"
             >
               <EditorContent :editor="editorRef" />
+              <BlockControls v-if="collabClient && editorRef && editorCanvas && !markdown && sourceMode === 'edit' && !slashMenu && !wikiMenu"
+                :editor="editorRef" :canvas="editorCanvas" :presence="collabClient.ephemeralStore" />
             </div>
             <DocumentBacklinks v-if="session.docUuid && !session.accessDenied && !session.accessRevoked && !session.docTrashed" :doc-id="session.docUuid" />
           </section>
@@ -1400,15 +1415,6 @@ onBeforeUnmount(() => {
       <CommentInspector :mobile="mobile" :can-comment="canComment" :can-reply="canReplyToSuggestion" @focus="focusMarginCard($event, true)" />
     </main>
 
-    <button
-      v-if="!markdown && selection && canComment && !coarse"
-      class="btn comment-selection-pill"
-      type="button"
-      data-testid="add-comment-selection"
-      :style="{ left: `${selection.left}px`, top: `${selection.top}px` }"
-      @pointerdown.prevent
-      @click="editorComments.startDraft()"
-    ><MessageSquare :size="13" /> Comment</button>
     <div v-if="wikiMenu" id="wiki-options" class="slash-menu wiki-menu" role="listbox" aria-label="Link to document"
       :style="{ left: wikiMenu.left + 'px', top: wikiMenu.top + 'px' }" @mousedown.prevent>
       <button v-for="(item, i) in wikiMenu.items" :key="item.slug" :id="'wiki-option-' + item.slug" role="option" tabindex="-1"

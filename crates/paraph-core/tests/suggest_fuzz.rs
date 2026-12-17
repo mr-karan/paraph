@@ -2,6 +2,7 @@ use loro::{
     Container, ContainerID, ContainerTrait, ExportMode, LoroDoc, LoroList, LoroMap, LoroValue,
     ToJson, UndoManager, ValueOrContainer,
 };
+use paraph_core::BlockProtection::{Comment, Plain, RemoteCursor};
 use paraph_core::{
     accept_all_suggestions, accept_suggestion, build_suggest_block_attr,
     build_suggest_delete_multiblock, build_suggest_format_edit, build_suggest_insert_blocks,
@@ -1629,4 +1630,136 @@ fn proposal_revisions_follow_covered_text_and_nested_edits_only() {
         extract_open_suggestions(&doc).unwrap(),
         extract_open_suggestions(&doc.fork()).unwrap()
     );
+}
+
+#[test]
+fn reordering_around_an_annotated_block_preserves_its_identity_and_concurrent_edits() {
+    let doc = document(&[paragraph("Keep"), paragraph("Other")]);
+    let original = map_at(&blocks(&doc), 0).id();
+    let id = text(&doc, 0);
+    let cursor = doc
+        .get_text(id.clone())
+        .get_cursor(2, loro::cursor::Side::Middle)
+        .unwrap();
+    let writer = actor("Writer");
+    let format = build_suggest_format_edit(
+        &doc.fork(),
+        &id,
+        0..4,
+        "bold",
+        None,
+        FormatOp::Add,
+        &writer,
+        "format",
+        1,
+    )
+    .unwrap();
+    submit(&doc, &mut None, &writer, &format);
+    let before = doc.oplog_vv();
+    assert!(paraph_core::edit_block(&doc, 0, None, Plain, Plain).is_err());
+    assert!(paraph_core::edit_block(&doc, 1, Some(0), Comment, Plain).is_err());
+    assert_eq!(doc.oplog_vv(), before);
+    let peer = doc.fork();
+    let vv = doc.oplog_vv();
+    peer.get_text(id.clone()).insert(0, "Also ").unwrap();
+    peer.commit();
+
+    let mut undo = UndoManager::new(&doc);
+    let siblings = blocks(&doc);
+    paraph_core::edit_block(&doc, 0, Some(1), Plain, Plain).unwrap();
+    doc.import(&peer.export(ExportMode::updates(&vv)).unwrap())
+        .unwrap();
+    for index in [1, 0] {
+        assert_eq!(map_at(&siblings, index).id(), original);
+        assert_eq!(text(&doc, index), id);
+        assert_eq!(doc.get_cursor_pos(&cursor).unwrap().current.pos, 7);
+        let open = extract_open_suggestions(&doc).unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, "format");
+        assert_eq!(open[0].author_id, writer.actor_key);
+        if index == 1 {
+            assert_eq!(markdown(&doc), "Other\n\nAlso Keep");
+            assert!(undo.undo().unwrap());
+        }
+    }
+    assert_eq!(markdown(&doc), "Also Keep\n\nOther");
+}
+
+#[test]
+fn moving_a_plain_block_preserves_all_three_crossed_siblings_and_concurrent_typing() {
+    let doc = document(&[
+        paragraph("A"),
+        paragraph("B"),
+        paragraph("C"),
+        paragraph("D"),
+    ]);
+    let ids = (0..4).map(|i| text(&doc, i)).collect::<Vec<_>>();
+    let peer = doc.fork();
+    let vv = doc.oplog_vv();
+    peer.get_text(ids[1].clone()).insert(1, "!").unwrap();
+    peer.commit();
+
+    let mut undo = UndoManager::new(&doc);
+    paraph_core::edit_block(&doc, 3, Some(0), Plain, Plain).unwrap();
+    assert_ne!(text(&doc, 0), ids[3]);
+    doc.import(&peer.export(ExportMode::updates(&vv)).unwrap())
+        .unwrap();
+    assert_eq!(markdown(&doc), "D\n\nA\n\nB!\n\nC");
+    for (i, id) in ids[..3].iter().enumerate() {
+        assert_eq!(&text(&doc, i + 1), id);
+    }
+    assert!(undo.undo().unwrap());
+    assert_eq!(markdown(&doc), "A\n\nB!\n\nC\n\nD");
+    for (i, id) in ids[..3].iter().enumerate() {
+        assert_eq!(&text(&doc, i), id);
+    }
+}
+
+#[test]
+fn comments_outrank_cursor_hints_and_two_cursors_favour_copying_one_block() {
+    let doc = document(&[paragraph("A"), paragraph("B"), paragraph("C")]);
+    let first = text(&doc, 0);
+    let middle = text(&doc, 1);
+    assert!(paraph_core::edit_block(&doc, 0, Some(2), Comment, Comment).is_err());
+    assert!(paraph_core::edit_block(&doc, 0, None, Comment, Plain).is_err());
+    paraph_core::edit_block(&doc, 0, Some(2), RemoteCursor, RemoteCursor).unwrap();
+    assert_ne!(text(&doc, 2), first);
+    assert_eq!(text(&doc, 0), middle);
+    paraph_core::edit_block(&doc, 2, Some(0), RemoteCursor, Comment).unwrap();
+    assert_eq!(text(&doc, 1), middle);
+}
+
+#[test]
+fn list_reinsertion_does_not_forward_concurrent_typing_to_the_copy() {
+    let doc = document(&[paragraph("First"), paragraph("Second")]);
+    let peer = doc.fork();
+    let original = text(&doc, 0);
+    peer.get_text(original.clone()).insert(0, "New ").unwrap();
+    peer.commit();
+    paraph_core::edit_block(&doc, 0, Some(1), Plain, Plain).unwrap();
+    assert_ne!(text(&doc, 1), original);
+    doc.import(&peer.export(ExportMode::updates(&doc.oplog_vv())).unwrap())
+        .unwrap();
+    assert_eq!(markdown(&doc), "Second\n\nFirst");
+}
+
+#[test]
+fn block_commands_use_indices_and_never_grant_suggesters_raw_moves() {
+    let doc = document(&[paragraph("Same"), paragraph("Same"), paragraph("Last")]);
+    let peer = doc.fork();
+    let selected = text(&peer, 1);
+    paraph_core::edit_block(&peer, 1, Some(0), Comment, Plain).unwrap();
+    assert_eq!(text(&peer, 0), selected);
+    assert_update_rejected(&doc, &peer);
+    paraph_core::edit_block(&peer, 0, Some(2), RemoteCursor, Plain).unwrap();
+    assert_eq!(text(&peer, 2), selected);
+    assert_eq!(markdown(&peer), "Same\n\nLast\n\nSame");
+    paraph_core::edit_block(&peer, 2, Some(0), Comment, RemoteCursor).unwrap();
+    assert_eq!(text(&peer, 0), selected);
+    for _ in 0..3 {
+        paraph_core::edit_block(&peer, 0, None, Plain, Plain).unwrap();
+        validate_doc_schema(&peer).unwrap();
+    }
+    assert_eq!(blocks(&peer).len(), 1);
+    assert_eq!(markdown(&peer), "");
 }

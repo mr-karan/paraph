@@ -103,7 +103,7 @@ export async function selectText(session, text, start = 0, end = text.length) {
 }
 
 export async function key(session, key, modifiers = 0) {
-  const codes = { Tab: 9, ArrowRight: 39, ArrowDown: 40, Enter: 13, Backspace: 8, Delete: 46, z: 90, Z: 90 };
+  const codes = { Escape: 27, ArrowUp: 38, Tab: 9, ArrowRight: 39, ArrowDown: 40, Enter: 13, Backspace: 8, Delete: 46, z: 90, Z: 90 };
   const data = { key, modifiers, code: key.toLowerCase() === "z" ? "KeyZ" : key, windowsVirtualKeyCode: codes[key] };
   await session.send("Input.dispatchKeyEvent", { type: "keyDown", ...data });
   await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...data });
@@ -183,6 +183,159 @@ export async function screenshot(session, env, name) {
   writeFileSync(join(dir, `${name}.png`), Buffer.from(data, "base64"));
 }
 
+async function verifySelectionAndBlocks(owner, writer) {
+  const original = ["First", "Keep these words", "Last"];
+  await createDocument(owner, original, [[writer, "suggest"]]);
+  const bar = ".selection-toolbar";
+  const link = bar + ' [aria-label="Link"]';
+  const field = bar + " input";
+  await selectText(owner, "these");
+  await owner.waitForSelector(bar);
+  assert(await owner.evaluate('document.activeElement.matches(".ProseMirror")'), "Selection toolbar stole focus");
+  for (const title of ["Bold", "Italic", "Strikethrough", "Inline Code"]) {
+    const button = bar + ' [aria-label="' + title + '"]';
+    await owner.clickSelector(button);
+    await owner.waitForSelector(button + ".is-active");
+    await owner.clickSelector(button);
+    await waitFor(owner, "format removed", `!document.querySelector('${button}.is-active')`);
+  }
+  await owner.clickSelector(link);
+  await owner.waitForSelector(field + ":focus");
+  await key(owner, "Escape");
+  await owner.waitForSelector(link);
+  await owner.clickSelector(link);
+  await owner.setInputValue(field, "javascript:alert(1)");
+  await key(owner, "Enter");
+  await owner.waitForSelector(bar + ' [role="alert"]');
+  for (const url of ["https://example.org/a", "https://example.org/b"]) {
+    await owner.setInputValue(field, url);
+    await key(owner, "Enter");
+    await owner.waitForSelector('.ProseMirror a[href="' + url + '"]');
+    await owner.clickSelector(link);
+    await waitFor(owner, "existing URL", `document.querySelector('${field}')?.value === '${url}'`);
+  }
+  await clickButton(owner, bar, "Remove");
+  await waitFor(owner, "link removed", '!document.querySelector(".ProseMirror a")');
+  await key(owner, "Escape");
+  await waitFor(owner, "selection toolbar dismissed", `!document.querySelector('${bar}')`);
+  await selectText(owner, "Keep");
+  await owner.clickSelector('[data-testid="add-comment-selection"]');
+  await owner.setInputValue('[data-testid="comment-input"]', "Keep this anchor");
+  await owner.clickSelector('[data-card-id="draft"] button[type="submit"]');
+  const highlight = '.comment-highlight:not([data-comment-id="draft"])';
+  await writer.waitForSelector(highlight);
+  const thread = await writer.evaluate(`document.querySelector('${highlight}').dataset.commentId`);
+  await selectText(writer, "words");
+  await writer.clickSelector(bar + ' [aria-label="Italic"]');
+  await selectText(writer, "these");
+  await writer.clickSelector(link);
+  await writer.setInputValue(field, "https://example.org/notes");
+  await key(writer, "Enter");
+  const sessions = [owner, writer];
+  const proposed = await converge(sessions, original.join("\n\n"), 2);
+  assert(proposed.open.every(s => s.kind === "format"), "Expected two formatting proposals");
+  const ids = state => state.open.map(s => s.id + ":" + s.authorId).sort().join();
+  async function order(...indices) {
+    const state = await converge(sessions, indices.map(i => original[i]).join("\n\n"), 2);
+    assert(ids(state) === ids(proposed), "A move changed a proposal's identity");
+    for (const session of sessions) {
+      await waitFor(session, "original comment on moved block", `[...document.querySelectorAll(
+        '.ProseMirror > p:nth-of-type(${indices.indexOf(1) + 1}) [data-comment-id="${thread}"]')]
+        .map(span => span.textContent).join("") === "Keep"`);
+    }
+  }
+  async function point(session, selector, fraction = 0.5) {
+    return session.evaluate(`(() => {
+      const r = document.querySelector('${selector}').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height * ${fraction} };
+    })()`);
+  }
+  const mouse = (session, point, type = "mouseMoved", buttons = 0) =>
+    session.send("Input.dispatchMouseEvent", { type, ...point, button: type === "mouseMoved" && !buttons ? "none" : "left", buttons, clickCount: 1 });
+  const middle = ".ProseMirror > p:nth-child(2)";
+  await mouse(writer, await point(writer, middle));
+  await key(writer, "ArrowDown", 9);
+  assert(await writer.evaluate('!document.querySelector(".block-grip")'), "Suggest role exposed a raw block move");
+  await order(0, 1, 2);
+  await selectText(owner, "Keep", 1, 1);
+  await mouse(owner, await point(owner, middle));
+  await owner.waitForSelector(".block-grip");
+  await mouse(owner, await point(owner, ".block-grip"), "mousePressed", 1);
+  const end = await point(owner, ".ProseMirror > p:last-child", 0.9);
+  await mouse(owner, end, "mouseMoved", 1);
+  await owner.waitForSelector(".block-drop");
+  await mouse(owner, end, "mouseReleased");
+  await order(0, 2, 1);
+  await key(owner, "z", 2);
+  await order(0, 1, 2);
+  await selectText(owner, "Keep", 1, 1);
+  await key(owner, "ArrowUp", 9);
+  await order(1, 0, 2);
+  await key(owner, "ArrowDown", 9);
+  await order(0, 1, 2);
+  for (const [selector, action] of [[middle, "Move up"], [".ProseMirror > p:first-child", "Move down"]]) {
+    await mouse(owner, await point(owner, selector));
+    await owner.clickSelector(".block-grip");
+    await owner.waitForSelector(".block-menu");
+    await clickButton(owner, ".block-menu", action);
+    if (action === "Move up") await order(1, 0, 2);
+    else await order(0, 1, 2);
+  }
+  // A plain block can cross a protected one without detaching its anchors.
+  await selectText(owner, "First", 1, 1);
+  await key(owner, "ArrowDown", 9);
+  await order(1, 0, 2);
+  await key(owner, "z", 2);
+  await order(0, 1, 2);
+
+  async function blockIds() {
+    const doc = new LoroDoc();
+    try {
+      doc.import(Uint8Array.from(await owner.evaluate("window.__PARAPH_TEST_HOOK__.exportSnapshot()")));
+      return doc.getMap("doc").get("children").toArray().map(block => block.id);
+    } finally {
+      doc.free();
+    }
+  }
+
+  await waitFor(owner, "annotated moves committed before navigation", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
+  console.log("Checking drag across three siblings with offline typing and live cursor protection");
+  // Hold the writer's update until after a drag across three siblings.
+  await createDocument(owner, ["North", "East", "South", "West"], [[writer, "edit"]]);
+  const before = await blockIds();
+  await writer.evaluate("window.__PARAPH_TEST_HOOK__.setOffline(true)");
+  await selectText(writer, "East", 4, 4);
+  await type(writer, " coast");
+  await converge([writer], "North\n\nEast coast\n\nSouth\n\nWest", 0);
+  await selectText(owner, "West", 2, 2);
+  await mouse(owner, await point(owner, ".ProseMirror > p:last-child"));
+  await owner.waitForSelector(".block-grip");
+  await mouse(owner, await point(owner, ".block-grip"), "mousePressed", 1);
+  const top = await point(owner, ".ProseMirror > p:first-child", 0.1);
+  await mouse(owner, top, "mouseMoved", 1);
+  await owner.waitForSelector(".block-drop");
+  await mouse(owner, top, "mouseReleased");
+  await converge([owner], "West\n\nNorth\n\nEast\n\nSouth", 0);
+  assert(await owner.evaluate("window.__PARAPH_TEST_HOOK__.editor.state.selection.from === 3"),
+    "Drag lost the caret in the moved paragraph");
+  const after = await blockIds();
+  assert(after[0] !== before[3] && after.slice(1).every((id, i) => id === before[i]),
+    "Moving a plain block rewrote a crossed sibling");
+  await writer.evaluate("window.__PARAPH_TEST_HOOK__.setOffline(false)");
+  await converge(sessions, "West\n\nNorth\n\nEast coast\n\nSouth", 0);
+  await key(owner, "z", 2);
+  await converge(sessions, "North\n\nEast coast\n\nSouth\n\nWest", 0);
+
+  // A remote caret on the selected block should keep that block attached.
+  await selectText(writer, "East coast", 3, 3);
+  await owner.waitForSelector(".ProseMirror > p:nth-child(2) .remote-cursor");
+  await selectText(owner, "East coast", 1, 1);
+  await key(owner, "ArrowDown", 9);
+  await converge(sessions, "North\n\nSouth\n\nEast coast\n\nWest", 0);
+  assert((await blockIds())[2] === before[1], "Move recreated a paragraph containing a peer's cursor");
+  await waitFor(owner, "cursor move committed before navigation", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
+}
+
 async function verifyTableExit(owner, writer) {
   await createDocument(owner, ["Before", ""], [[writer, "suggest"]]);
   await owner.evaluate(`(() => {
@@ -232,6 +385,7 @@ if (import.meta.main) await verify("Milestone 5 verified with zero console/page 
   const owner = await login("Owner");
   const writer = await login("Writer");
   const reader = await login("Reader");
+  await verifySelectionAndBlocks(owner, writer);
   await verifyTableExit(owner, writer);
   const original = [
     "We should ship soon.",

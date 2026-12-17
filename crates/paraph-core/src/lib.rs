@@ -5,6 +5,7 @@ pub fn frontiers_hash(doc: &loro::LoroDoc) -> String {
 }
 
 pub mod approval;
+mod block_edit;
 pub mod error;
 pub mod markdown;
 pub mod markdown_diff;
@@ -19,6 +20,7 @@ pub use approval::{
     check_approval_staleness, compute_frontiers_attestation_hash, diff_prosemirror_versions,
     ApprovalFreshness, AuthorAttribution, DiffBlock, DiffOp, DiffSegment, DiffSide,
 };
+pub use block_edit::{edit_block, BlockProtection};
 pub use error::{CoreError, SchemaError, SuggestViolation};
 pub use markdown::{
     project_markdown, project_markdown_and_summary, project_markdown_with_comments, LineBadge,

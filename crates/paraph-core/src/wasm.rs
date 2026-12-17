@@ -34,6 +34,11 @@ pub fn paraph_core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
+#[wasm_bindgen(js_name = isSafeLinkHref)]
+pub fn is_safe_link_href(href: &str) -> bool {
+    crate::is_safe_link_href(href)
+}
+
 #[wasm_bindgen(js_name = createInitializedSnapshot)]
 pub fn create_initialized_snapshot() -> Result<Vec<u8>, JsValue> {
     let doc = InnerDoc::new();
@@ -196,6 +201,18 @@ fn parse_container_id(id: &str) -> Result<ContainerID, JsValue> {
 
 #[wasm_bindgen]
 impl LoroDoc {
+    #[wasm_bindgen(js_name = editBlock)]
+    pub fn edit_block(
+        &self,
+        index: usize,
+        target: Option<usize>,
+        selected: crate::BlockProtection,
+        crossed: crate::BlockProtection,
+    ) -> Result<(), JsValue> {
+        self.with_events(|doc| crate::edit_block(doc, index, target, selected, crossed))
+            .map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = validateSchema)]
     pub fn validate_schema(&self) -> Result<(), JsValue> {
         validate_doc_schema(&self.inner).map_err(js_error)
