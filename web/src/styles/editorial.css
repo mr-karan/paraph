@@ -4747,6 +4747,32 @@ body,
 .outline-rail nav button:hover { background: var(--bg-hover); }
 .outline-rail nav button[aria-current="location"] { background: var(--accent-tint); color: var(--accent); }
 
+@media (width >= 1120px) { .document-sidebar { flex-basis: clamp(200px, 19vw, 280px); } }
+.document-sidebar .outline-header { margin-bottom: var(--sp-4); gap: var(--sp-4); }
+.document-sidebar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-sidebar ul { margin: 0; padding: 0; list-style: none; }
+.document-sidebar nav li { padding-inline-start: min(calc(var(--depth) * 14px), 84px); }
+.document-sidebar nav :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-primary);
+  font-size: 13px;
+  text-decoration: none;
+}
+.document-sidebar nav a { padding-inline-start: 28px; }
+.document-sidebar nav span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-sidebar nav svg { flex: none; color: var(--ink-tertiary); }
+.document-sidebar nav a:hover { background: var(--bg-hover); }
+.document-sidebar nav a[aria-current="page"] { background: var(--accent-tint); color: var(--accent); font-weight: 600; }
+.document-sidebar nav a[aria-current="page"] svg { color: inherit; }
+.document-sidebar button[aria-expanded="true"] .document-sidebar-chevron { transform: rotate(90deg); }
+.document-sidebar-empty { margin: 0; padding: 5px 8px 5px 28px; font-size: 12px; color: var(--ink-tertiary); }
+
 @media (width < 1120px) {
   .editor-workspace:has(> .outline-rail) { flex-direction: column; }
   .outline-rail {

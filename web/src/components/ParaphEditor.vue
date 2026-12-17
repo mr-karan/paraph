@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { hapticLight } from "../mobile/native";
-import { Check, CodeXml, Eye, Heading, History, PanelLeft, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
+import { Check, CodeXml, Eye, FolderTree, Heading, History, PanelLeft, PenLine, Pencil, Share2, ShieldCheck, X } from "lucide-vue-next";
 import type { JSONContent } from "@tiptap/core";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import {
@@ -61,6 +61,8 @@ import CommentRail from "./CommentRail.vue";
 import { defineLazyTool } from "../utils/chunk-load";
 import { formatRelativeTime } from "../utils/presentation";
 import DocumentTitle from "./DocumentTitle.vue";
+import DocumentSidebar from "./DocumentSidebar.vue";
+import { useDocumentSidebar } from "../editor/document-sidebar";
 import DocumentOutlineRail, { type OutlineHeading } from "./DocumentOutlineRail.vue";
 import EditorHeader from "./EditorHeader.vue";
 import BlockControls from "./BlockControls.vue";
@@ -192,6 +194,8 @@ function toggleOutline() {
     // Keep the preference for the current session.
   }
 }
+
+const { space: docsSpace, open: docsOpen, toggle: toggleDocs } = useDocumentSidebar(outlineVisible, toggleOutline);
 
 const outlineSnapshot = shallowRef<ProseMirrorNode>();
 watch(outlineDoc, (doc, _, onCleanup) => {
@@ -1126,6 +1130,7 @@ const unregisterPalette = palette.registerActions(() => {
   const actions: PaletteAction[] = [];
   if (!session.isHydrated || isSessionLocked()) return actions;
   actions.push({ id: "outline", label: "Toggle document outline", icon: PanelLeft, run: toggleOutline });
+  if (docsSpace.value) actions.push({ id: "documents", label: "Toggle documents", icon: FolderTree, run: toggleDocs });
   for (const { pos, title, level } of outlineHeadings.value) {
     actions.push({
       id: `heading-${pos}`, label: title, group: "Jump to Heading", detail: `H${level}`,
@@ -1269,7 +1274,10 @@ onBeforeUnmount(() => {
       :mobile="mobile"
       :outline-open="outlineVisible"
       :can-toggle-outline="session.isHydrated && !isSessionLocked()"
+      :docs-open="docsOpen"
+      :can-toggle-docs="docsSpace !== null && !isSessionLocked()"
       @toggle-outline="toggleOutline"
+      @toggle-docs="toggleDocs"
       @toggle-offline="handleToggleOffline"
       @open-share="handleOpenShare"
       @imported="notifyImported"
@@ -1364,6 +1372,8 @@ onBeforeUnmount(() => {
     </div>
     <ReviewBar v-if="!epochConflict" @focus="focusMarginCard($event, true)" @undo="undoReview" />
     <main class="editor-workspace" :class="{ 'with-drawer': comments.drawerOpen }">
+      <DocumentSidebar v-if="docsSpace && docsOpen && !isSessionLocked()" :key="docsSpace.teamId ?? 'personal'"
+        :team-id="docsSpace.teamId" :name="docsSpace.name" @close="toggleDocs" />
       <RawMarkdownEditor
         v-if="markdown && sourceDoc"
         ref="source"

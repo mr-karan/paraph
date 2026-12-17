@@ -2,7 +2,7 @@
 import AuthorAvatar from "./AuthorAvatar.vue";
 import { isAgentActor } from "../utils/presentation";
 import { initialsFor, slotClass } from "../utils/presentation";
-import { FolderInput, Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
+import { FolderInput, FolderTree, Clock3, Ellipsis, MessageSquare, LogOut, Moon, PanelLeft, Share2, ShieldCheck, Sun, Wifi, WifiOff } from "lucide-vue-next";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
@@ -19,11 +19,12 @@ import FolderDialog from "./FolderDialog.vue";
 import { useTeamsStore } from "../stores/teams";
 import NotificationsBell from "./NotificationsBell.vue";
 
-defineProps<{ mobile: boolean; outlineOpen: boolean; canToggleOutline: boolean }>();
+defineProps<{ mobile: boolean; outlineOpen: boolean; canToggleOutline: boolean; docsOpen: boolean; canToggleDocs: boolean }>();
 
 const emit = defineEmits<{
   toggleOffline: [];
   toggleOutline: [];
+  toggleDocs: [];
   openShare: [];
   imported: [stats: MarkdownDiffStats];
 }>();
@@ -239,6 +240,20 @@ const statusLabel = computed(() => {
         >
           <button v-if="canMove" class="btn btn-ghost btn-icon header-action" title="Move to folder" aria-label="Move to folder"
             @click="utilitiesOpen = false; moving = true"><FolderInput :size="15" /><span v-if="mobile">Move to folder</span></button>
+          <button
+            v-if="canToggleDocs"
+            type="button"
+            class="btn btn-ghost btn-icon header-action"
+            data-testid="toggle-documents-btn"
+            aria-label="Toggle documents"
+            title="Toggle documents"
+            :aria-expanded="docsOpen"
+            :aria-controls="docsOpen ? 'document-sidebar' : undefined"
+            @click="utilitiesOpen = false; emit('toggleDocs')"
+          >
+            <FolderTree :size="15" />
+            <span v-if="mobile">{{ docsOpen ? "Hide documents" : "Documents" }}</span>
+          </button>
           <button
             v-if="canToggleOutline"
             type="button"

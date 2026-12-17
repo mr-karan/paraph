@@ -989,6 +989,8 @@ export interface ListDocsParams {
   offset?: number;
   teamId?: string;
   scope?: "personal" | "all";
+  folderId?: string;
+  unfiled?: boolean;
 }
 
 function takeEmbeddedData<T>(id: string, parseData: (raw: unknown) => T, sameUser: boolean): T | undefined {
@@ -1035,6 +1037,8 @@ export async function listDocs(params?: ListDocsParams): Promise<DocListPage> {
   }
   if (params?.teamId) search.set("teamId", params.teamId);
   if (params?.scope) search.set("scope", params.scope);
+  if (params?.folderId) search.set("folderId", params.folderId);
+  if (params?.unfiled) search.set("unfiled", "true");
   const qs = search.toString();
   const url = qs.length > 0 ? `/api/v1/docs?${qs}` : "/api/v1/docs";
   return requestEnvelope(url, { method: "GET" }, parseDocListPage);

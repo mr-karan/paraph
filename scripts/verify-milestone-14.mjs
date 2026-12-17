@@ -8,6 +8,69 @@ const theme = '[data-testid="toggle-theme"]';
 const wiki = ".wiki-menu [role=option]";
 process.env.PARAPH__STORAGE__DATA_DIR = join(scratchDir, "data");
 
+/** Starts and ends on "Editorial notes", which is in Publications / Editorial. "Style guide" has no folder. */
+async function verifyDocumentSidebar(page, parent, child) {
+  const sidebar = '[data-testid="document-sidebar"]';
+  const toggle = '[data-testid="toggle-documents-btn"]';
+  const rows = `[...document.querySelectorAll('${sidebar} nav li')].map(li =>
+    li.style.getPropertyValue("--depth") + " " + li.textContent.trim() + (li.querySelector('[aria-current="page"]') ? " *" : ""))`;
+  const shows = expected => waitFor(page, `sidebar rows ${expected}`, `JSON.stringify(${rows}) === ${JSON.stringify(JSON.stringify(expected))}`);
+  const open = ["0 Style guide", "0 Publications", "1 Editorial", "2 Editorial notes *"];
+  await shows(open);
+  const clickRow = async label => {
+    const index = await page.evaluate(`${rows}.findIndex(row => row.includes(${JSON.stringify(label)}))`);
+    await page.clickSelector(`${sidebar} nav li:nth-child(${index + 1}) :is(a, button)`);
+  };
+  await clickRow("1 Editorial");
+  await shows(open.slice(0, 3));
+  await clickRow("1 Editorial");
+  await shows(open);
+
+  await clickRow("Style guide");
+  await waitFor(page, "sidebar opened the other document", 'location.pathname === "/d/style-guide"');
+  await page.waitForEditorLive();
+  await shows(["0 Style guide *", "0 Publications", "1 Editorial", "2 Editorial notes"]);
+  await api(page, "/api/v1/docs", "POST", { title: "Appendix", slug: "appendix", folderId: parent.id });
+  await clickRow("Editorial notes");
+  await waitFor(page, "sidebar returned to the first document", 'location.pathname === "/d/editorial-notes"');
+  await page.waitForEditorLive();
+  await shows(["0 Style guide", "0 Publications", "1 Appendix", "1 Editorial", "2 Editorial notes *"]);
+  const appendix = await api(page, "/api/v1/docs/appendix");
+  assert(appendix.folderId === parent.id && child.parentId === parent.id, "Expected the appendix in Publications");
+  await api(page, `/api/v1/docs/${appendix.id}`, "DELETE");
+
+  // The outline takes the same place. Closing it brings the documents back.
+  await page.clickSelector('[data-testid="toggle-outline-btn"]');
+  await waitFor(page, "outline replaces documents",
+    `!!document.querySelector("#document-outline") && !document.querySelector('${sidebar}')`);
+  await page.clickSelector(`${toggle}[aria-expanded="false"]`);
+  await waitFor(page, "documents replace outline",
+    `!document.querySelector("#document-outline") && !!document.querySelector('${sidebar}')`);
+
+  await page.clickSelector(`${toggle}[aria-expanded="true"]`);
+  await page.send("Page.reload");
+  await waitFor(page, "a closed sidebar stays closed", `!!document.querySelector('${toggle}[aria-expanded="false"]') && !document.querySelector('${sidebar}')`);
+  await page.waitForEditorLive();
+  await page.clickSelector(`${toggle}[aria-expanded="false"]`);
+  await shows(open);
+
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await waitFor(page, "sidebar closed on a phone", `!document.querySelector('${sidebar}')`);
+  await page.clickSelector('button[aria-label="More document actions"]');
+  await page.clickSelector(toggle);
+  await shows(open);
+  assert(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Document sidebar overflows phone viewport");
+  await clickRow("Style guide");
+  await waitFor(page, "choosing a document closes the sidebar on a phone",
+    `location.pathname === "/d/style-guide" && !document.querySelector('${sidebar}')`);
+  await page.waitForEditorLive();
+  await page.send("Emulation.clearDeviceMetricsOverride");
+  await shows(["0 Style guide *", "0 Publications", "1 Editorial", "2 Editorial notes"]);
+  await clickRow("Editorial notes");
+  await waitFor(page, "back on the nested document", 'location.pathname === "/d/editorial-notes"');
+  await page.waitForEditorLive();
+}
+
 await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login => {
   const page = await login("Editor");
   async function capture(name) {
@@ -63,6 +126,7 @@ await verify("PASS: Milestone 14 folders, wiki-links and backlinks", async login
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", windowsVirtualKeyCode: 13 });
   await page.waitForEditorLive();
+  await verifyDocumentSidebar(page, parent, child);
   await page.clickSelector('.editor-header [aria-label="Move to folder"]');
   await page.waitForSelector(`dialog option[value="${child.id}"]`);
   await page.setSelectValue("dialog select", "");
