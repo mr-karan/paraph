@@ -11,7 +11,7 @@ async function verifyWriteRoutes(baseUrl, full = false) {
     "POST folders", "PATCH folders/{id}", "DELETE folders/{id}",
     "POST auth/guest", "POST auth/logout", "POST docs", "PATCH docs/{id_or_slug}",
     "DELETE docs/{id_or_slug}", "POST docs/{id}/restore", "POST docs/{id}/import-markdown",
-    "POST docs/{id}/review-request", "POST docs/{id}/approvals", "POST docs/{id}/comments",
+    "POST docs/{id}/suggestions/resolve", "POST docs/{id}/review-request", "POST docs/{id}/approvals", "POST docs/{id}/comments",
     "POST docs/{id}/comments/{comment_id}/messages", "PATCH docs/{id}/comments/{comment_id}/messages/{message_id}",
     "DELETE docs/{id}/comments/{comment_id}/messages/{message_id}", "POST docs/{id}/comments/{comment_id}/resolve",
     "POST docs/{id}/comments/{comment_id}/reopen", "PATCH docs/{id}/comments/{comment_id}/anchor",
@@ -23,18 +23,19 @@ async function verifyWriteRoutes(baseUrl, full = false) {
     const source = await Bun.file(file).text();
     assert(!/\.\s*(?:nest|nest_service|route_service)\s*\(/.test(source),
       `Unsupported router registration in ${file}; extend the demo route verifier`);
-    const paths = new Map([...source.matchAll(/const (\w+): &str = ("[^"]+");/g)].map(([, key, path]) => [key, path]));
-    const routes = source.replace(/\.route\((\w+),/g, (match, name) => paths.has(name) ? ".route(" + paths.get(name) + "," : match);
-    for (const declaration of routes.split(".route(").slice(1)) {
+    const paths = new Map([...source.matchAll(/\bconst\s+(\w+):\s*&str\s*=\s*"([^"]+)";/g)]
+      .map(([, name, path]) => [name, path]));
+    for (const declaration of source.split(".route(").slice(1)) {
       let depth = 1;
       let end = 0;
       for (; end < declaration.length && depth; end++) {
         if (declaration[end] === "(") depth++;
         if (declaration[end] === ")") depth--;
       }
-      const route = declaration.slice(0, end - 1).match(/^\s*"([^"]+)"\s*,([\s\S]+)/);
-      assert(route && !depth, `Unrecognized route registration in ${file}`);
-      const [, path, handlers] = route;
+      const route = declaration.slice(0, end - 1).match(/^\s*(?:"([^"]+)"|(\w+))\s*,([\s\S]+)/);
+      const path = route?.[1] ?? paths.get(route?.[2]);
+      assert(path && !depth, `Unrecognized route registration in ${file}`);
+      const handlers = route[3];
       const methods = [...handlers.matchAll(/\b(get|post|patch|delete|put|head|options|trace|connect)\(/g)];
       assert(methods.length, `Unrecognized method registration for ${path}`);
       for (const [, verb] of methods) {
@@ -76,14 +77,141 @@ async function captureThemes(page, name) {
   await page.send("Emulation.clearDeviceMetricsOverride");
 }
 
+async function verifyDocumentList(page) {
+  const runbook = '[data-doc-slug="oncall-runbook"]';
+  const search = '[data-testid="docs-search-input"]';
+  const status = 'select[aria-label="Status"]';
+  const tag = 'select[aria-label="Tag"]';
+  const ready = '[role="tabpanel"][aria-busy="false"]';
+  const noResults = `${ready} .docs-no-results`;
+  const capture = async name => {
+    if (!process.env.PARAPH_LIST_SCREENSHOTS) return;
+    await page.evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
+    await screenshot(page, "PARAPH_LIST_SCREENSHOTS", name);
+  };
+  async function resize(width) {
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width, height: width < 600 ? 930 : 900, deviceScaleFactor: 1, mobile: width < 600,
+    });
+    await waitFor(page, `document list fits ${width}px`, `innerWidth === ${width} &&
+      [document.documentElement, document.querySelector(".home-wrap"), ...document.querySelectorAll(".doc-row")].every(el =>
+        el.scrollWidth <= el.clientWidth)`);
+  }
+
+  await page.waitForSelector(`${ready} ${runbook}`);
+  assert(await page.evaluate(`[...document.querySelectorAll('[role="tablist"] [role="tab"]')]
+    .map(tab => tab.textContent.trim()).join("|") === "All|Personal|Fernway|Paraph docs|Trash"`), "Space tabs or order changed");
+  await page.waitForSelector('[data-doc-slug="checkout-metrics"]');
+  assert(!await page.evaluate(`Boolean(document.querySelector('[data-doc-slug="checkout-metrics"] .doc-col-status'))`),
+    "A plain draft should have no status");
+  for (const [slug, label] of [["jobs-rfc", "6 suggestions"], ["incident-review", "In review 2 suggestions"],
+    ["oncall-runbook", "Approved"], ["spring-launch", "Approval outdated"]]) {
+    await waitFor(page, `${slug} shows ${label}`,
+      `[...document.querySelectorAll('[data-doc-slug="${slug}"] .doc-col-status span')].map(el => el.textContent.trim()).join(" ") === "${label}"`);
+  }
+  await page.evaluate('document.querySelector("#space-all").focus()');
+  await key(page, "ArrowRight");
+  await page.waitForSelector('#space-personal[aria-selected="true"]:focus');
+  await page.waitForSelector(noResults);
+  await key(page, "ArrowRight");
+  await page.waitForSelector(`${ready} ${runbook}`);
+  assert(await page.evaluate(`document.activeElement.getAttribute("aria-selected") === "true"
+    && document.activeElement.textContent.trim() === "Fernway" && !document.querySelector(".folder-space")`),
+    "Expected the team tab without a repeated heading");
+  await key(page, "ArrowRight");
+  await page.waitForSelector(`${ready} [data-doc-slug="self-hosting"]`);
+  await page.clickSelector("#space-all");
+  await page.waitForSelector(`${ready} .folder-space`);
+  await page.evaluate("document.activeElement.blur()");
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await resize(1440);
+  await capture("desktop-light");
+  await page.clickSelector('[data-testid="toggle-theme"]');
+  await capture("desktop-dark");
+  await page.clickSelector('[data-testid="toggle-theme"]');
+
+  const visible = `(() => {
+    const row = document.querySelector('${runbook}');
+    return getComputedStyle(row.querySelector(".list-actions")).opacity === "1"
+      && getComputedStyle(row.querySelector("time")).opacity === "0";
+  })()`;
+  assert(await page.evaluate(`getComputedStyle(document.querySelector('${runbook} .list-actions')).opacity === "0"
+    && getComputedStyle(document.querySelector('${runbook} time')).opacity === "1"`), "Expected only time at rest");
+  const point = await page.evaluate(`(() => {
+    const rect = document.querySelector('${runbook}').getBoundingClientRect();
+    return { x: rect.left + 50, y: rect.top + 20 };
+  })()`);
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await waitFor(page, "hover replaces time with actions", visible);
+  await capture("actions");
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await page.evaluate(`document.querySelector('${runbook} .doc-row-title').focus()`);
+  await waitFor(page, "keyboard focus replaces time with actions", visible);
+  await key(page, "Tab");
+  await page.waitForSelector(`${runbook} [aria-label="Move to folder"]:focus`);
+  await key(page, "Tab");
+  await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", windowsVirtualKeyCode: 13 });
+  await page.waitForSelector(`${runbook} .doc-rename-input:focus`);
+  await key(page, "Escape");
+  await page.waitForSelector(`${runbook} button.doc-row-title`);
+  await page.evaluate("document.activeElement.blur()");
+
+  for (const width of [1024, 768, 360, 390]) {
+    await resize(width);
+    await capture(`list-${width}-light`);
+  }
+  await page.clickSelector('[data-testid="toggle-theme"]');
+  await capture("list-390-dark");
+  await page.clickSelector('[data-testid="toggle-theme"]');
+  await page.clickSelector(`${runbook} .list-more`);
+  await page.waitForSelector('[role="menu"] [data-testid="btn-doc-tags"]');
+  assert(await page.evaluate(`[document.querySelector('${runbook} .list-more'), ...document.querySelectorAll('[role="menuitem"]')]
+    .every(el => el.getBoundingClientRect().width >= 44 && el.getBoundingClientRect().height >= 44)
+    && !document.querySelector('[data-testid="btn-doc-trash"]')`), "Phone targets or guest actions are incorrect");
+  await capture("phone-menu");
+  await page.clickSelector('[role="menu"] [data-testid="btn-doc-tags"]');
+  await page.waitForSelector('[data-testid="doc-tags-input"]');
+  await key(page, "Escape");
+  await page.waitForSelector(`${runbook} .list-more:focus`);
+  await page.send("Emulation.clearDeviceMetricsOverride");
+
+  await key(page, "/");
+  await page.waitForSelector(`${search}:focus`);
+  await page.setInputValue(search, "receipt");
+  await page.setSelectValue(status, "approved");
+  await page.setSelectValue(tag, "runbook");
+  await waitFor(page, "combined prose, tag and status filters", `
+    document.querySelectorAll('${ready} .doc-row').length === 1 &&
+    document.querySelector('${runbook} .doc-row-sub')?.textContent.includes("receipt")`);
+  await capture("search");
+  await page.setSelectValue(tag, "metrics");
+  await page.waitForSelector(noResults);
+  assert(await page.evaluate(`document.querySelector('${noResults}').textContent.includes("No documents")
+    && !document.querySelector('[data-testid="btn-empty-new-doc"]')`), "A filter miss should show No documents");
+  await capture("no-results");
+  await page.setSelectValue(tag, "runbook");
+  await page.waitForSelector(`${ready} ${runbook}`);
+  await page.setSelectValue(status, "draft");
+  await page.waitForSelector(noResults);
+  await page.setSelectValue(status, "approved");
+  await page.waitForSelector(`${ready} ${runbook}`);
+  await page.setInputValue(search, "nonexistent");
+  await page.waitForSelector(noResults);
+  await page.clickSelector('[data-testid="btn-clear-filters"]');
+  await waitFor(page, "clear all filters", `document.querySelectorAll('${ready} .doc-row').length === 11`);
+}
+
 async function verifyGuestWorkspace(page, base) {
   const seed = {
-    "Depot operations": ["dispatch-runbook", "field-notes"],
-    "Service planning": ["launch-plan", "queue-model", "queue-rfc"],
+    "Engineering": ["oncall-runbook", "incident-review", "jobs-rfc"],
+    "Launches": ["spring-launch", "checkout-metrics", "weekly-notes"],
   };
   for (const [name, docs] of Object.entries(seed)) {
-    const toggle = `[...document.querySelectorAll(".folder-toggle")].find(el => el.textContent.trim() === ${JSON.stringify(name)})`;
+    const toggle = `[...document.querySelectorAll(".folder-toggle")].find(el => el.querySelector(".folder-name").textContent.trim() === ${JSON.stringify(name)})`;
     await waitFor(page, name, toggle + '?.getAttribute("aria-expanded") === "true"');
+    assert(await page.evaluate(toggle + '.querySelector(".folder-count").textContent.trim()') === String(docs.length),
+      `Incorrect document count for ${name}`);
     await page.evaluate(toggle + ".click()");
     for (const slug of Object.values(seed).flat()) {
       const row = `document.querySelector('[data-doc-slug="${slug}"]')`;
@@ -91,6 +219,7 @@ async function verifyGuestWorkspace(page, base) {
     }
     await page.evaluate(toggle + ".click()");
   }
+  await verifyDocumentList(page);
   await captureThemes(page, "documents");
   const submit = "dialog[open] .btn-primary:enabled";
   for (const action of ["Rename folder", "Move folder", "Delete folder"]) {
@@ -121,38 +250,39 @@ async function verifyGuestWorkspace(page, base) {
   await waitFor(page, "folder quota message", `document.querySelector('dialog [role=alert]')?.textContent.includes("Demo quota reached. Try again after the reset.")`);
   await page.clickSelector("dialog button[type=button]");
 
-  await page.navigate(base + "/d/queue-model");
+  await page.navigate(base + "/d/checkout-metrics");
   await page.waitForEditorLive();
   await page.waitForSelector(".ProseMirror .katex");
-  const backlink = '.backlinks a[href="/d/queue-rfc"]';
+  await page.waitForSelector(".mermaid-preview > svg");
+  const backlink = '.backlinks a[href="/d/spring-launch"]';
   await page.waitForSelector(backlink);
-  assert(await page.evaluate(`document.querySelector('${backlink}').textContent.includes("One digest per depot")`), "Seeded backlink title");
+  assert(await page.evaluate(`document.querySelector('${backlink}').textContent.includes("Spring launch plan")`), "Seeded backlink title");
   await page.evaluate(`document.querySelector('${backlink}').scrollIntoView({block:"center"})`);
   await captureThemes(page, "backlinks");
 
-  await page.navigate(base + "/d/queue-rfc");
+  await page.navigate(base + "/d/jobs-rfc");
   await page.waitForEditorLive();
   await page.clickSelector('[data-testid="mode-suggesting"]');
-  for (const [name, agent] of [["Priya Nair", false], ["Claude · via Maya Ferreira", true], ["Cursor · via Priya Nair", true]]) {
-    await waitFor(page, name, `[...document.querySelectorAll(".suggestion-card .m-author")].some(head =>
-      head.querySelector(".m-author-name")?.title === ${JSON.stringify(name)} &&
-      Boolean(head.querySelector(".agent-badge")) === ${agent} &&
-      head.querySelector(".avatar")?.getAttribute("aria-hidden") === "true" &&
-      Boolean(head.querySelector(".avatar svg")) === ${agent} &&
-      Math.abs(head.querySelector(".m-author-name").getBoundingClientRect().y -
-        head.querySelector(".m-time").getBoundingClientRect().y) < 8)`);
-  }
-  await waitFor(page, "Claude's suggestion leads the margin", `[...document.querySelectorAll(".m-card")]
+  await waitFor(page, "six distinct suggestion colors", `(() => {
+    const cards = [...document.querySelectorAll(".suggestion-card")];
+    return cards.length === 6 && new Set(cards.map(card => getComputedStyle(card).getPropertyValue("--afg"))).size === 6;
+  })()`);
+  await waitFor(page, "Priya's replacement leads the margin", `[...document.querySelectorAll(".m-card")]
     .filter(card => card.getClientRects().length)
     .sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)[0]
-    ?.querySelector(".m-author-name")?.title === "Claude · via Maya Ferreira"`);
-  await waitFor(page, "Claude's whole-phrase replacement", `[...document.querySelectorAll(".suggestion-card")]
-    .some(card => card.querySelector(".m-author-name")?.title === "Claude · via Maya Ferreira" &&
-      card.querySelector(".suggestion-diff-delete")?.textContent === '"every route has reported its overnight"' &&
-      card.querySelector(".suggestion-diff-insert")?.textContent === '"the night supervisor confirms the final route"')`);
-  await waitFor(page, "Cursor's team reply", `[...document.querySelectorAll(".comment-reply")].some(reply =>
-    reply.textContent.includes("Cursor · via Priya Nair") && reply.querySelector(".agent-badge") &&
-    reply.textContent.includes("River Street dispatch"))`);
+    ?.querySelector(".suggestion-diff-insert")?.textContent === '"Customers told us two hours later"'`);
+  await waitFor(page, "agent edits and replies", `(() => {
+    const cards = [...document.querySelectorAll(".suggestion-card")];
+    const proposedBy = (name, owner, text) => cards.find(card => {
+      const author = card.querySelector(".m-author");
+      return author?.textContent.includes(name) && author.textContent.includes(owner) &&
+        author.querySelector("svg") && card.querySelector(".suggestion-diff-insert")?.textContent.includes(text);
+    });
+    return proposedBy("Claude", "Maya Ferreira", "with a growing delay")?.querySelectorAll(".comment-reply").length === 3 &&
+      Boolean(proposedBy("Cursor", "Priya Nair", "thirty"));
+  })()`);
+  await waitFor(page, "team mention", `[...document.querySelectorAll(".comment-card")].some(card =>
+    card.textContent.includes("Fernway"))`);
 
   await page.navigate(base + "/d/" + draft.slug);
   await page.waitForEditorLive();
@@ -160,10 +290,11 @@ async function verifyGuestWorkspace(page, base) {
   await type(page, "/");
   await page.waitForSelector("#slash-command-menu [role=option]");
   await key(page, "Backspace");
-  await type(page, "[[queue-model");
+  await type(page, "[[checkout-metrics");
   await page.waitForSelector(".wiki-menu [role=option]");
   await key(page, "Enter");
-  await page.waitForSelector('.ProseMirror a.wiki-link[href="/d/queue-model"]');
+  await page.waitForSelector('.ProseMirror a.wiki-link[href="/d/checkout-metrics"]');
+  await waitFor(page, "draft committed before navigation", "!window.__PARAPH_TEST_HOOK__.hasUnsentEdits()");
 }
 
 const scratch = mkdtempSync("/tmp/paraph-demo-browser-");
@@ -184,11 +315,11 @@ try {
     const { session } = browser;
     await session.navigate(`${server.baseUrl}/login`);
     await session.clickSelector('[data-testid="enter-demo"]');
-    await waitFor(session, "seeded workspace", 'location.pathname === "/" && document.body.textContent.includes("River Street launch plan")');
+    await waitFor(session, "seeded workspace", 'location.pathname === "/" && document.body.textContent.includes("Spring launch plan")');
     assert(!await session.evaluate('document.querySelector("[data-testid=link-api-tokens]") !== null'), "Token management hidden in demo");
     if (name === "first") await verifyGuestWorkspace(session, server.baseUrl);
     guests.push((await api(session, "/api/v1/auth/me")).user.id);
-    await session.navigate(`${server.baseUrl}/d/dispatch-runbook`);
+    await session.navigate(`${server.baseUrl}/d/oncall-runbook`);
     await session.waitForEditorLive();
     await waitFor(session, "demo countdown", 'document.querySelector(".demo-banner")?.textContent.includes("Hourly reset")');
   }
@@ -196,8 +327,8 @@ try {
   const [writer, reader] = browsers.map(browser => browser.session);
   await writer.clickSelector('[data-testid="mode-suggesting"]');
   await selectText(writer, "Use this check", 0, 0);
-  await type(writer, "Night crew: ");
-  await waitFor(reader, "remote suggestion", '[...document.querySelectorAll("[data-suggestion-insert]")].some(el => el.textContent.includes("Night crew"))');
+  await type(writer, "On-call: ");
+  await waitFor(reader, "remote suggestion", '[...document.querySelectorAll("[data-suggestion-insert]")].some(el => el.textContent.includes("On-call"))');
   for (const path of ["/api/v1/tokens", "/api/v1/admin/webhooks"]) {
     const code = await reader.evaluate(`fetch(${JSON.stringify(path)}, {method:"POST"}).then(async r => [r.status, (await r.json()).error.code])`);
     assert(code[0] === 403 && code[1] === "DEMO_RESTRICTED", path);

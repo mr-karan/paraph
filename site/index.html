@@ -63,7 +63,7 @@
         "description": "Collaborative Markdown docs on your server. Edit together in real time with suggesting mode, margin comments, approvals and version history.",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Linux, macOS",
-        "softwareVersion": "0.2.3",
+        "softwareVersion": "0.3.0",
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
         "codeRepository": "https://github.com/mr-karan/paraph"
       }
@@ -155,7 +155,7 @@
                 height="1554"
                 decoding="async"
                 fetchpriority="high"
-                alt="Suggesting mode on the depot RFC, with a struck-out phrase and three inline suggestions."
+                alt="The Postgres jobs RFC in Suggesting mode, with tracked edits from the Fernway team and six open suggestions."
               />
             </picture>
           </div>
@@ -186,7 +186,7 @@
                     height="406"
                     loading="lazy"
                     decoding="async"
-                    alt="Guest Falcon's labeled caret in the sentence that sets the River Street pilot date."
+                    alt="Guest Finch’s cursor beside the 19 March opening date in Spring launch plan."
                   />
                 </picture>
               </div>
@@ -210,7 +210,7 @@
                     height="348"
                     loading="lazy"
                     decoding="async"
-                    alt="Highlighted meeting notes beside Maya Ferreira's @Priya Nair comment and Priya's reply about checking the handover book."
+                    alt="Maya asks Priya whether any of the 312 customers received duplicate receipts. Priya replies in the margin."
                   />
                 </picture>
               </div>
@@ -234,7 +234,7 @@
                     height="450"
                     loading="lazy"
                     decoding="async"
-                    alt="Review and approvals panel with an outdated badge, the Diff since approval button and the edited pilot date."
+                    alt="The outdated approval and the change to the spring launch date in the review panel."
                   />
                 </picture>
               </div>
@@ -258,7 +258,7 @@
                     height="926"
                     loading="lazy"
                     decoding="async"
-                    alt="Three saved versions of the launch plan above the inline date change from Tuesday to Thursday."
+                    alt="Three saved versions of the spring launch plan, with the approved date of 18 March changed to 19 March."
                   />
                 </picture>
               </div>
@@ -296,7 +296,7 @@
                     height="778"
                     loading="lazy"
                     decoding="async"
-                    alt="Mermaid diagram from Route to Queue, Digest and ShiftLog above a typeset equation for on-time coverage."
+                    alt="A Mermaid flowchart follows a checkout through payment and card retries. A formula gives the completion rate."
                   />
                 </picture>
               </div>
@@ -320,7 +320,7 @@
                     height="430"
                     loading="lazy"
                     decoding="async"
-                    alt="Markdown source with the Decision heading and the CriticMarkup suggestion to include each missing route's last check-in."
+                    alt="The Postgres RFC in Markdown with Priya’s proposed replacement marked in CriticMarkup."
                   />
                 </picture>
               </div>
@@ -372,7 +372,7 @@
                     height="700"
                     loading="lazy"
                     decoding="async"
-                    alt="Depot operations and Service planning folders above the queue model tagged design and the launch plan tagged pilot with an outdated approval."
+                    alt="Fernway documents grouped under Engineering and Launches, with tags and review status."
                   />
                 </picture>
               </div>
@@ -396,7 +396,7 @@
                     height="444"
                     loading="lazy"
                     decoding="async"
-                    alt="Dispatch review share-link form with Suggest permission, a seven-day expiry, an optional password field and Create link."
+                    alt="Spring launch review link with Suggest access, a seven-day expiry and an optional password."
                   />
                 </picture>
               </div>
@@ -448,7 +448,7 @@
                     height="1347"
                     loading="lazy"
                     decoding="async"
-                    alt="Phone editor showing Priya Nair's suggested addition in a bottom sheet with Reject and Accept buttons."
+                    alt="Priya Nair’s replacement in a phone review sheet with Reject and Accept buttons."
                   />
                 </picture>
               </div>
@@ -472,7 +472,7 @@
                     height="1347"
                     loading="lazy"
                     decoding="async"
-                    alt="Phone comment sheet below Night shift meeting notes showing Maya's @Priya Nair mention, Priya's answer and the reply field."
+                    alt="Maya and Priya discuss duplicate receipts below the highlighted customer count in the incident review."
                   />
                 </picture>
               </div>
@@ -496,7 +496,7 @@
                     height="1347"
                     loading="lazy"
                     decoding="async"
-                    alt="Phone workspace filtered to #pilot showing River Street launch plan and its Outdated approval status."
+                    alt="The phone workspace filtered to #launch shows Spring launch plan with an outdated approval."
                   />
                 </picture>
               </div>
@@ -529,14 +529,13 @@
                   height="1554"
                   loading="lazy"
                   decoding="async"
-                  alt="Claude and Cursor margin cards beside the depot RFC showing the people they act for and their proposed changes."
+                  alt="Claude suggests spacing out retries in the Postgres RFC. Cursor corrects the length of the load test."
                 />
               </div>
               <figcaption class="plate-cap">
                 <h3>Several agents, one document</h3>
                 <p>
-                  Suggestions show the token name and owner, such as "Claude · via Maya Ferreira",
-                  with an agent label.
+                  Each suggestion names the agent and its owner. Claude suggests a change for Maya Ferreira and Cursor for Priya Nair.
                 </p>
               </figcaption>
             </figure>
@@ -644,7 +643,7 @@ docker compose --env-file deploy/.env \
                 </p>
               </div>
               <div class="panel panel-b">
-                <pre tabindex="0" role="region" aria-label="Binary install commands"><code>V=v0.2.3
+                <pre tabindex="0" role="region" aria-label="Binary install commands"><code>V=v0.3.0
 A=paraph-$V-x86_64-unknown-linux-gnu.tar.gz
 R=https://github.com/mr-karan/paraph/releases/download/$V
 curl -fLO "$R/$A" &amp;&amp; curl -fLO "$R/SHA256SUMS" &amp;&amp;
@@ -671,7 +670,7 @@ sudo install -m 0755 paraph /usr/local/bin/paraph</code></pre>
             </div>
             <div>
               <dt>Release</dt>
-              <dd>v0.2.3 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
+              <dd>v0.3.0 for Linux (x86_64, arm64) and macOS (Apple silicon)</dd>
             </div>
             <div>
               <dt>Image</dt>
@@ -751,6 +750,12 @@ sudo install -m 0755 paraph /usr/local/bin/paraph</code></pre>
                 </a>
               </li>
             </ul>
+            <p class="more">
+              <a href="https://demo.paraph.page/d/self-hosting">
+                <span>Read these docs in Paraph</span>
+                <svg class="ic link-arrow" aria-hidden="true"><use href="#i-arrow" /></svg>
+              </a>
+            </p>
           </nav>
         </div>
       </section>

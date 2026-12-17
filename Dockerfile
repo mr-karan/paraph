@@ -37,6 +37,8 @@ RUN apt-get update \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# The demo shows these guides as documents.
+COPY docs ./docs
 COPY --from=web-builder /src/web/dist ./web/dist
 RUN cargo build --release --locked --bin paraph
 

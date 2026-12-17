@@ -13,6 +13,7 @@ tmp
 **/.DS_Store
 result
 result-*
-docs
+docs/mockups
+docs/screenshots
 site
 mobile/ios

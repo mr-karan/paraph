@@ -23,15 +23,10 @@ async fn exercise(url: &str) {
         .unwrap_err()
         .to_string()
         .contains("--reset"));
-    let prior = store
-        .get_doc_by_slug("queue-rfc")
-        .await
-        .unwrap()
-        .unwrap()
-        .id;
+    let prior = store.get_doc_by_slug("jobs-rfc").await.unwrap().unwrap().id;
     let old = store.load_room_state(prior).await.unwrap();
     seed_demo(&store, true).await.unwrap();
-    let replacement = store.get_doc_by_slug("queue-rfc").await.unwrap().unwrap();
+    let replacement = store.get_doc_by_slug("jobs-rfc").await.unwrap().unwrap();
     let room = store.load_room_state(replacement.id).await.unwrap();
     assert!(room.restore_epoch > old.restore_epoch);
     assert_eq!(room.restore_epoch, room.snapshot_epoch);
@@ -43,7 +38,7 @@ async fn exercise(url: &str) {
     cfg.smtp.enabled = true;
     cfg.smtp.host = "127.0.0.1".into();
     cfg.smtp.port = mailbox.local_addr().unwrap().port();
-    cfg.smtp.from = "dispatch@demo.invalid".into();
+    cfg.smtp.from = "fernway@demo.invalid".into();
     cfg.demo.enabled = true;
     cfg.demo.max_database_bytes = 16 * 1024 * 1024;
     cfg.crdt.compact_op_threshold = 1;
@@ -71,11 +66,12 @@ async fn exercise(url: &str) {
     assert_eq!(user["isInstanceAdmin"], false);
     let mut folders = std::collections::HashSet::new();
     for slug in [
-        "queue-rfc",
-        "launch-plan",
-        "field-notes",
-        "dispatch-runbook",
-        "queue-model",
+        "jobs-rfc",
+        "spring-launch",
+        "incident-review",
+        "oncall-runbook",
+        "checkout-metrics",
+        "weekly-notes",
     ] {
         let doc = http_req(
             addr,
@@ -96,7 +92,32 @@ async fn exercise(url: &str) {
         folders.insert(doc["data"]["folderId"].as_str().unwrap().to_owned());
     }
     assert_eq!(folders.len(), 2);
-    let rfc = store.get_doc_by_slug("queue-rfc").await.unwrap().unwrap();
+    for slug in [
+        "self-hosting",
+        "authentication",
+        "mcp-agents",
+        "git-sync",
+        "architecture",
+    ] {
+        let guide = http_req(
+            addr,
+            "GET",
+            &format!("/api/v1/docs/{slug}"),
+            Some(&mut jar),
+            None,
+        )
+        .await
+        .json();
+        assert_eq!(
+            guide["data"]["effectiveRole"]
+                .as_str()
+                .unwrap()
+                .to_lowercase(),
+            "suggest",
+            "{slug}"
+        );
+    }
+    let rfc = store.get_doc_by_slug("jobs-rfc").await.unwrap().unwrap();
     let rfc_path = format!("/api/v1/docs/{}", rfc.id);
     let backlinks = http_req(
         addr,
@@ -111,7 +132,7 @@ async fn exercise(url: &str) {
         .as_array()
         .unwrap()
         .iter()
-        .any(|link| link["slug"] == "dispatch-runbook"));
+        .any(|link| link["slug"] == "oncall-runbook"));
     let review_request = http_req_with_headers(
         addr,
         "POST",
@@ -132,53 +153,75 @@ async fn exercise(url: &str) {
         "demo review requests must not contact SMTP"
     );
     let threads = store.list_comments(rfc.id, None).await.unwrap();
-    assert_eq!(threads.comments[0].messages.len(), 2);
-    assert!(threads.comments[0].start_cursor.is_some());
-    assert_eq!(threads.comments[0].messages[0].mentions.len(), 1);
-    let reply = &threads.comments[0].messages[1];
-    assert_eq!(reply.display_name, "Cursor · via Priya Nair");
-    assert!(reply.author_token_id.is_some());
-    assert!(reply.body_md.contains("@[River Street dispatch](team:"));
-    assert_eq!(reply.mentions.len(), 5);
+    assert_eq!(threads.comments.len(), 2);
+    let discussion = threads
+        .comments
+        .iter()
+        .find(|c| c.suggestion_id.is_some())
+        .unwrap();
+    let rollout = threads
+        .comments
+        .iter()
+        .find(|c| c.suggestion_id.is_none())
+        .unwrap();
+    for thread in &threads.comments {
+        assert!(thread.start_cursor.is_some() && !thread.anchor_orphaned);
+        assert_eq!(thread.messages.len(), 3);
+    }
+    assert_eq!(discussion.messages[0].mentions.len(), 1);
+    assert_eq!(discussion.messages[2].display_name, "Maya Ferreira");
+    assert!(rollout.messages[0].body_md.contains("@[Fernway](team:"));
+    assert_eq!(rollout.messages[0].mentions.len(), 5);
     let replica = loro::LoroDoc::new();
     replica.import(&room.snapshot_blob).unwrap();
     let marks = paraph_core::extract_open_suggestions(&replica).unwrap();
-    assert_eq!(marks.len(), 3);
-    assert_eq!(rfc.open_suggestions_count, 3);
+    assert_eq!(marks.len(), 6);
+    assert_eq!(rfc.open_suggestions_count, 6);
+    use paraph_core::SuggestionKind::{Delete, Insert, Replace};
     for (name, kind) in [
-        ("Priya Nair", paraph_core::SuggestionKind::Insert),
-        (
-            "Claude · via Maya Ferreira",
-            paraph_core::SuggestionKind::Replace,
-        ),
-        (
-            "Cursor · via Priya Nair",
-            paraph_core::SuggestionKind::Insert,
-        ),
+        ("Priya Nair", Replace),
+        ("Jonas Lind", Delete),
+        ("Elena Rostova", Insert),
+        ("Samir Okafor", Replace),
+        ("Claude · via Maya Ferreira", Insert),
+        ("Cursor · via Priya Nair", Replace),
     ] {
         let mark = marks.iter().find(|mark| mark.author_name == name).unwrap();
-        assert_eq!(mark.kind, kind);
+        assert_eq!(mark.kind, kind, "{name}");
         if name.starts_with("Claude") {
-            let thread = &threads.comments[0];
-            assert_eq!(thread.suggestion_id.as_deref(), Some(mark.id.as_str()));
-            assert_eq!(thread.messages[0].display_name, name);
-            assert!(thread.messages[0].author_token_id.is_some());
-        }
-        if name.starts_with("Cursor") {
+            assert_eq!(discussion.suggestion_id.as_deref(), Some(mark.id.as_str()));
+            let first = &discussion.messages[0];
+            assert_eq!(first.display_name, name);
             assert_eq!(
                 mark.author_id,
                 format!(
                     "user:{}/token:{}",
-                    reply.author_user_id.unwrap(),
-                    reply.author_token_id.unwrap()
+                    first.author_user_id.unwrap(),
+                    first.author_token_id.unwrap()
                 )
             );
         }
+        if name.starts_with("Cursor") {
+            assert!(mark.author_id.contains("/token:"));
+        }
     }
-    let notes = store.get_doc_by_slug("field-notes").await.unwrap().unwrap();
-    assert_eq!(notes.open_suggestions_count, 1);
+    let incident = store
+        .get_doc_by_slug("incident-review")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(incident.open_suggestions_count, 2);
+    assert_eq!(
+        store
+            .list_comments(incident.id, None)
+            .await
+            .unwrap()
+            .comments
+            .len(),
+        1
+    );
     let runbook = store
-        .get_doc_by_slug("dispatch-runbook")
+        .get_doc_by_slug("oncall-runbook")
         .await
         .unwrap()
         .unwrap();
@@ -192,7 +235,11 @@ async fn exercise(url: &str) {
     .await
     .json();
     assert_eq!(current["data"]["reviewStatus"], "approved");
-    let launch = store.get_doc_by_slug("launch-plan").await.unwrap().unwrap();
+    let launch = store
+        .get_doc_by_slug("spring-launch")
+        .await
+        .unwrap()
+        .unwrap();
     let review = http_req(
         addr,
         "GET",
@@ -215,8 +262,8 @@ async fn exercise(url: &str) {
     )
     .await;
     assert_eq!(export.status, 200);
-    assert!(export.text().contains("morning digest"));
-    assert!(export.text().contains("[[queue-model]]"));
+    assert!(export.text().contains("312 order emails"));
+    assert!(export.text().contains("[[incident-review]]"));
     for (method, path) in [
         ("POST", format!("{rfc_path}/attachments")),
         ("POST", format!("{rfc_path}/share-links")),
@@ -311,7 +358,7 @@ async fn exercise(url: &str) {
         1
     );
     let doc = store
-        .get_doc_by_slug("dispatch-runbook")
+        .get_doc_by_slug("oncall-runbook")
         .await
         .unwrap()
         .unwrap();
@@ -327,7 +374,7 @@ async fn exercise(url: &str) {
     .await;
     assert_eq!(response.status, 200, "{}", response.text());
     for i in 0..8 {
-        let approval = serde_json::json!({"status":"approved","note":format!("Review {i}")});
+        let approval = serde_json::json!({"status":"approved","note":format!("Review {i}"),"expectedFrontiersHash":response.json()["data"]["frontiersHash"]});
         let r = http_req(
             addr,
             "POST",
@@ -473,7 +520,7 @@ async fn exercise(url: &str) {
         }
     }
     task.abort();
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
     seed_demo(&store, true).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -486,7 +533,7 @@ async fn exercise(url: &str) {
         200
     );
     server.abort();
-    hub.shutdown_all().await;
+    hub.shutdown_all().await.unwrap();
 }
 
 async fn check_demo_ws_size_limit(addr: SocketAddr, doc: &str, jar: &CookieJar) {
