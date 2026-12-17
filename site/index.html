@@ -55,6 +55,7 @@
     <link rel="preload" as="image" href="/assets/renders/editor-suggesting-light.webp" media="(width > 740px) and (prefers-color-scheme: light)" />
     <link rel="preload" as="image" href="/assets/renders/editor-suggesting-dark.webp" media="(width > 740px) and (prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/theme.js"></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -86,6 +87,11 @@
         />
         <path class="flourish" d="M4.2 19.7C8.2 17.9 13.7 17.8 19.8 19.3" stroke-width="2.05" />
       </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+      </symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-3" /></symbol>
@@ -104,6 +110,10 @@
         <a href="https://github.com/mr-karan/paraph">
           GitHub <svg class="ic external" aria-hidden="true"><use href="#i-arrow" /></svg>
         </a>
+        <button class="theme" type="button" aria-label="Dark theme" aria-pressed="false">
+          <svg class="moon" aria-hidden="true"><use href="#i-moon" /></svg>
+          <svg class="sun" aria-hidden="true"><use href="#i-sun" /></svg>
+        </button>
       </nav>
     </header>
 
