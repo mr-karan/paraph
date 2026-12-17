@@ -102,7 +102,15 @@ await verify("Milestone 6 verified with zero console/page errors", async (login)
       await clickButton(owner, ".suggestion-toast", "Undo");
       assert((await converge(team, baseline, 2)).pm === nested.pm, "Cascade toast Undo did not restore the subtree");
       await cards(owner, 2);
-      await clickButton(owner, card(parent.id), "Reject suggestion");
+      // Undo then redo while the decision is in flight must leave it applied.
+      await owner.evaluate(`(() => {
+        document.querySelector(${JSON.stringify(`${card(parent.id)} [aria-label="Reject suggestion"]`)}).click();
+        for (const shiftKey of [false, true]) window.__PARAPH_TEST_HOOK__.editor.view.dom.dispatchEvent(
+          new KeyboardEvent("keydown", { key: shiftKey ? "Z" : "z", ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
+      })()`);
+      await waitFor(owner, "the decision to survive a quick undo and redo",
+        'document.querySelector(".suggestion-toast")?.innerText.includes("Rejected suggestion")');
+      assert((await converge(team, baseline, 0)).pm === intermediate.pm, "Quick undo and redo changed the decision");
     }
     await undoRedo(nested, intermediate);
 

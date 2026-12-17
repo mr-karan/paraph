@@ -169,6 +169,11 @@ export const useSuggestionsStore = defineStore("suggestions", () => {
       queuedShortcut = redo;
       return true;
     }
+    // The opposite shortcut cancels one still waiting for that response.
+    if (deciding.value && queuedShortcut !== null) {
+      queuedShortcut = null;
+      return true;
+    }
     const current = doc;
     const last = checkpoint.value;
     if (!current || !last || !canReview.value || redo !== last.redo) return false;
