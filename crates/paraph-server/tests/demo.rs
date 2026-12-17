@@ -94,31 +94,6 @@ async fn exercise(url: &str) {
         folders.insert(doc["data"]["folderId"].as_str().unwrap().to_owned());
     }
     assert_eq!(folders.len(), 2);
-    for slug in [
-        "self-hosting",
-        "authentication",
-        "mcp-agents",
-        "git-sync",
-        "architecture",
-    ] {
-        let guide = http_req(
-            addr,
-            "GET",
-            &format!("/api/v1/docs/{slug}"),
-            Some(&mut jar),
-            None,
-        )
-        .await
-        .json();
-        assert_eq!(
-            guide["data"]["effectiveRole"]
-                .as_str()
-                .unwrap()
-                .to_lowercase(),
-            "suggest",
-            "{slug}"
-        );
-    }
     let rfc = store.get_doc_by_slug("jobs-rfc").await.unwrap().unwrap();
     let rfc_path = format!("/api/v1/docs/{}", rfc.id);
     let backlinks = http_req(

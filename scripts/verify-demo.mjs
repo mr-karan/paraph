@@ -100,7 +100,7 @@ async function verifyDocumentList(page) {
 
   await page.waitForSelector(`${ready} ${runbook}`);
   assert(await page.evaluate(`[...document.querySelectorAll('[role="tablist"] [role="tab"]')]
-    .map(tab => tab.textContent.trim()).join("|") === "All|Personal|Fernway|Paraph docs|Trash"`), "Space tabs or order changed");
+    .map(tab => tab.textContent.trim()).join("|") === "All|Personal|Fernway|Trash"`), "Space tabs or order changed");
   await page.waitForSelector('[data-doc-slug="checkout-metrics"]');
   assert(!await page.evaluate(`Boolean(document.querySelector('[data-doc-slug="checkout-metrics"] .doc-col-status'))`),
     "A plain draft should have no status");
@@ -118,8 +118,6 @@ async function verifyDocumentList(page) {
   assert(await page.evaluate(`document.activeElement.getAttribute("aria-selected") === "true"
     && document.activeElement.textContent.trim() === "Fernway" && !document.querySelector(".folder-space")`),
     "Expected the team tab without a repeated heading");
-  await key(page, "ArrowRight");
-  await page.waitForSelector(`${ready} [data-doc-slug="self-hosting"]`);
   await page.clickSelector("#space-all");
   await page.waitForSelector(`${ready} .folder-space`);
   await page.evaluate("document.activeElement.blur()");
@@ -199,7 +197,7 @@ async function verifyDocumentList(page) {
   await page.setInputValue(search, "nonexistent");
   await page.waitForSelector(noResults);
   await page.clickSelector('[data-testid="btn-clear-filters"]');
-  await waitFor(page, "clear all filters", `document.querySelectorAll('${ready} .doc-row').length === 11`);
+  await waitFor(page, "clear all filters", `document.querySelectorAll('${ready} .doc-row').length === 6`);
 }
 
 async function verifyGuestWorkspace(page, base) {

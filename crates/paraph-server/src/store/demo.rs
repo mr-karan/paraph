@@ -1,14 +1,12 @@
 use super::approvals::{ApprovalWrite, ReviewDecision, ReviewDocument};
 use super::comments::{CommentActor, CommentAnchor, CommentBody, CommentMutation, NewComment};
-use super::teams::{GrantChange, TeamChange, TeamInput};
+use super::teams::{TeamChange, TeamInput};
 use super::versions::{NewVersion, VersionContent, VersionKind};
 use super::*;
 use loro::{Container, ContainerTrait, LoroText, ValueOrContainer};
 use paraph_core::{apply_raw_markdown_edit, VerifiedActor, WriteMode, CHILDREN_KEY, ROOT_DOC_KEY};
 
 const TEAM: &str = "fernway";
-const DOCS_TEAM: &str = "paraph-docs";
-const SOURCE_URL: &str = "https://github.com/mr-karan/paraph/blob/main/";
 struct Document {
     slug: &'static str,
     title: &'static str,
@@ -64,54 +62,6 @@ fn demo_id(color: i16, key: impl Fn(Uuid) -> String) -> Uuid {
 
 fn ago(minutes: i64) -> OffsetDateTime {
     OffsetDateTime::now_utc() - time::Duration::minutes(minutes)
-}
-
-macro_rules! guide {
-    ($slug:literal) => {
-        (
-            $slug,
-            include_str!(concat!("../../../../docs/", $slug, ".md")),
-        )
-    };
-}
-/// The repository's own guides, shown as documents that guests can suggest changes to.
-const GUIDES: [(&str, &str); 5] = [
-    guide!("architecture"),
-    guide!("git-sync"),
-    guide!("mcp-agents"),
-    guide!("authentication"),
-    guide!("self-hosting"),
-];
-
-/// Split a guide into its title and a body whose links work inside Paraph.
-fn guide_parts(source: &str) -> (&str, String) {
-    let (title, body) = source.split_once('\n').unwrap_or((source, ""));
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body.trim_start();
-    while let Some(middle) = rest.find("](") {
-        let (Some(start), Some(length)) = (rest[..middle].rfind('['), rest[middle..].find(')'))
-        else {
-            break;
-        };
-        let end = middle + length;
-        let (label, target) = (&rest[start + 1..middle], &rest[middle + 2..end]);
-        out.push_str(&rest[..start]);
-        if target.starts_with('#') {
-            out.push_str(label);
-        } else if let Some(path) = target.strip_prefix("../") {
-            out.push_str(&format!("[{label}]({SOURCE_URL}{path})"));
-        } else if let Some((slug, _)) = target
-            .split_once(".md")
-            .filter(|(slug, _)| GUIDES.iter().any(|(guide, _)| guide == slug))
-        {
-            out.push_str(&format!("[[{slug}]]"));
-        } else {
-            out.push_str(&rest[start..=end]);
-        }
-        rest = &rest[end + 1..];
-    }
-    out.push_str(rest);
-    (title.trim_start_matches("# ").trim(), out)
 }
 
 fn actor(user: &UserRecord, role: Role) -> VerifiedActor {
@@ -173,63 +123,15 @@ impl DbStore {
             .await
             .map_err(team_db_error)?;
             if join {
-                let result = sqlx::query("INSERT INTO team_members(team_id,user_id,role,source) SELECT id,$1,'member','manual' FROM teams WHERE slug IN ($2,$3)")
-                    .bind(id(user)).bind(TEAM).bind(DOCS_TEAM).execute(&mut *tx).await.map_err(team_db_error)?;
-                if result.rows_affected() != 2 {
+                let result = sqlx::query("INSERT INTO team_members(team_id,user_id,role,source) SELECT id,$1,'member','manual' FROM teams WHERE slug = $2")
+                    .bind(id(user)).bind(TEAM).execute(&mut *tx).await.map_err(team_db_error)?;
+                if result.rows_affected() != 1 {
                     return Err(ServerError::Storage("demo team missing".into()));
                 }
             }
             tx.commit().await.map_err(team_db_error)?;
         });
         self.get_user_by_id(user).await?.ok_or_else(teams::missing)
-    }
-
-    async fn seed_guides(&self) -> Result<(), ServerError> {
-        let owner = self.demo_user("Paraph", 5, false).await?;
-        let team = self
-            .save_team(
-                owner.id,
-                None,
-                TeamInput {
-                    name: Some("Paraph docs".into()),
-                    slug: Some(DOCS_TEAM.into()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        self.change_membership(team, TeamChange::Add(owner.id, "member"))
-            .await?;
-        let mut ids = Vec::new();
-        for (slug, source) in GUIDES {
-            let (title, body) = guide_parts(source);
-            let doc = self
-                .create_doc(CreateDocInput {
-                    owner_id: Some(owner.id),
-                    team_id: Some(team),
-                    folder_id: None,
-                    slug: Some(slug.into()),
-                    title: Some(title.into()),
-                    tags: Vec::new(),
-                })
-                .await?;
-            // Guests suggest here, so the guides keep their text until the next reset.
-            self.change_grant(doc.id, team, owner.id, GrantChange::Update("suggest"))
-                .await?;
-            let content = LoroDoc::new();
-            init_empty_doc(&content)?;
-            apply_raw_markdown_edit(
-                &content,
-                &body,
-                WriteMode::DirectEdit,
-                &actor(&owner, Role::Edit),
-            )?;
-            self.save_demo_content(doc.id, &content).await?;
-            ids.push(doc.id);
-        }
-        for id in ids {
-            self.refresh_doc_links(id).await?;
-        }
-        Ok(())
     }
 
     async fn save_demo_content(&self, id: Uuid, content: &LoroDoc) -> Result<(), ServerError> {
@@ -255,7 +157,6 @@ impl DbStore {
     }
 
     pub(crate) async fn seed_demo_workspace(&self) -> Result<(), ServerError> {
-        self.seed_guides().await?;
         let people = [
             self.demo_user("Maya Ferreira", 0, false).await?,
             self.demo_user("Priya Nair", 1, false).await?,
@@ -714,32 +615,4 @@ fn version(
         None,
         &VersionContent::capture(doc, &Default::default())?,
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guide_links_work_inside_the_demo() {
-        let (title, body) = guide_parts(
-            "# Title\n\nSee [git-sync.md](git-sync.md#layout), [Upgrades](#upgrades), [`deploy/`](../deploy) and [Loro](https://loro.dev).\n",
-        );
-        assert_eq!(title, "Title");
-        assert_eq!(
-            body,
-            "See [[git-sync]], Upgrades, [`deploy/`](https://github.com/mr-karan/paraph/blob/main/deploy) and [Loro](https://loro.dev).\n"
-        );
-        for (slug, source) in GUIDES {
-            let (title, body) = guide_parts(source);
-            assert!(source.starts_with("# ") && !title.is_empty(), "{slug}");
-            for link in body.split("](").skip(1) {
-                assert!(
-                    link.starts_with("https://") || link.starts_with("http://"),
-                    "{slug} keeps a relative link: {}",
-                    link.split(')').next().unwrap_or_default()
-                );
-            }
-        }
-    }
 }

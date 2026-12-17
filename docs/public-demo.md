@@ -3,7 +3,6 @@
 Give the demo its own database and storage directory. Each time the server starts with
 `PARAPH__DEMO__ENABLED=true`, it seeds Fernway in an empty database or resets
 a database previously marked by the demo seeder. Startup refuses other populated databases.
-A second space, Paraph docs, holds these guides. Guests can comment and suggest changes there.
 Visitors choose **Enter demo** to join as editors. Anyone can read and change the shared
 documents. Uploads, external delivery, sharing links, tokens and management
 actions are disabled.
