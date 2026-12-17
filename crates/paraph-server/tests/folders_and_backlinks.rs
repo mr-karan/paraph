@@ -1,4 +1,3 @@
-pub mod support;
 use axum::{
     body::{to_bytes, Body},
     handler::Handler,
@@ -15,7 +14,7 @@ use paraph_server::{
 use serde_json::{json, Value};
 use std::path::Path;
 
-use support::{EphemeralPostgres, EphemeralSqlite};
+use crate::support::{EphemeralPostgres, EphemeralSqlite};
 use uuid::Uuid;
 
 const PUBLIC_URL: &str = "http://localhost";

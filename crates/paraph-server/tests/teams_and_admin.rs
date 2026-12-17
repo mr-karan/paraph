@@ -1,4 +1,7 @@
-mod support;
+use crate::support::{
+    handshake_ws_auth, http_req, CookieJar, EphemeralPostgres, EphemeralSqlite, RawWsClient,
+    TempDir, WsFrame,
+};
 use paraph_core::Role;
 use paraph_server::auth::cookies::CookiePolicy;
 use paraph_server::auth::tokens::{generate_session_token, sha256_bytes};
@@ -7,10 +10,6 @@ use paraph_server::store::DEFAULT_OWNER_ID;
 use paraph_server::{build_app, Config, DbStore};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use support::{
-    handshake_ws_auth, http_req, CookieJar, EphemeralPostgres, EphemeralSqlite, RawWsClient,
-    TempDir, WsFrame,
-};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 

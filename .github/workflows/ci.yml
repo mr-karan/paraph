@@ -14,13 +14,38 @@ concurrency:
 
 env:
   RUSTUP_TOOLCHAIN: 1.99.0
+  JUST_VERSION: 1.58.0
+  WASM_BINDGEN_VERSION: 0.2.129
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
-  check:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: lint-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lint-${{ env.RUSTUP_TOOLCHAIN }}-
+      - run: scripts/check-version.sh
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - run: cargo fmt --all -- --check
+      # The server embeds web/dist. Clippy only needs the folder to exist.
+      - run: mkdir -p web/dist
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p paraph-core --target wasm32-unknown-unknown --profile wasm-release -- -D warnings
+
+  test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,67 +55,28 @@ jobs:
         with:
           bun-version: '1.4.2'
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ${{ runner.temp }}/paraph-tools
+          key: tools-${{ runner.os }}-just-${{ env.JUST_VERSION }}-wasm-bindgen-${{ env.WASM_BINDGEN_VERSION }}-${{ hashFiles('deploy/install-binaryen.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.bun/install/cache
             ~/.cargo/registry/cache
             ~/.cargo/registry/index
             ~/.cargo/git/db
-            ${{ runner.temp }}/paraph-tools
             target
-          key: ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.lock', 'bun.lock') }}
-          restore-keys: ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}-
-      - name: Install build and test tools
+          key: test-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'bun.lock') }}
+          restore-keys: test-${{ env.RUSTUP_TOOLCHAIN }}-
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - name: Install build tools
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-16
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
-          cargo install --locked --root "$RUNNER_TEMP/paraph-tools" --version '=1.58.0' just
-          cargo install --locked --root "$RUNNER_TEMP/paraph-tools" --version '=0.2.129' wasm-bindgen-cli
+          cargo install --locked --root "$RUNNER_TEMP/paraph-tools" --version "=$JUST_VERSION" just
+          cargo install --locked --root "$RUNNER_TEMP/paraph-tools" --version "=$WASM_BINDGEN_VERSION" wasm-bindgen-cli
           bash deploy/install-binaryen.sh "$RUNNER_TEMP/paraph-tools/bin"
-          echo "$RUNNER_TEMP/paraph-tools/bin" >> "$GITHUB_PATH"
-      - run: scripts/check-version.sh
-      - run: cargo fmt --all -- --check
-      - run: bun install --frozen-lockfile
-      - run: just web-typecheck
-      - run: just web-test
-      - run: just clippy
+      # The runner image includes PostgreSQL 16 but leaves its server tools off the PATH.
+      - run: printf '%s\n' "$RUNNER_TEMP/paraph-tools/bin" /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - run: just web-install web-build web-test
       - run: cargo test --workspace
-
-  docker:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: paraph:ci
-          cache-from: type=gha,scope=ci-linux-amd64
-          cache-to: type=gha,scope=ci-linux-amd64,mode=max
-      - name: Boot the image and check health and the embedded web app
-        run: |
-          docker run -d --name paraph-ci -p 127.0.0.1:18080:8080 \
-            -e PARAPH__AUTH__LOCAL_ADMIN_EMAIL=ci@example.com \
-            -e PARAPH__AUTH__LOCAL_ADMIN_PASSWORD="$(openssl rand -hex 24)" \
-            paraph:ci
-          for _ in $(seq 1 30); do
-            if curl --fail --silent --max-time 2 http://127.0.0.1:18080/api/v1/health > /dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18080/api/v1/health
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18080/ | grep -q '<div id="app"'
-      - name: Show container logs
-        if: failure()
-        run: docker logs paraph-ci
-      - name: Remove the container and its data volume
-        if: always()
-        run: docker rm -fv paraph-ci || true

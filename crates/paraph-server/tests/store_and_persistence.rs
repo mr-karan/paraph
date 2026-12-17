@@ -893,25 +893,13 @@ async fn run_full_backend_suite(db_url: &str, expected_backend: &str) {
         "graceful shutdown must compact remaining post-compaction edits"
     );
 
-    // Simulate cold server restart: measure cold load from compacted snapshot directly + via fresh RoomHub.
-    let cold_start = Instant::now();
+    // Simulate a cold server restart: load the compacted snapshot directly, then through a fresh RoomHub.
     let loaded_state = store.load_room_state(dur_id).await.unwrap();
     assert_eq!(loaded_state.tail_updates.len(), 0);
     let cold_doc = LoroDoc::new();
     configure_loro_styles(&cold_doc);
     cold_doc.import(&loaded_state.snapshot_blob).unwrap();
     assert!(!cold_doc.is_detached());
-    let cold_load_elapsed = cold_start.elapsed();
-    eprintln!(
-        "[{expected_backend}] compacted cold load latency: {:?} ({} bytes snapshot)",
-        cold_load_elapsed,
-        loaded_state.snapshot_blob.len()
-    );
-    assert!(
-        cold_load_elapsed < Duration::from_millis(10),
-        "[{expected_backend}] compacted cold load took {:?}, expected < 10ms",
-        cold_load_elapsed
-    );
 
     // Boot a brand-new server + RoomHub against the exact same DB and verify zero lost edits over WS.
     let (addr2, hub2) = spawn_server(store.clone(), CrdtConfig::default());

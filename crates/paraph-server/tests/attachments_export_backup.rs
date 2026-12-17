@@ -1,5 +1,3 @@
-mod support;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
@@ -29,7 +27,7 @@ use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-use support::{
+use crate::support::{
     handshake_ws_auth, http_req, http_req_bytes, CookieJar, EphemeralPostgres, EphemeralSqlite,
     HttpResp, TempDir,
 };
@@ -1260,7 +1258,7 @@ fn first_text(doc: &LoroDoc) -> LoroText {
     text
 }
 
-async fn expect_update(reader: &mut support::RawWsClient, expected: &[u8]) {
+async fn expect_update(reader: &mut crate::support::RawWsClient, expected: &[u8]) {
     loop {
         let frame = reader.recv_binary().await;
         if frame.starts_with(&[MSG_SYNC, SYNC_UPDATE]) {

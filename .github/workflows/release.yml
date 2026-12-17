@@ -111,8 +111,6 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.registry.outputs.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: type=gha,scope=linux-${{ matrix.arch }},mode=max
       - name: Record image reference
         env:
           IMAGE: ${{ steps.registry.outputs.image }}

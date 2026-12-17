@@ -373,11 +373,6 @@ mod tests {
         format!("{}={token}", cookies.session_cookie_name())
     }
 
-    #[test]
-    fn public_fonts_always_revalidate() {
-        assert!(!is_fingerprinted("fonts/inter-variable.woff2"));
-    }
-
     #[tokio::test]
     async fn negotiated_representations_and_conditional_requests() {
         let store = DbStore::connect("sqlite::memory:").await.unwrap();

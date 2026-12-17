@@ -7,8 +7,8 @@ use std::time::Duration;
 use loro::LoroDoc;
 use paraph_core::configure_loro_styles;
 use paraph_server::rooms::protocol::{
-    encode_sync_step1, AuthStatusPayload, MSG_AUTH_STATUS, MSG_EPHEMERAL, MSG_SYNC, SYNC_STEP_1,
-    SYNC_STEP_2,
+    encode_sync_step1, AuthStatusPayload, MSG_AUTH_STATUS, MSG_EPHEMERAL, MSG_SYNC, SYNC_COMMITTED,
+    SYNC_STEP_1, SYNC_STEP_2,
 };
 use serde_json::Value as JsonValue;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,10 +45,6 @@ impl EphemeralPostgres {
         let data_dir = dir.path.join("data");
         let log_file = dir.path.join("postgres.log");
 
-        let std_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind free pg port");
-        let port = std_listener.local_addr().expect("pg port").port();
-        drop(std_listener);
-
         let init = Command::new("initdb")
             .arg("-D")
             .arg(&data_dir)
@@ -66,24 +62,37 @@ impl EphemeralPostgres {
             String::from_utf8_lossy(&init.stderr)
         );
 
-        let pg_opts = format!("-h 127.0.0.1 -p {port} -k {} -F", dir.path.display());
-        let start = Command::new("pg_ctl")
-            .arg("-D")
-            .arg(&data_dir)
-            .arg("-l")
-            .arg(&log_file)
-            .arg("-w")
-            .arg("-o")
-            .arg(&pg_opts)
-            .arg("start")
-            .output()
-            .expect("invoke pg_ctl start");
-        assert!(
-            start.status.success(),
-            "pg_ctl start failed: stdout={}, stderr={}",
-            String::from_utf8_lossy(&start.stdout),
-            String::from_utf8_lossy(&start.stderr)
-        );
+        // Another test can take the free port before PostgreSQL binds it.
+        let mut attempts = 0;
+        let port = loop {
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .and_then(|listener| listener.local_addr())
+                .expect("find a free pg port")
+                .port();
+            let start = Command::new("pg_ctl")
+                .arg("-D")
+                .arg(&data_dir)
+                .arg("-l")
+                .arg(&log_file)
+                .arg("-w")
+                .arg("-o")
+                .arg(format!(
+                    "-h 127.0.0.1 -p {port} -k {} -F",
+                    dir.path.display()
+                ))
+                .arg("start")
+                .output()
+                .expect("invoke pg_ctl start");
+            if start.status.success() {
+                break port;
+            }
+            attempts += 1;
+            assert!(
+                attempts < 5,
+                "pg_ctl start failed: {}",
+                std::fs::read_to_string(&log_file).unwrap_or_default()
+            );
+        };
 
         let createdb = Command::new("createdb")
             .arg("-h")
@@ -557,7 +566,8 @@ pub async fn handshake_ws_auth(
             (MSG_AUTH_STATUS, 0x00) => {
                 auth = Some(serde_json::from_slice::<AuthStatusPayload>(&frame[2..]).unwrap());
             }
-            (MSG_SYNC, SYNC_STEP_1) | (MSG_EPHEMERAL, 0x00) => {}
+            // A save of an earlier edit can finish while this peer joins.
+            (MSG_SYNC, SYNC_STEP_1 | SYNC_COMMITTED) | (MSG_EPHEMERAL, 0x00) => {}
             (MSG_SYNC, SYNC_STEP_2) => {
                 doc.import(&frame[10..]).unwrap();
                 synced = true;

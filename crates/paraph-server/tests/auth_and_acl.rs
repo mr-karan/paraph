@@ -1,14 +1,12 @@
-mod support;
-
+use crate::support::{
+    handshake_ws_auth, http_req, http_req_with_headers, CookieJar, EphemeralPostgres,
+    EphemeralSqlite, HttpResp, RawWsClient, WsFrame,
+};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use support::{
-    handshake_ws_auth, http_req, http_req_with_headers, CookieJar, EphemeralPostgres,
-    EphemeralSqlite, HttpResp, RawWsClient, WsFrame,
-};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;

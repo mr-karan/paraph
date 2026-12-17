@@ -1,4 +1,6 @@
-mod support;
+use crate::support::{
+    handshake_ws_auth, http_req_with_headers, CookieJar, EphemeralPostgres, EphemeralSqlite,
+};
 use paraph_server::rooms::protocol::{MSG_SYNC, SYNC_UPDATE};
 use paraph_server::{build_app, Config, DbStore};
 use serde_json::{json, Value};
@@ -7,9 +9,6 @@ use std::{
     net::SocketAddr,
     process::{Command, Stdio},
     time::Duration,
-};
-use support::{
-    handshake_ws_auth, http_req_with_headers, CookieJar, EphemeralPostgres, EphemeralSqlite,
 };
 
 struct Client {
@@ -174,7 +173,7 @@ async fn exercise(url: &str) {
     .await;
     assert_eq!(challenge.status, 401);
     assert_eq!(challenge.header("www-authenticate"), Some("Bearer"));
-    let method = support::http_req(addr, "GET", "/mcp", None, None).await;
+    let method = crate::support::http_req(addr, "GET", "/mcp", None, None).await;
     assert_eq!(method.status, 405);
     assert_eq!(method.header("allow"), Some("POST"));
     for bad_name in [
@@ -321,7 +320,7 @@ async fn exercise(url: &str) {
     assert_eq!(docs["total"], 1);
     assert_eq!(docs["items"][0]["effectiveRole"], "suggest");
     let doc_ws = format!("/api/v1/docs/{}/ws", doc.as_str().unwrap());
-    let mut agent_ws = support::RawWsClient::connect_authenticated(
+    let mut agent_ws = crate::support::RawWsClient::connect_authenticated(
         addr,
         &doc_ws,
         None,
@@ -419,9 +418,10 @@ async fn exercise(url: &str) {
         .success("suggestions_list", json!({"docId":doc}))
         .await;
     let items = items["items"].as_array().unwrap();
-    let inbox = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
-        .await
-        .json();
+    let inbox =
+        crate::support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+            .await
+            .json();
     for (result, expected_key, name) in [
         (&edit, &reviewer_key, "reviewer · via Workspace Owner"),
         (&patch, &cursor_key, "Cursor · via Workspace Owner"),
@@ -462,9 +462,10 @@ async fn exercise(url: &str) {
         equivalent["openSuggestionsCount"],
         patch["openSuggestionsCount"]
     );
-    let after = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
-        .await
-        .json();
+    let after =
+        crate::support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+            .await
+            .json();
     assert_eq!(after["data"]["items"], inbox["data"]["items"]);
     let suggestion_id = edit["suggestionId"].as_str().unwrap();
     for key in [
@@ -506,7 +507,7 @@ async fn exercise(url: &str) {
             json!({"docId":doc,"commentId":comment,"bodyMd":"Answer"}),
         )
         .await;
-    let mail = support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
+    let mail = crate::support::http_req(addr, "GET", "/api/v1/notifications", Some(&mut jar), None)
         .await
         .json();
     for (kind, author) in [("mention", &key), ("comment_reply", &cursor_id)] {
@@ -689,7 +690,7 @@ async fn exercise(url: &str) {
         audit_entry["actorDisplayName"],
         "reviewer · via Workspace Owner"
     );
-    let csv = support::http_req(
+    let csv = crate::support::http_req(
         addr,
         "GET",
         &format!(
@@ -847,7 +848,7 @@ async fn exercise(url: &str) {
     );
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
-            if let support::WsFrame::Close(code) = agent_ws.recv_next().await {
+            if let crate::support::WsFrame::Close(code) = agent_ws.recv_next().await {
                 assert_eq!(code, 4401);
                 break;
             }

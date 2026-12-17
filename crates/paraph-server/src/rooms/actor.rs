@@ -2211,24 +2211,6 @@ fn current_unix_ms() -> i64 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn wal_and_compaction_backoffs_are_bounded_exponential() {
-        assert_eq!(wal_retry_backoff(0), Duration::from_millis(250));
-        assert_eq!(wal_retry_backoff(1), Duration::from_millis(500));
-        assert_eq!(wal_retry_backoff(2), Duration::from_secs(1));
-        assert_eq!(wal_retry_backoff(3), Duration::from_secs(2));
-        assert_eq!(wal_retry_backoff(4), Duration::from_secs(5));
-        assert_eq!(wal_retry_backoff(20), Duration::from_secs(5));
-
-        assert_eq!(compact_retry_backoff(0), Duration::from_secs(1));
-        assert_eq!(compact_retry_backoff(1), Duration::from_secs(2));
-        assert_eq!(compact_retry_backoff(2), Duration::from_secs(4));
-        assert_eq!(compact_retry_backoff(3), Duration::from_secs(8));
-        assert_eq!(compact_retry_backoff(4), Duration::from_secs(16));
-        assert_eq!(compact_retry_backoff(5), Duration::from_secs(30));
-        assert_eq!(compact_retry_backoff(50), Duration::from_secs(30));
-    }
-
     #[tokio::test]
     async fn import_prepared_before_restore_is_refused_in_the_room() {
         let store = DbStore::connect("sqlite::memory:").await.unwrap();

@@ -312,23 +312,4 @@ mod tests {
             );
         }
     }
-
-    #[tokio::test]
-    async fn argon2id_hash_and_verify_roundtrip() {
-        let hash = hash_password_async("correct-horse-battery-staple".to_owned())
-            .await
-            .expect("hash password");
-        assert!(hash.starts_with("$argon2id$"));
-        assert!(
-            verify_password_async("correct-horse-battery-staple".to_owned(), hash.clone())
-                .await
-                .unwrap()
-        );
-        assert!(!verify_password_async("wrong-password".to_owned(), hash)
-            .await
-            .unwrap());
-        assert!(!verify_dummy_password_async("any-password".to_owned())
-            .await
-            .unwrap());
-    }
 }

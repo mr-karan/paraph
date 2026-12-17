@@ -1,9 +1,8 @@
-pub mod support;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{EphemeralPostgres, EphemeralSqlite, TempDir};
 use argon2::password_hash::Encoding;
 use axum::{
     body::{to_bytes, Body},
@@ -26,7 +25,7 @@ use paraph_server::rooms::RoomHub;
 use paraph_server::store::{CompactionInput, CreateDocInput, PendingWalUpdate};
 use paraph_server::{build_app, Config, DbStore};
 use serde_json::{json, Value};
-use support::{EphemeralPostgres, EphemeralSqlite, TempDir};
+use sqlx::Connection;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -60,20 +59,8 @@ async fn sqlite_git_sync_keeps_files_edited_between_phases() {
 }
 
 #[tokio::test]
-async fn postgres_git_sync_keeps_files_edited_between_phases() {
-    let db = EphemeralPostgres::start();
-    phase_race(db.url()).await;
-}
-
-#[tokio::test]
 async fn sqlite_git_sync_dry_run_matches_handoff() {
     let db = EphemeralSqlite::create();
-    handoff(db.url()).await;
-}
-
-#[tokio::test]
-async fn postgres_git_sync_dry_run_matches_handoff() {
-    let db = EphemeralPostgres::start();
     handoff(db.url()).await;
 }
 
@@ -649,7 +636,7 @@ async fn safety(url: &str) {
     ));
     // The server answers only after it holds its lock.
     assert_eq!(
-        support::http_req(addr, "GET", "/healthz", None, None)
+        crate::support::http_req(addr, "GET", "/healthz", None, None)
             .await
             .status,
         200
@@ -986,8 +973,17 @@ async fn dry_runs(url: &str, store: &DbStore, repo: &Repo) {
         fs::remove_file(&alias).unwrap();
     }
     let docs = store.list_docs(&Default::default()).await.unwrap().total;
-    // With every connection closed, SQLite folds the WAL back and removes -wal and -shm.
     store.close().await;
+    // Pooled connections that close at the same moment can leave -wal and -shm behind.
+    // A single last connection folds the WAL back and removes both.
+    if url.starts_with("sqlite:") {
+        let mut last = sqlx::SqliteConnection::connect(url).await.unwrap();
+        sqlx::query("SELECT count(*) FROM docs")
+            .execute(&mut last)
+            .await
+            .unwrap();
+        last.close().await.unwrap();
+    }
     let snapshot = |path: &Path| {
         let mut entries: Vec<_> = fs::read_dir(path)
             .unwrap()

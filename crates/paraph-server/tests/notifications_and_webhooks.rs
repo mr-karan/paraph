@@ -1,4 +1,4 @@
-pub mod support;
+use crate::support::{EphemeralPostgres, EphemeralSqlite};
 use axum::{http::HeaderMap, routing::post, Router};
 use openidconnect::reqwest::{Client, Method};
 use paraph_core::Role;
@@ -15,7 +15,6 @@ use paraph_server::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, time::Duration};
-use support::{EphemeralPostgres, EphemeralSqlite};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot},

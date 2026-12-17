@@ -1,5 +1,3 @@
-mod support;
-
 use std::net::SocketAddr;
 
 use argon2::password_hash::Encoding;
@@ -16,7 +14,7 @@ use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-use support::{
+use crate::support::{
     handshake_ws_auth, http_req, CookieJar, EphemeralPostgres, EphemeralSqlite, RawWsClient,
 };
 

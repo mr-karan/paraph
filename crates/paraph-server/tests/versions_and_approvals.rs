@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-mod support;
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -24,7 +22,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-use support::{
+use crate::support::{
     handshake_ws_auth, http_req, CookieJar, EphemeralPostgres, EphemeralSqlite, RawWsClient,
 };
 

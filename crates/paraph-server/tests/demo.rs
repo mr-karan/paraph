@@ -1,8 +1,8 @@
-pub mod support;
-
+use crate::support::{
+    http_req, http_req_with_headers, CookieJar, EphemeralPostgres, EphemeralSqlite,
+};
 use paraph_server::{build_app, cli::seed_demo, Config, DbStore};
 use std::net::SocketAddr;
-use support::{http_req, http_req_with_headers, CookieJar, EphemeralPostgres, EphemeralSqlite};
 use tokio::net::TcpListener;
 
 #[tokio::test]
@@ -461,7 +461,7 @@ async fn exercise(url: &str) {
         .status,
         200
     );
-    let (mut ws, status, _) = support::handshake_ws_auth(addr, &guest_doc, &jar).await;
+    let (mut ws, status, _) = crate::support::handshake_ws_auth(addr, &guest_doc, &jar).await;
     if url.starts_with("sqlite:") {
         let db = sqlx::SqlitePool::connect(url).await.unwrap();
         sqlx::query("INSERT INTO audit_logs(action) VALUES (hex(zeroblob(9000000)))")
@@ -514,7 +514,7 @@ async fn exercise(url: &str) {
     ))
     .await;
     loop {
-        if let support::WsFrame::Close(code) = ws.recv_next().await {
+        if let crate::support::WsFrame::Close(code) = ws.recv_next().await {
             assert_eq!(code, 4507);
             break;
         }
@@ -537,12 +537,12 @@ async fn exercise(url: &str) {
 }
 
 async fn check_demo_ws_size_limit(addr: SocketAddr, doc: &str, jar: &CookieJar) {
-    let (mut ws, status, _) = support::handshake_ws_auth(addr, doc, jar).await;
+    let (mut ws, status, _) = crate::support::handshake_ws_auth(addr, doc, jar).await;
     let oversized =
         paraph_server::rooms::protocol::encode_sync_update(status.snapshot_epoch, &vec![0; 16_385]);
     ws.send_binary(&oversized).await;
     loop {
-        if let support::WsFrame::Close(code) = ws.recv_next().await {
+        if let crate::support::WsFrame::Close(code) = ws.recv_next().await {
             assert_eq!(code, 1009);
             break;
         }
