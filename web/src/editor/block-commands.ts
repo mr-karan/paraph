@@ -35,24 +35,21 @@ export function changeBlock(
   let crossedProtection = BlockProtection.Plain;
   const texts: ReadonlyMap<string, { from: number; to: number }> = sync.textblocks;
   for (const [key, peer] of Object.entries(presence.getAll())) {
+    if (key === presence.getLocalKey()) continue;
+    // The presence store owns and reuses these cursors, so they are not freed here.
     for (const cursor of [peer.anchor, peer.focus]) {
       if (!cursor) continue;
-      try {
-        if (key === presence.getLocalKey()) continue;
-        const id = cursor.containerId();
-        let pos = texts.get(id)?.from;
-        // Empty paragraphs and inline atoms can hold a list cursor.
-        if (pos === undefined && id.endsWith("List")) {
-          const [absolute, update] = cursorToAbsolutePosition(cursor, sync.doc, sync.mapping);
-          update?.free();
-          pos = absolute ?? undefined;
-        }
-        if (pos === undefined) continue;
-        if (pos > from && pos < to) selectedProtection = BlockProtection.RemoteCursor;
-        if (pos > start && pos < end) crossedProtection = BlockProtection.RemoteCursor;
-      } finally {
-        cursor.free();
+      const id = cursor.containerId();
+      let pos = texts.get(id)?.from;
+      // Empty paragraphs and inline atoms can hold a list cursor.
+      if (pos === undefined && id.endsWith("List")) {
+        const [absolute, update] = cursorToAbsolutePosition(cursor, sync.doc, sync.mapping);
+        update?.free();
+        pos = absolute ?? undefined;
       }
+      if (pos === undefined) continue;
+      if (pos > from && pos < to) selectedProtection = BlockProtection.RemoteCursor;
+      if (pos > start && pos < end) crossedProtection = BlockProtection.RemoteCursor;
     }
   }
 
