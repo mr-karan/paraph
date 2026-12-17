@@ -20,7 +20,7 @@ const ephemeralStoreAdapter = (
   store: CursorEphemeralStore,
 ): CursorPresenceStore => ({
   getLocalKey: () => store.getLocalKey(),
-  getAll: () => store.getAll(),
+  getAll: () => store.visibleCursors(),
   getLocal: () => store.getLocal(),
   setLocalCursor: (anchor, focus) => store.setLocalCursor(anchor, focus),
   subscribe: (listener) => store.subscribeBy(listener),

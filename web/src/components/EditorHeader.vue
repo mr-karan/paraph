@@ -100,6 +100,7 @@ const statusBadgeClass = computed(() => {
 });
 
 const statusLabel = computed(() => {
+  if (session.syncError?.code === "DEMO_BUSY") return "Demo full";
   if (session.accessRevoked) {
     return "Access revoked";
   }
@@ -172,7 +173,7 @@ const statusLabel = computed(() => {
     <div class="header-right">
       <div class="presence-cluster" data-testid="presence-cluster">
         <AuthorAvatar
-          v-for="peer in session.peers"
+          v-for="peer in session.peers.slice(0, 3)"
           :key="peer.ephemeralKey"
           :class="['avatar-live', slotClass(peer.colorIndex)]"
           :name="peer.name"
@@ -181,6 +182,9 @@ const statusLabel = computed(() => {
           :data-user-name="peer.name"
           :data-is-self="peer.isSelf ? 'true' : 'false'"
         />
+        <span v-if="session.peers.length > 3" class="presence-count" :title="`${session.peers.length} people here`">
+          +{{ session.peers.length - 3 }}
+        </span>
       </div>
 
       <NotificationsBell v-if="auth.authenticated || auth.devOpenAccess" />

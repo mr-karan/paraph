@@ -20,11 +20,15 @@ pub(super) async fn reserve(
     let (quota, per_doc) = match (req.method().as_str(), route.unwrap_or_default()) {
         ("POST", "auth/guest") => {
             let ip = ctx.ip_addr.as_deref().and_then(|ip| ip.parse().ok());
-            return state.guest_signins.reserve(ip).map(Some).ok_or((
-                StatusCode::TOO_MANY_REQUESTS,
-                "RATE_LIMITED",
-                "Too many guest sign-ins. Try again later.",
-            ));
+            return state
+                .guest_signins
+                .reserve(ip, &state.config.demo)
+                .map(Some)
+                .ok_or((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "RATE_LIMITED",
+                    "Too many guest sign-ins. Try again later.",
+                ));
         }
         ("POST", "docs") => (&state.guest_docs, false),
         ("POST", "folders") => (&state.guest_folders, false),

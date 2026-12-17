@@ -72,6 +72,7 @@ pub struct AppState {
     deliveries: Option<tokio::sync::mpsc::Sender<webhooks::Delivery>>,
     zip_exports: Arc<tokio::sync::Semaphore>,
     guest_signins: Arc<crate::auth::rate_limit::GuestSignins>,
+    guest_sockets: Arc<DemoQuota>,
     guest_folders: Arc<DemoQuota>,
     guest_comments: Arc<DemoQuota>,
     guest_docs: Arc<DemoQuota>,
@@ -268,6 +269,7 @@ fn configured_app(config: Config, store: DbStore, mut room_hub: RoomHub) -> (Rou
             .expect("OIDC HTTP client initialization must succeed")
     });
     let deliveries = (!config.demo.enabled).then(|| webhooks::worker(&config, &store, &room_hub));
+    let signins = config.demo.max_signins;
     let state = AppState {
         demo_size: Arc::default(),
         demo_reset_at: config.demo.enabled.then(|| {
@@ -275,11 +277,16 @@ fn configured_app(config: Config, store: DbStore, mut room_hub: RoomHub) -> (Rou
         }),
         notifications: tokio::sync::broadcast::channel(256).0,
         deliveries,
-        guest_folders: Arc::new(DemoQuota::new(16, 128, 0)),
-        guest_comments: Arc::new(DemoQuota::new(32, 512, 64)),
-        guest_docs: Arc::new(DemoQuota::new(8, 64, 0)),
-        guest_imports: Arc::new(DemoQuota::new(5, 64, 0)),
-        guest_versions: Arc::new(DemoQuota::new(8, 128, 16)),
+        guest_sockets: Arc::new(DemoQuota::new(
+            config.demo.max_sockets_per_guest,
+            config.demo.max_sockets,
+            0,
+        )),
+        guest_folders: Arc::new(DemoQuota::new(16, signins.div_ceil(2), 0)),
+        guest_comments: Arc::new(DemoQuota::new(32, signins.saturating_mul(2), 256)),
+        guest_docs: Arc::new(DemoQuota::new(8, signins.div_ceil(3), 0)),
+        guest_imports: Arc::new(DemoQuota::new(5, signins.div_ceil(4), 0)),
+        guest_versions: Arc::new(DemoQuota::new(8, signins.div_ceil(2), 64)),
         guest_signins: Arc::default(),
         config: Arc::new(config),
         trusted_proxies,
@@ -1566,6 +1573,25 @@ async fn doc_ws_handler(
                 .await;
         });
     }
+    let slot = if state.config.demo.enabled {
+        let Some(slot) = state
+            .guest_sockets
+            .socket(identity.user_id.unwrap_or_default())
+        else {
+            // Browsers cannot read HTTP errors from a rejected WebSocket upgrade.
+            return ws.on_upgrade(|mut socket| async move {
+                let _ = socket
+                    .send(Message::Close(Some(CloseFrame {
+                        code: 4429,
+                        reason: "The demo is full right now. Try again in a few minutes.".into(),
+                    })))
+                    .await;
+            });
+        };
+        Some(slot)
+    } else {
+        None
+    };
     let initial_sync = query.sync.as_deref().and_then(InitialSync::from_query);
 
     // Upgraded sockets outlive the HTTP connection. Track them until Close is written.
@@ -1574,6 +1600,7 @@ async fn doc_ws_handler(
         .max_frame_size(max_frame)
         .on_upgrade(move |socket| async move {
             let _lifetime = lifetime;
+            let _slot = slot;
             run_peer_ws_loop(socket, state, canonical_doc_id, identity, initial_sync).await;
         })
 }
@@ -1641,7 +1668,7 @@ async fn run_peer_ws_loop(
             biased;
             close_res = &mut reg.close_rx => {
                 while let Ok(frame) = reg.outbound_rx.try_recv() {
-                    if socket.send(Message::Binary(frame.into())).await.is_err() {
+                    if !send_binary(&mut socket, frame).await {
                         break;
                     }
                 }
@@ -1711,7 +1738,7 @@ async fn run_peer_ws_loop(
             outbound = reg.outbound_rx.recv() => {
                 match outbound {
                     Some(frame) => {
-                        if socket.send(Message::Binary(frame.into())).await.is_err() {
+                        if !send_binary(&mut socket, frame).await {
                             break;
                         }
                     }
@@ -1719,6 +1746,10 @@ async fn run_peer_ws_loop(
                         break;
                     }
                 }
+            }
+            Ok(()) = reg.presence_rx.changed() => {
+                let frame = reg.presence_rx.borrow_and_update().clone();
+                if !send_binary(&mut socket, frame).await { break; }
             }
             _ = ping_interval.tick() => {
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
@@ -1729,6 +1760,13 @@ async fn run_peer_ws_loop(
     }
 
     room.leave(conn_id).await;
+}
+
+async fn send_binary(socket: &mut WebSocket, frame: Bytes) -> bool {
+    matches!(
+        tokio::time::timeout(WS_IDLE_TIMEOUT, socket.send(Message::Binary(frame))).await,
+        Ok(Ok(()))
+    )
 }
 
 fn deterministic_color_slot(name: &str) -> u8 {

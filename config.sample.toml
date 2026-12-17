@@ -105,5 +105,12 @@ tls_mode = "starttls"
 enabled = false
 # Seconds between reseeds. Enabling demo mode replaces the configured database at startup.
 reset_interval = 3600
+# Successful guest sign-ins per reset. Shared write quotas scale with max_signins.
+# The rolling minute limit is one quarter of max_signins, with a floor of 60.
+max_signins = 6000
+max_signins_per_network = 128
+# Concurrent document WebSockets, released on disconnect.
+max_sockets = 1250
+max_sockets_per_guest = 4
 max_database_bytes = 268435456
 max_doc_bytes = 1048576

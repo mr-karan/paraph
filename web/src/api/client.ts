@@ -1498,6 +1498,7 @@ export interface CollabClientCallbacks {
   ) => void;
   onDocEvent?: (event: DocEventMessage) => void;
   onAccessRevoked?: (reason?: string) => void;
+  onDemoFull?: () => void;
   onWriteRejected?: (reason: string) => void;
   sourceDraft?: () => string | undefined;
   onDocumentChange?: () => void;
@@ -2092,6 +2093,11 @@ export class DocCollabClient {
       }
       this.ws = null;
       if (this.destroyed) {
+        return;
+      }
+      if (ev.code === 4429) {
+        this.options.callbacks.onDemoFull?.();
+        this.options.callbacks.onStatusChange("offline");
         return;
       }
       if (ev.code === 4507) {

@@ -181,26 +181,47 @@ struct Signin {
 #[derive(Default)]
 pub(crate) struct GuestSignins(Mutex<Vec<Signin>>);
 
+/// The quota must be returned even if the upgrade fails or the task is cancelled.
+pub(crate) struct SocketSlot(Option<Reservation>);
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            slot.refund();
+        }
+    }
+}
+
+impl DemoQuota {
+    pub(crate) fn socket(self: &Arc<Self>, guest: Uuid) -> Option<SocketSlot> {
+        self.reserve(guest, None).map(|slot| SocketSlot(Some(slot)))
+    }
+}
+
 impl GuestSignins {
-    pub(crate) fn reserve(self: &Arc<Self>, ip: Option<IpAddr>) -> Option<Reservation> {
+    pub(crate) fn reserve(
+        self: &Arc<Self>,
+        ip: Option<IpAddr>,
+        limits: &crate::config::DemoConfig,
+    ) -> Option<Reservation> {
         let network = ip.map(|ip| match ip.to_canonical() {
             IpAddr::V4(ip) => ip.to_ipv6_mapped(),
             IpAddr::V6(ip) => (u128::from(ip) & (u128::MAX << 72)).into(),
         });
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if entries.len() >= 512
+        if entries.len() >= limits.max_signins
             || entries
                 .iter()
                 .filter(|item| item.network == network)
                 .count()
-                >= 4
+                >= limits.max_signins_per_network
             || entries
                 .iter()
                 .rev()
                 .take_while(|item| now.duration_since(item.at) < Duration::from_secs(60))
                 .count()
-                >= 60
+                >= limits.max_signins.div_ceil(4).max(60)
         {
             return None;
         }
@@ -247,33 +268,63 @@ mod tests {
 
     #[test]
     fn signin_prefix_cap_survives_minute_window_and_refunds_failures() {
+        let limits = crate::config::DemoConfig {
+            max_signins_per_network: 4,
+            ..Default::default()
+        };
         let quota = Arc::new(GuestSignins::default());
         let same_prefix = Some("2001:db8:1:10::1".parse().unwrap());
         for _ in 0..3 {
-            quota.reserve(same_prefix).unwrap();
+            quota.reserve(same_prefix, &limits).unwrap();
         }
-        quota.reserve(same_prefix).unwrap().refund();
-        quota.reserve(same_prefix).unwrap();
+        quota.reserve(same_prefix, &limits).unwrap().refund();
+        quota.reserve(same_prefix, &limits).unwrap();
         for entry in quota.0.lock().unwrap().iter_mut() {
             entry.at -= Duration::from_secs(61);
         }
         assert!(quota
-            .reserve(Some("2001:db8:1:ff::2".parse().unwrap()))
+            .reserve(Some("2001:db8:1:ff::2".parse().unwrap()), &limits)
             .is_none());
         assert!(quota
-            .reserve(Some("2001:db8:1:100::2".parse().unwrap()))
+            .reserve(Some("2001:db8:1:100::2".parse().unwrap()), &limits)
             .is_some());
     }
 
     #[test]
     fn guest_signins_bound_total_across_networks() {
+        let limits = crate::config::DemoConfig {
+            max_signins: 64,
+            ..Default::default()
+        };
         let limiter = Arc::new(GuestSignins::default());
         for host in 1..=60 {
             assert!(limiter
-                .reserve(Some(std::net::Ipv4Addr::new(192, 0, 2, host).into()))
+                .reserve(
+                    Some(std::net::Ipv4Addr::new(192, 0, 2, host).into()),
+                    &limits
+                )
                 .is_some());
         }
-        assert!(limiter.reserve(None).is_none());
+        assert!(limiter.reserve(None, &limits).is_none());
+        for entry in limiter.0.lock().unwrap().iter_mut() {
+            entry.at -= Duration::from_secs(61);
+        }
+        for _ in 0..4 {
+            limiter.reserve(None, &limits).unwrap();
+        }
+        assert!(limiter.reserve(None, &limits).is_none());
+    }
+
+    #[test]
+    fn socket_slots_bound_guests_and_total_until_drop() {
+        let quota = Arc::new(DemoQuota::new(1, 2, 0));
+        let guest = Uuid::now_v7();
+        let slot = quota.socket(guest).unwrap();
+        assert!(quota.socket(guest).is_none());
+        let _other = quota.socket(Uuid::now_v7()).unwrap();
+        assert!(quota.socket(Uuid::now_v7()).is_none());
+        drop(slot);
+        assert!(quota.socket(guest).is_some());
     }
 
     #[test]

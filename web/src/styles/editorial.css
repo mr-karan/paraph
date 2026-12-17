@@ -296,10 +296,14 @@ body,
 }
 
 .editor-header .presence-cluster {
-  max-width: 106px;
-  overflow: auto;
-  scrollbar-width: none;
   padding: 2px;
+}
+
+.presence-count {
+  margin-left: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
 }
 
 .brand-lockup {

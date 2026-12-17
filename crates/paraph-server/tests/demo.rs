@@ -40,6 +40,8 @@ async fn exercise(url: &str) {
     cfg.smtp.port = mailbox.local_addr().unwrap().port();
     cfg.smtp.from = "fernway@demo.invalid".into();
     cfg.demo.enabled = true;
+    cfg.demo.max_signins_per_network = 4;
+    cfg.demo.max_sockets_per_guest = 1;
     cfg.demo.max_database_bytes = 16 * 1024 * 1024;
     cfg.crdt.compact_op_threshold = 1;
     cfg.demo.max_doc_bytes = 16_384;
@@ -538,6 +540,14 @@ async fn exercise(url: &str) {
 
 async fn check_demo_ws_size_limit(addr: SocketAddr, doc: &str, jar: &CookieJar) {
     let (mut ws, status, _) = crate::support::handshake_ws_auth(addr, doc, jar).await;
+    let mut extra =
+        crate::support::RawWsClient::connect(addr, &format!("/api/v1/docs/{doc}/ws"), Some(jar))
+            .await
+            .unwrap();
+    assert!(matches!(
+        extra.recv_next().await,
+        crate::support::WsFrame::Close(4429)
+    ));
     let oversized =
         paraph_server::rooms::protocol::encode_sync_update(status.snapshot_epoch, &vec![0; 16_385]);
     ws.send_binary(&oversized).await;

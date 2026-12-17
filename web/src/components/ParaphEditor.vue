@@ -303,7 +303,7 @@ function parseColorIndex(raw: unknown, fallbackName: string): number {
 }
 
 function isSessionLocked(): boolean {
-  return session.docTrashed || session.accessRevoked || session.accessDenied || epochConflict.value !== null;
+  return session.syncError?.code === "DEMO_BUSY" || session.docTrashed || session.accessRevoked || session.accessDenied || epochConflict.value !== null;
 }
 
 function refreshUndoRedoFlags(ed: { state: EditorState }): void {
@@ -554,6 +554,7 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
         syncEditorEditable();
       },
       onAuthStatus: (authMsg) => {
+        if (session.syncError?.code === "DEMO_BUSY") session.syncError = null;
         session.ephemeralKey = authMsg.ephemeralKey;
         session.actorKey = authMsg.actorKey;
         session.role = authMsg.role;
@@ -587,6 +588,10 @@ async function bindDocumentSession({ seq, slug, token, socket, resetSeed }: {
           };
           suggestions.notify(authMsg.reason || "The server rejected a change");
         }
+      },
+      onDemoFull: () => {
+        session.syncError = { code: "DEMO_BUSY", reason: "The demo is full right now. Try again in a few minutes." };
+        syncEditorEditable();
       },
       onWriteRejected: (reason) => suggestions.notify(reason),
       onAccessRevoked: (reason) => {
@@ -1275,6 +1280,11 @@ onBeforeUnmount(() => {
       :can-request="canWriteHistory && auth.user !== null"
       :can-decide="canDecideReview"
     />
+
+    <div v-if="session.syncError?.code === 'DEMO_BUSY'" class="doc-trashed-banner" role="alert">
+      {{ session.syncError.reason }}
+      <RouterLink to="/" class="btn">Back to Documents</RouterLink>
+    </div>
 
     <div
       v-if="session.docTrashed"

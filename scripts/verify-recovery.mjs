@@ -28,6 +28,7 @@ function replica(Client = DocCollabClient, draft) {
     slug: "test-doc", name: "Alice", role: "edit", colorIndex: 1, mode: "editing", initialSnapshot: baseline,
     callbacks: {
       onAccountChanged: () => state.resets++,
+      onDemoFull: () => state.full = true,
       onAuthStatus: noop, onWasmSummary: noop, onPeersChange: noop, onHydrationChange: noop,
       onStatusChange: status => state.status = status,
       onEpochConflict: conflict => state.rescue = conflict,
@@ -50,6 +51,32 @@ function replica(Client = DocCollabClient, draft) {
   deliver(step1);
   deliver(step2);
   return { client, state, connect, deliver, edit };
+}
+
+{
+  const { client, state } = replica();
+  state.handlers.close({ code: 4429 });
+  assert.equal(state.full, true);
+  assert.equal(state.status, "offline");
+  assert.equal(client.reconnectTimer, null);
+  client.destroy();
+}
+
+{
+  const { client, edit } = replica();
+  edit("cursor");
+  const store = client.ephemeralStore;
+  const cursor = client.doc.getMap("doc").get("children").get(0).get("children").get(0).getCursor(0).encode();
+  const value = { user: { name: "Guest" }, cursor: { focus: cursor, anchor: cursor } };
+  for (let i = 0; i < 300; i++) store.set("peer" + i, value);
+  assert.equal(Object.keys(store.getAll()).length, 301);
+  assert.equal(Object.keys(store.visibleCursors()).length, 12);
+  assert(!store.visibleCursors().peer0);
+  store.set("peer0", value);
+  assert(store.visibleCursors().peer0);
+  store.delete("peer0");
+  assert(!store.visibleCursors().peer0);
+  client.destroy();
 }
 
 for (const epoch of [0, 1]) {

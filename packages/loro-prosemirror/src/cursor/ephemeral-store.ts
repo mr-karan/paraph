@@ -41,6 +41,8 @@ function decodeRole(value: Value | undefined): DocRole {
 }
 
 export class CursorEphemeralStore extends EphemeralStore {
+  private readonly recent = new Map<string, CursorPresenceState>();
+  private readonly stopTracking: () => void;
   private localKey: string;
   private user: CursorUser;
   private role: DocRole;
@@ -57,6 +59,15 @@ export class CursorEphemeralStore extends EphemeralStore {
     timeout = 30_000,
   ) {
     super(timeout);
+    // Decode only changed records. Cursor decorations are rebuilt on every remote edit.
+    this.stopTracking = this.subscribe(({ changed }) => {
+      for (const key of changed) {
+        this.recent.delete(key);
+        const value = this.get(key);
+        const state = value && this.decodePayload(value);
+        if (state) this.recent.set(key, state);
+      }
+    });
     this.localKey = initialLocalKey;
     this.user = user;
     this.role = role;
@@ -149,18 +160,20 @@ export class CursorEphemeralStore extends EphemeralStore {
     return this.decodePayload(raw);
   }
 
+  override destroy(): void {
+    this.stopTracking();
+    this.recent.clear();
+    super.destroy();
+  }
+
   getAll(): Record<string, CursorPresenceState> {
-    const out: Record<string, CursorPresenceState> = {};
-    for (const [key, raw] of Object.entries(this.getAllStates())) {
-      if (!raw || typeof raw !== "object") {
-        continue;
-      }
-      const decoded = this.decodePayload(raw);
-      if (decoded) {
-        out[key] = decoded;
-      }
-    }
-    return out;
+    return Object.fromEntries(this.recent);
+  }
+
+  visibleCursors(): Record<string, CursorPresenceState> {
+    return Object.fromEntries([...this.recent].filter(([key, state]) =>
+      key !== this.localKey && state.focus && state.mode !== "viewing",
+    ).slice(-12));
   }
 
   private decodePayload(

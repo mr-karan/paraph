@@ -33,6 +33,7 @@ export interface LoroEventBatch {
 }
 export interface EphemeralEvent {
     by: "local" | "import" | "timeout";
+    changed: string[];
 }
 "#;
 
@@ -735,9 +736,20 @@ impl EphemeralStoreWasm {
                     EphemeralEventTrigger::Import => "import",
                     EphemeralEventTrigger::Timeout => "timeout",
                 };
-                if let Err(err) =
-                    listener.call1(&JsValue::UNDEFINED, &object([("by".to_owned(), by.into())]))
-                {
+                let changed: Vec<_> = event
+                    .added
+                    .iter()
+                    .chain(event.updated.iter())
+                    .chain(event.removed.iter())
+                    .cloned()
+                    .collect();
+                if let Err(err) = listener.call1(
+                    &JsValue::UNDEFINED,
+                    &object([
+                        ("by".to_owned(), by.into()),
+                        ("changed".to_owned(), changed.into()),
+                    ]),
+                ) {
                     console_error(&err);
                 }
                 true

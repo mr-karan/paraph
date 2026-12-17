@@ -775,6 +775,54 @@ async fn idle_room_evicts_after_timeout_and_respawns_cleanly() {
 }
 
 #[tokio::test]
+async fn crowded_room_relay_keeps_the_last_cursor_and_delivers_edits() {
+    let addr = spawn_test_server().await;
+    let (mut reader, _, replica) = handshake_peer(addr, "name=Reader").await;
+    let mut observers = Vec::new();
+    for i in 0..7 {
+        observers.push(handshake_peer(addr, &format!("name=Observer{i}")).await);
+    }
+    let (mut writer, auth, doc) = handshake_peer(addr, "name=Writer").await;
+    let presence = EphemeralStore::new(30_000);
+    let remote = EphemeralStore::new(30_000);
+    for i in 0..50 {
+        let entry = HashMap::from([(
+            "activeThreadId".to_string(),
+            LoroValue::String(i.to_string().into()),
+        )]);
+        presence.set(&auth.ephemeral_key, LoroValue::Map(entry.into()));
+        writer
+            .send_binary(&encode_ephemeral(&presence.encode_all()))
+            .await;
+    }
+    let vv = doc.oplog_vv();
+    first_text_cid(&doc).0.insert(0, "edit").unwrap();
+    let update = doc.export(ExportMode::updates(&vv)).unwrap();
+    writer
+        .send_binary(&encode_sync_update(auth.snapshot_epoch, &update))
+        .await;
+
+    let mut relays = 0;
+    let mut latest = false;
+    while !latest || replica.oplog_vv() != doc.oplog_vv() {
+        let frame = reader.recv_binary().await;
+        match (frame[0], frame[1]) {
+            (MSG_SYNC, SYNC_UPDATE) => {
+                replica.import(&frame[10..]).unwrap();
+            }
+            (MSG_EPHEMERAL, 0) => {
+                relays += 1;
+                remote.apply(&frame[2..]).unwrap();
+                latest = remote.get(&auth.ephemeral_key).unwrap().to_json_value()["activeThreadId"]
+                    == "49";
+            }
+            _ => {}
+        }
+    }
+    assert!(relays < 50);
+}
+
+#[tokio::test]
 async fn ephemeral_sanitization_and_disconnect_cleanup() {
     let addr = spawn_test_server().await;
 

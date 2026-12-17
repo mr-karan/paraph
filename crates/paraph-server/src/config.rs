@@ -31,6 +31,11 @@ pub struct WebhookConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DemoConfig {
+    pub max_signins: usize,
+    pub max_signins_per_network: usize,
+    pub max_sockets: usize,
+    pub max_sockets_per_guest: usize,
+
     pub max_database_bytes: u64,
     pub enabled: bool,
     /// Reset interval in seconds.
@@ -43,6 +48,11 @@ impl Default for DemoConfig {
         Self {
             enabled: false,
             reset_interval: 3600,
+            max_signins: 6000,
+            max_signins_per_network: 128,
+            max_sockets: 1250,
+            max_sockets_per_guest: 4,
+
             max_database_bytes: 256 * 1024 * 1024,
             max_doc_bytes: 1024 * 1024,
         }
@@ -422,6 +432,20 @@ impl Config {
             };
             let normalized = rest.to_ascii_lowercase();
             match normalized.as_str() {
+                "demo__max_signins" => {
+                    self.demo.max_signins = parse_demo_limit("demo.max_signins", &val)?
+                }
+                "demo__max_signins_per_network" => {
+                    self.demo.max_signins_per_network =
+                        parse_demo_limit("demo.max_signins_per_network", &val)?
+                }
+                "demo__max_sockets" => {
+                    self.demo.max_sockets = parse_demo_limit("demo.max_sockets", &val)?
+                }
+                "demo__max_sockets_per_guest" => {
+                    self.demo.max_sockets_per_guest =
+                        parse_demo_limit("demo.max_sockets_per_guest", &val)?
+                }
                 "demo__enabled" => {
                     self.demo.enabled = parse_bool_env("PARAPH__DEMO__ENABLED", &val)?
                 }
@@ -647,6 +671,19 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ServerError> {
+        if [
+            self.demo.max_signins,
+            self.demo.max_signins_per_network,
+            self.demo.max_sockets,
+            self.demo.max_sockets_per_guest,
+        ]
+        .contains(&0)
+        {
+            return Err(ServerError::ConfigInvalid {
+                field: "demo",
+                message: "sign-in and socket limits must be positive".into(),
+            });
+        }
         if self.demo.enabled && self.demo.max_doc_bytes < 16384 {
             return Err(ServerError::ConfigInvalid {
                 field: "demo.max_doc_bytes",
@@ -875,6 +912,13 @@ fn parse_csv_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
+fn parse_demo_limit(field: &'static str, raw: &str) -> Result<usize, ServerError> {
+    raw.parse().map_err(|_| ServerError::ConfigInvalid {
+        field,
+        message: "expected an integer".into(),
+    })
+}
+
 fn parse_bool_env(field: &'static str, raw: &str) -> Result<bool, ServerError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(true),
@@ -943,6 +987,25 @@ mod tests {
             Path::new("/etc/paraph/images")
         );
         assert_eq!(cfg.resolve_storage_data_dir(None), Path::new("./images"));
+    }
+
+    #[test]
+    fn demo_capacity_overrides() {
+        let mut cfg = Config::default();
+        cfg.apply_env_overrides([
+            ("PARAPH__DEMO__MAX_SIGNINS".into(), "512".into()),
+            ("PARAPH__DEMO__MAX_SIGNINS_PER_NETWORK".into(), "16".into()),
+            ("PARAPH__DEMO__MAX_SOCKETS".into(), "128".into()),
+            ("PARAPH__DEMO__MAX_SOCKETS_PER_GUEST".into(), "2".into()),
+        ])
+        .unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.demo.max_signins, 512);
+        assert_eq!(cfg.demo.max_signins_per_network, 16);
+        assert_eq!(cfg.demo.max_sockets, 128);
+        assert_eq!(cfg.demo.max_sockets_per_guest, 2);
+        cfg.demo.max_sockets = 0;
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

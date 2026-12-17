@@ -13,16 +13,28 @@ The server exits gracefully after `PARAPH__DEMO__RESET_INTERVAL` seconds (defaul
 Set the public URL and trusted proxies as for a regular HTTPS deployment so guest
 rate limits use the visitor's IP.
 
-The following quotas count successful operations during one reset interval. Each IPv4
-address or IPv6 /56 can sign in four guests, with up to 512 guest sign-ins overall.
+The following defaults are for an hourly reset and 1,000 concurrent visitors.
+Each open editor tab uses a socket until it disconnects. When either socket
+limit is reached the editor asks the visitor to try again in a few minutes.
 
-| Operation | Per guest | Per document | Across guests |
-| --- | ---: | ---: | ---: |
-| Create documents | 8 | | 64 |
-| Import Markdown | 5 | | 64 |
-| Save or restore versions, or submit approvals (combined) | 8 | 16 | 128 |
-| Create folders | 16 | | 128 |
-| Create comments, reply, or edit messages (combined) | 32 | 64 | 512 |
+| Setting under `[demo]` | Default | Scope |
+| --- | ---: | --- |
+| `max_sockets` | 1,250 | Concurrent document sockets |
+| `max_sockets_per_guest` | 4 | Concurrent document sockets per guest |
+| `max_signins` | 6,000 | Successful sign-ins per reset |
+| `max_signins_per_network` | 128 | Sign-ins per reset per IPv4 address or IPv6 /56 |
+
+A rolling minute admits one quarter of `max_signins` (at least 60), subject
+to the reset limits. Successful writes count until reset. Shared budgets
+scale with `max_signins`, rounding fractions up.
+
+| Operation | Per guest | Per document | Across guests | Share of `max_signins` |
+| --- | ---: | ---: | ---: | ---: |
+| Create documents | 8 | | 2,000 | 1/3 |
+| Import Markdown | 5 | | 1,500 | 1/4 |
+| Save or restore versions, or submit approvals (combined) | 8 | 64 | 3,000 | 1/2 |
+| Create folders | 16 | | 3,000 | 1/2 |
+| Create comments, reply, or edit messages (combined) | 32 | 256 | 12,000 | 2 |
 
 Compaction saves at most one automatic version per document every ten minutes.
 Repeated approvals at the same frontier reuse the reviewer's latest approval version.

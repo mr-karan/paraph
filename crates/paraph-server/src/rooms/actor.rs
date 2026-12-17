@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use loro::awareness::EphemeralStore;
 use loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paraph_core::{
@@ -18,7 +19,7 @@ use paraph_core::{
 };
 use time::OffsetDateTime;
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -43,6 +44,8 @@ static NEXT_ROOM_GEN: AtomicU64 = AtomicU64::new(1);
 const ROOM_ACTOR_QUEUE_CAPACITY: usize = 512;
 const PEER_OUTBOUND_QUEUE_CAPACITY: usize = 128;
 const EPHEMERAL_TIMEOUT_MS: i64 = 30_000;
+const IMMEDIATE_PRESENCE_PEERS: usize = 8;
+const PRESENCE_TICK: Duration = Duration::from_millis(100);
 const MAX_CURSOR_BYTES: usize = 256;
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -76,7 +79,8 @@ impl PeerIdentity {
 pub struct RegisteredPeer {
     pub conn_id: u64,
     pub ephemeral_key: String,
-    pub outbound_rx: mpsc::Receiver<Vec<u8>>,
+    pub outbound_rx: mpsc::Receiver<Bytes>,
+    pub(crate) presence_rx: watch::Receiver<Bytes>,
     pub close_rx: oneshot::Receiver<(u16, &'static str)>,
 }
 
@@ -458,7 +462,10 @@ impl RoomHub {
 struct PeerSession {
     ephemeral_key: String,
     identity: PeerIdentity,
-    tx: mpsc::Sender<Vec<u8>>,
+    tx: mpsc::Sender<Bytes>,
+    presence: watch::Sender<Bytes>,
+    presence_dirty: bool,
+    last_relay: Option<Instant>,
     close_tx: Option<oneshot::Sender<(u16, &'static str)>>,
     last_ephemeral_ms: i64,
 }
@@ -474,6 +481,7 @@ struct DocRoomActor {
     shallow_on_idle: bool,
     approx_snapshot_bytes: usize,
     ephemeral: EphemeralStore,
+    departed: Vec<String>,
     snapshot_epoch: u64,
     restore_epoch: u64,
     review_status: ReviewStatus,
@@ -637,6 +645,7 @@ fn spawn_doc_room_actor(
             shallow_on_idle,
             approx_snapshot_bytes,
             ephemeral: EphemeralStore::new(EPHEMERAL_TIMEOUT_MS),
+            departed: Vec::new(),
             snapshot_epoch: loaded.snapshot_epoch,
             restore_epoch: loaded.restore_epoch,
             review_status: loaded.review_status,
@@ -665,6 +674,8 @@ fn spawn_doc_room_actor(
             } else {
                 None
             };
+        let mut presence_tick = tokio::time::interval(PRESENCE_TICK);
+        presence_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut access_expiry_deadline: Option<Pin<Box<tokio::time::Sleep>>> = None;
 
         loop {
@@ -694,6 +705,9 @@ fn spawn_doc_room_actor(
             };
 
             tokio::select! {
+                _ = presence_tick.tick(), if !actor.peers.is_empty() => {
+                    actor.flush_presence();
+                }
                 cmd = rx.recv() => {
                     let Some(cmd) = cmd else {
                         break;
@@ -1044,6 +1058,7 @@ impl DocRoomActor {
 
         let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
         let ephemeral_key = format!("conn_{conn_id}");
+        let (presence, presence_rx) = watch::channel(Bytes::new());
         let (outbound_tx, outbound_rx) = mpsc::channel(PEER_OUTBOUND_QUEUE_CAPACITY);
         let (close_tx, close_rx) = oneshot::channel();
 
@@ -1064,7 +1079,7 @@ impl DocRoomActor {
         };
 
         if let Ok(auth_frame) = encode_auth_status(&auth_payload) {
-            let _ = outbound_tx.try_send(auth_frame);
+            let _ = outbound_tx.try_send(auth_frame.into());
         }
 
         let server_vv_bytes = self.doc.oplog_vv().encode();
@@ -1082,7 +1097,7 @@ impl DocRoomActor {
             flags,
             &server_vv_bytes,
         );
-        let _ = outbound_tx.try_send(step1);
+        let _ = outbound_tx.try_send(step1.into());
 
         self.peers.insert(
             conn_id,
@@ -1090,6 +1105,9 @@ impl DocRoomActor {
                 ephemeral_key: ephemeral_key.clone(),
                 identity,
                 tx: outbound_tx,
+                presence,
+                presence_dirty: false,
+                last_relay: None,
                 close_tx: Some(close_tx),
                 last_ephemeral_ms: 0,
             },
@@ -1122,6 +1140,7 @@ impl DocRoomActor {
             conn_id,
             ephemeral_key,
             outbound_rx,
+            presence_rx,
             close_rx,
         }
     }
@@ -1217,7 +1236,7 @@ impl DocRoomActor {
                 .await;
             }
             InboundWireFrame::Ephemeral { payload } => {
-                self.handle_ephemeral(conn_id, payload).await;
+                self.handle_ephemeral(conn_id, payload);
             }
         }
     }
@@ -1364,11 +1383,7 @@ impl DocRoomActor {
             if let Some(existing) = self.ephemeral.get(&eph_key) {
                 let sanitized = sanitize_presence_entry(&existing, &identity);
                 self.ephemeral.set(&eph_key, sanitized);
-                let encoded = self.ephemeral.encode(&eph_key);
-                if !encoded.is_empty() {
-                    let frame = encode_ephemeral(&encoded);
-                    self.broadcast_except(conn_id, &frame);
-                }
+                self.queue_presence(conn_id);
             }
         }
     }
@@ -1959,36 +1974,99 @@ impl DocRoomActor {
         }
     }
 
-    async fn handle_ephemeral(&mut self, conn_id: u64, payload: &[u8]) {
-        if payload.is_empty() {
+    fn handle_ephemeral(&mut self, conn_id: u64, payload: &[u8]) {
+        let Some(peer) = self.peers.get(&conn_id) else {
             return;
-        }
-
-        let (ephemeral_key, identity) = match self.peers.get(&conn_id) {
-            Some(peer) => (peer.ephemeral_key.clone(), peer.identity.clone()),
-            None => return,
         };
-
         let scratch = EphemeralStore::new(EPHEMERAL_TIMEOUT_MS);
         if scratch.apply(payload).is_err() {
             return;
         }
-
-        let Some(raw_entry) = scratch.get(&ephemeral_key) else {
+        let Some(raw_entry) = scratch.get(&peer.ephemeral_key) else {
             return;
         };
+        self.ephemeral.set(
+            &peer.ephemeral_key,
+            sanitize_presence_entry(&raw_entry, &peer.identity),
+        );
+        self.queue_presence(conn_id);
+    }
 
-        let sanitized = sanitize_presence_entry(&raw_entry, &identity);
-        self.ephemeral.set(&ephemeral_key, sanitized);
-        if let Some(peer) = self.peers.get_mut(&conn_id) {
-            peer.last_ephemeral_ms = current_unix_ms();
+    fn queue_presence(&mut self, conn_id: u64) {
+        let peer = self.peers.get_mut(&conn_id).expect("connected peer");
+        peer.last_ephemeral_ms = current_unix_ms();
+        peer.presence_dirty = true;
+        if self.peers.len() <= IMMEDIATE_PRESENCE_PEERS {
+            self.flush_presence();
         }
+    }
 
-        let encoded = self.ephemeral.encode(&ephemeral_key);
-        if !encoded.is_empty() {
-            self.sweep_expired_peers().await;
-            let frame = encode_ephemeral(&encoded);
-            self.broadcast_except(conn_id, &frame);
+    fn flush_presence(&mut self) {
+        // Aim for about 25 cursor records/s per recipient in a busy room.
+        // Leave time for another refresh before Loro expires a record (30s).
+        let small = self.peers.len() <= IMMEDIATE_PRESENCE_PEERS;
+        let interval = if small {
+            Duration::ZERO
+        } else {
+            Duration::from_millis((self.peers.len().min(300) * 40) as u64)
+        };
+        let now = Instant::now();
+        let wall = OffsetDateTime::now_utc();
+        let mut changes = Vec::new();
+        for (&id, peer) in &mut self.peers {
+            if !peer.presence_dirty
+                || peer
+                    .last_relay
+                    .is_some_and(|last| now.duration_since(last) < interval)
+            {
+                continue;
+            }
+            peer.presence_dirty = false;
+            peer.last_relay = Some(now);
+            changes.push((id, self.ephemeral.encode(&peer.ephemeral_key)));
+            // Bound the cost of excluding senders during a simultaneous arrival burst.
+            if changes.len() == 16 {
+                break;
+            }
+        }
+        if changes.is_empty() && self.departed.is_empty() {
+            return;
+        }
+        for key in self.departed.drain(..) {
+            changes.push((0, self.ephemeral.encode(&key)));
+        }
+        let encode = |except| {
+            let batch = EphemeralStore::new(EPHEMERAL_TIMEOUT_MS);
+            for (sender, bytes) in &changes {
+                if Some(*sender) != except {
+                    let _ = batch.apply(bytes);
+                }
+            }
+            Bytes::from(encode_ephemeral(&batch.encode_all()))
+        };
+        let shared = encode(None);
+        for (&id, peer) in &self.peers {
+            if peer
+                .identity
+                .access_expires_at()
+                .is_some_and(|exp| wall >= exp)
+            {
+                continue;
+            }
+            // Never echo a server-timestamped cursor over its owner's local selection.
+            let frame = if changes.iter().any(|(sender, _)| *sender == id) {
+                if changes.len() == 1 {
+                    continue;
+                }
+                encode(Some(id))
+            } else {
+                shared.clone()
+            };
+            // A small room delivers every cursor. In a busy room, one replaceable
+            // frame per socket keeps cursors out of the reliable edit queue.
+            if !small || peer.tx.try_send(frame.clone()).is_err() {
+                peer.presence.send_replace(frame);
+            }
         }
     }
 
@@ -2017,17 +2095,16 @@ impl DocRoomActor {
 
     fn delete_and_broadcast_ephemeral(&mut self, ephemeral_key: &str) {
         self.ephemeral.delete(ephemeral_key);
-        let tombstone = self.ephemeral.encode(ephemeral_key);
-        if !tombstone.is_empty() {
-            let frame = encode_ephemeral(&tombstone);
-            self.broadcast_all(&frame);
+        self.departed.push(ephemeral_key.to_owned());
+        if self.peers.len() <= IMMEDIATE_PRESENCE_PEERS {
+            self.flush_presence();
         }
     }
 
     fn send_to_peer(&mut self, conn_id: u64, frame: Vec<u8>) {
         let mut stalled = false;
         if let Some(peer) = self.peers.get(&conn_id) {
-            if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame) {
+            if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.into()) {
                 stalled = true;
             }
         }
@@ -2038,6 +2115,7 @@ impl DocRoomActor {
 
     fn broadcast_except(&mut self, sender_conn_id: u64, frame: &[u8]) {
         let now = OffsetDateTime::now_utc();
+        let frame = Bytes::copy_from_slice(frame);
         let mut stalled_ids = Vec::new();
         for (&id, peer) in &self.peers {
             if id == sender_conn_id {
@@ -2050,7 +2128,7 @@ impl DocRoomActor {
             {
                 continue;
             }
-            if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.to_vec()) {
+            if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.clone()) {
                 stalled_ids.push(id);
             }
         }
@@ -2060,23 +2138,7 @@ impl DocRoomActor {
     }
 
     fn broadcast_all(&mut self, frame: &[u8]) {
-        let now = OffsetDateTime::now_utc();
-        let mut stalled_ids = Vec::new();
-        for (&id, peer) in &self.peers {
-            if peer
-                .identity
-                .access_expires_at()
-                .is_some_and(|exp| now >= exp)
-            {
-                continue;
-            }
-            if let Err(TrySendError::Full(_)) = peer.tx.try_send(frame.to_vec()) {
-                stalled_ids.push(id);
-            }
-        }
-        for id in stalled_ids {
-            self.disconnect_peer_with_close(id, 1008, "outbound queue full");
-        }
+        self.broadcast_except(0, frame);
     }
 
     fn disconnect_peer_with_close(&mut self, conn_id: u64, code: u16, reason: &'static str) {
