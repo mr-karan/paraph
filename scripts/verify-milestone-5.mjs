@@ -100,6 +100,11 @@ export async function selectText(session, text, start = 0, end = text.length) {
     return editor.commands.setTextSelection({ from: found + ${start}, to: found + ${end} });
   })()`);
   assert(found, `${session.label} could not select "${text}"`);
+  // The selection toolbar follows on a later frame. A click before that uses its old position.
+  await session.evaluate(`new Promise(resolve => {
+    let frames = 3;
+    (function next() { frames-- ? requestAnimationFrame(next) : resolve(true); })();
+  })`);
 }
 
 export async function key(session, key, modifiers = 0) {
