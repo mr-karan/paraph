@@ -24,15 +24,15 @@ controls.addEventListener("click", (event) => {
 
 const copy = document.querySelector(".copy");
 const label = copy.querySelector("span");
-const commands = document.querySelector(".terminal pre");
+const prompt = document.querySelector(".prompt code");
 let timer;
 copy.hidden = false;
 copy.addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(commands.textContent + "\n");
+    await navigator.clipboard.writeText(prompt.textContent);
     label.textContent = "Copied";
   } catch {
-    window.getSelection().selectAllChildren(commands);
+    window.getSelection().selectAllChildren(prompt);
     label.textContent = "Selected";
   }
   clearTimeout(timer);

@@ -235,30 +235,17 @@ Add one `jobs` table. Workers claim rows with `FOR UPDATE SKIP LOCKED`, so two w
       <section id="self-host" aria-labelledby="install-title">
         <div class="wrap install">
           <h2 id="install-title">Run Paraph on your server.</h2>
-          <p>Start with Docker Compose and SQLite, or <a href="https://github.com/mr-karan/paraph/releases/latest">download the binary</a>.</p>
-          <div class="terminal">
-            <div class="command-head">
-              <code>ghcr.io/mr-karan/paraph</code>
-              <button type="button" class="copy" hidden>
-                <svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg>
-                <span role="status">Copy</span>
-              </button>
-            </div>
-            <pre><code><span>git clone</span> https://github.com/mr-karan/paraph &amp;&amp; cd paraph
-(umask 077; cat &gt; deploy/.env) &lt;&lt;EOF
-PARAPH__APP__PUBLIC_URL=<b>https://docs.example.com</b>
-PARAPH__AUTH__LOCAL_ADMIN_EMAIL=<b>admin@example.com</b>
-PARAPH__AUTH__LOCAL_ADMIN_PASSWORD=<wbr>$(head -c 24 /dev/urandom | base64)
-EOF
-<span>docker compose</span> --env-file deploy/.env -f deploy/docker-compose.sqlite.yml up -d</code></pre>
+          <p>Paste this into Claude Code, Codex or another coding agent.</p>
+          <div class="prompt">
+            <code>Set up Paraph on my server. Follow <a href="/setup.md">https://paraph.page/setup.md</a></code>
+            <button type="button" class="primary copy" hidden>
+              <svg class="ic" aria-hidden="true"><use href="#i-copy" /></svg>
+              <span role="status">Copy</span>
+            </button>
           </div>
           <p class="install-note">
-            Use your own domain and email. The admin password is in <code>deploy/.env</code>.
-            <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#reverse-proxy">Set up HTTPS</a> with <a href="https://github.com/mr-karan/paraph/blob/main/deploy/Caddyfile">Caddy</a> or another reverse proxy.
+            Or set it up yourself with <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#docker-compose">Docker Compose</a> or <a href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md#single-binary-with-systemd">a single binary</a>.
           </p>
-          <a class="more" href="https://github.com/mr-karan/paraph/blob/main/docs/self-hosting.md">
-            Self-hosting guide <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
-          </a>
         </div>
       </section>
     </main>

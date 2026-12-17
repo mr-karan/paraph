@@ -259,40 +259,22 @@ ins { display: inline-block; white-space: pre; background: var(--insert); border
 #self-host { background: var(--tint); padding-block: var(--space); text-align: center; }
 .install { max-width: 772px; }
 .install p { margin-inline: auto; max-width: none; }
-.terminal {
-  background: #182321;
-  text-align: left;
-  color: #f1f5f3;
-  border-radius: 13px;
-  box-shadow: var(--shadow);
-  margin: 32px 0 20px;
-}
-.command-head {
+.prompt {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 22px;
-  min-height: 60px;
-  border-bottom: 1px solid #384743;
-  color: #cad6d2;
+  gap: 16px;
+  margin-top: 30px;
+  padding: 10px 10px 10px 22px;
+  text-align: left;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
 }
-.copy {
-  background: #253431;
-  color: #f1f5f3;
-  border-color: #637470;
-}
-.copy:hover, .copy:focus-visible { color: white; border-color: white; outline-color: white; }
-.terminal pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: 20px 22px 26px;
-  font-size: clamp(12px, 1.45vw, 14px);
-  line-height: 1.85;
-}
-.terminal pre span { color: #94dec7; }
-.terminal pre b { display: inline-block; color: #f4cc94; font-weight: 400; }
-.install .install-note { color: var(--body); font-size: 14px; max-width: 72ch; text-wrap: balance; }
-.install-note code { color: var(--ink); }
+.prompt code { flex: 1; font-size: 15px; overflow-wrap: anywhere; }
+.prompt a { color: var(--pine); text-decoration: none; }
+.prompt a:hover { text-decoration: underline; }
+.prompt .copy { min-height: 44px; min-width: 98px; }
+.install .install-note { font-size: 14px; margin-top: 20px; }
 footer { display: grid; grid-template-columns: 2fr 1.5fr 1fr; gap: 24px; padding-block: 68px; }
 footer nav, .foot-brand { display: flex; flex-direction: column; align-items: flex-start; }
 footer nav { font-size: 14px; gap: 10px; color: var(--body); }
@@ -340,11 +322,8 @@ footer nav .more { margin-top: 6px; }
   .suggestion { padding: 18px; }
   .sentence { font-size: 20px; }
   .agents h2 { font-size: clamp(28px, 7.8vw, 32px); }
-  .terminal { margin-inline: -8px; }
-  .command-head { font-size: 14px; padding-inline: 14px; }
-  .copy { padding-inline: 10px; }
-  .terminal pre { padding: 16px 14px; line-height: 1.7; }
   .install p { text-wrap: balance; }
+  .prompt { flex-direction: column; align-items: stretch; padding: 18px 14px 14px; }
   footer { grid-template-columns: 1.5fr 1fr; padding-block: 44px; }
   .foot-brand { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
   .foot-brand .more { margin: 0; }
@@ -354,7 +333,6 @@ footer nav .more { margin-top: 6px; }
 
 @media (max-width: 365px) {
   .site-head nav { gap: 10px; }
-  .site-head .external, .copy .ic { display: none; }
+  .site-head .external { display: none; }
   .button { padding-inline: 16px; }
-  .command-head { font-size: 12px; }
 }
