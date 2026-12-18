@@ -50,10 +50,6 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="preload" as="image" href="/assets/renders/hero-crop-light.webp" media="(width <= 740px) and (prefers-color-scheme: light)" />
-    <link rel="preload" as="image" href="/assets/renders/hero-crop-dark.webp" media="(width <= 740px) and (prefers-color-scheme: dark)" />
-    <link rel="preload" as="image" href="/assets/renders/editor-suggesting-light.webp" media="(width > 740px) and (prefers-color-scheme: light)" />
-    <link rel="preload" as="image" href="/assets/renders/editor-suggesting-dark.webp" media="(width > 740px) and (prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="/styles.css" />
     <script src="/theme.js"></script>
     <script type="application/ld+json">
@@ -94,6 +90,21 @@
       </symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      <symbol id="i-bold" viewBox="0 0 24 24"><path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" /></symbol>
+      <symbol id="i-italic" viewBox="0 0 24 24"><path d="M19 4h-9M14 20H5M15 4 9 20" /></symbol>
+      <symbol id="i-strike" viewBox="0 0 24 24"><path d="M16 4H9a3 3 0 0 0-2.83 4M14 12a4 4 0 0 1 0 8H6M4 12h16" /></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6" /></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8" /></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6h4.5" /></symbol>
+      <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 5-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-3" /></symbol>
     </svg>
 
@@ -130,13 +141,63 @@
         <p class="note">The shared demo resets every hour.</p>
 
         <div class="frame hero-frame">
-          <picture class="document">
-            <source srcset="/assets/renders/hero-crop-dark.webp" media="(max-width: 740px) and (prefers-color-scheme: dark)" width="820" height="788" />
-            <source srcset="/assets/renders/hero-crop-light.webp" media="(max-width: 740px)" width="820" height="788" />
-            <source srcset="/assets/renders/editor-suggesting-dark.webp" media="(prefers-color-scheme: dark)" />
-            <img src="/assets/renders/editor-suggesting-light.webp" width="2236" height="1104" fetchpriority="high"
-              alt="The team reviews a proposal to run background jobs in Postgres. Priya suggests replacing “Nobody noticed for two hours” with “Customers told us two hours later” and Jonas crosses out “already”." />
-          </picture>
+          <div class="document mock" role="img"
+            aria-label="The Paraph editor, open on a proposal to run background jobs in Postgres. Three people are in the document. Priya suggests replacing “Nobody noticed for two hours” with “Customers told us two hours later”, Jonas crosses out “already”, and Maya comments on a sentence and mentions Jonas.">
+            <div class="m-head">
+              <span class="m-brand"><svg class="mark"><use href="#i-mark" /></svg><span>Paraph</span></span>
+              <span class="m-sep">/</span>
+              <span class="m-title">RFC: Run background jobs in Postgres</span>
+              <span class="m-live"><i></i><span>Live</span></span>
+              <span class="m-people">
+                <b class="m-av priya">PN</b><b class="m-av jonas">JL</b><b class="m-av maya">MF</b>
+              </span>
+              <span class="m-action"><svg><use href="#i-clock" /></svg> History</span>
+              <span class="m-action"><svg><use href="#i-message" /></svg> Comments <i data-count>1</i></span>
+            </div>
+            <div class="m-tools">
+              <span class="m-group m-format">
+                <svg><use href="#i-undo" /></svg><svg class="redo"><use href="#i-undo" /></svg><i></i><span class="m-block">Paragraph</span><i></i><svg><use href="#i-bold" /></svg><svg><use href="#i-italic" /></svg><svg><use href="#i-strike" /></svg><svg><use href="#i-code" /></svg><svg><use href="#i-link" /></svg><i></i><svg><use href="#i-list" /></svg>
+              </span>
+              <span class="m-group">
+                <span class="m-seg m-surface"><b>Rich</b><span>Markdown</span></span>
+                <span class="m-seg"><span><svg><use href="#i-pencil" /></svg> Editing</span><b><svg><use href="#i-pencil" /></svg> Suggesting</b><span><svg><use href="#i-eye" /></svg> Viewing</span></span>
+              </span>
+            </div>
+            <div class="m-body">
+              <div class="m-sheet">
+                <div class="m-doc-title">RFC: Run background jobs in Postgres</div>
+                <div class="m-meta"><code>#rfc</code> <span><b>Owner:</b> Maya Ferreira</span> <span>· Updated now</span></div>
+                <div class="m-p">We run a Redis cluster only for background jobs. In November a node restarted and we lost 312 order emails. <span class="priya"><span class="sug-del" data-r="cut">Nobody noticed for two hours</span><span class="sug-ins" data-r="typed">Customers told us two hours later</span><span class="m-caret"><b>Priya</b></span></span>. This RFC moves those jobs into the Postgres database we <span class="jonas"><span class="sug-del" data-r="word">already </span><span class="m-caret"><b>Jonas</b></span></span>back up and monitor.</div>
+                <div class="m-h">Proposal</div>
+                <div class="m-p">Add one <code>jobs</code> table. Workers claim rows with <code>FOR UPDATE SKIP LOCKED</code>, <span class="maya"><span class="cmt" data-r="quote">so two workers never pick up the same job</span><span class="m-caret"><b>Maya</b></span></span>.</div>
+                <div class="m-code">
+                  <div><span>sql</span></div>
+                  <pre><b>SELECT</b> id, payload <b>FROM</b> jobs
+<b>WHERE</b> run_at <b>&lt;=</b> now() <b>AND</b> attempts <b>&lt;</b> <i>6</i>
+<b>ORDER BY</b> run_at, id
+LIMIT <i>1</i> <b>FOR UPDATE SKIP</b> LOCKED;</pre>
+                </div>
+              </div>
+              <div class="m-rail">
+                <div class="m-card priya" data-card="priya">
+                  <div class="m-card-head"><b class="m-av">PN</b><strong>Priya Nair</strong><span>· now</span><span class="m-decide"><span class="ok"><svg><use href="#i-check" /></svg></span><span class="no"><svg><use href="#i-x" /></svg></span></span></div>
+                  <div class="m-summary"><strong>Replace:</strong> <span class="diff del">"Nobody noticed for two hours"</span> → <span class="diff">"Customers told us two hours later"</span></div>
+                  <div class="m-reply">Reply</div>
+                </div>
+                <div class="m-card jonas" data-card="jonas">
+                  <div class="m-card-head"><b class="m-av">JL</b><strong>Jonas Lind</strong><span>· now</span><span class="m-decide"><span class="ok"><svg><use href="#i-check" /></svg></span><span class="no"><svg><use href="#i-x" /></svg></span></span></div>
+                  <div class="m-summary"><strong>Delete:</strong> <span class="diff del">"already "</span></div>
+                  <div class="m-reply">Reply</div>
+                </div>
+                <div class="m-card comment maya" data-card="maya">
+                  <div class="m-card-head"><b class="m-av">MF</b><strong>Maya Ferreira</strong><span>· now</span></div>
+                  <div class="m-quote">“so two workers never pick up the same job”</div>
+                  <div><span class="m-mention">@Jonas Lind</span> does this hold if a worker crashes?</div>
+                  <div class="m-reply">Reply or @mention...</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -277,6 +338,7 @@ Add {==one `jobs` table==}{&gt;&gt;Maya: One table for every queue?&lt;&lt;}. Wo
         <a href="https://github.com/mr-karan/paraph/blob/main/LICENSE">AGPL-3.0</a>
       </nav>
     </footer>
+    <script src="/hero.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>
