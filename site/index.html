@@ -143,7 +143,7 @@
       <section class="writing wrap" aria-labelledby="writing-title">
         <div>
           <h2 id="writing-title">Rich text or Markdown.</h2>
-          <p>Switch between the editor and Markdown source. Comments and suggestions stay in place.</p>
+          <p>Switch between the editor and Markdown source. Comments and suggestions stay in place. Read or export them as CriticMarkup.</p>
 
           <fieldset class="example">
             <legend class="sr-only">View the proposal in rich text or Markdown</legend>
@@ -158,11 +158,11 @@
             <div class="excerpt">
               <div class="prose">
                 <h3>Proposal</h3>
-                <p>Add one <code>jobs</code> table. Workers claim rows with <code>FOR UPDATE SKIP LOCKED</code>, so two workers never pick up the same job.</p>
+                <p>Add <mark>one <code>jobs</code> table</mark>. Workers claim rows with <code>FOR UPDATE SKIP LOCKED</code>, so two workers never pick up the same job.<ins> Failed jobs retry up to three times.</ins></p>
               </div>
               <pre class="source"><code>## Proposal
 
-Add one `jobs` table. Workers claim rows with `FOR UPDATE SKIP LOCKED`, so two workers never pick up the same job.</code></pre>
+Add {==one `jobs` table==}{&gt;&gt;Maya: One table for every queue?&lt;&lt;}. Workers claim rows with `FOR UPDATE SKIP LOCKED`, so two workers never pick up the same job.{++ Failed jobs retry up to three times.++}</code></pre>
             </div>
           </fieldset>
 
