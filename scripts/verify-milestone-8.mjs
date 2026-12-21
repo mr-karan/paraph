@@ -252,6 +252,14 @@ try {
   assert(await owner.evaluate("window.approvalReads") === 0, "Typing triggered approval requests before the debounce expired");
   await hasStatus(owner, "Approved (outdated · +2 edits)");
   assert(await owner.evaluate("window.approvalReads") === 1, "One typing burst should trigger one approval refresh");
+  for (const width of [1440, 1000, 800]) {
+    await owner.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await pollUntil(`review status clear of the header actions at ${width}px`, () => owner.evaluate(`(() => {
+      const pill = document.querySelector(${JSON.stringify(status)}).getBoundingClientRect();
+      return pill.right <= document.querySelector(".editor-header .header-right").getBoundingClientRect().left;
+    })()`));
+  }
+  await owner.send("Emulation.clearDeviceMetricsOverride");
 
   console.log("[3/4] Idle shallow compaction, clean FullReset, and dirty rescue");
   const recoveryPath = await createDocument(owner, ["Compaction baseline."], [[alice, "edit"]]);

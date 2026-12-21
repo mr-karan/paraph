@@ -3732,8 +3732,29 @@ body,
 }
 
 .signoff-pill {
-  flex-shrink: 0;
+  min-width: 28px;
   cursor: pointer;
+}
+
+.signoff-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Below this width the header actions lose their text, so the title and review status keep room. */
+@media (768px <= width < 1280px) {
+  .editor-header .header-action-label,
+  .editor-header .export-trigger span,
+  .editor-header .palette-trigger kbd,
+  .editor-header .brand-lockup span {
+    display: none;
+  }
+
+  .editor-header .palette-trigger svg {
+    display: block;
+  }
 }
 
 .signoff-pill:hover {
