@@ -43,6 +43,7 @@ function decodeRole(value: Value | undefined): DocRole {
 export class CursorEphemeralStore extends EphemeralStore {
   private readonly recent = new Map<string, CursorPresenceState>();
   private readonly stopTracking: () => void;
+  private readonly localRefresh: ReturnType<typeof setInterval>;
   private localKey: string;
   private user: CursorUser;
   private role: DocRole;
@@ -73,6 +74,10 @@ export class CursorEphemeralStore extends EphemeralStore {
     this.role = role;
     this.mode = mode;
     this.publishLocal();
+    // The local record expires like any other, which would drop the user
+    // from their own presence list after `timeout` ms of idling.
+    this.localRefresh = setInterval(() => this.publishLocal(), Math.max(1_000, timeout / 3));
+    (this.localRefresh as { unref?: () => void }).unref?.();
   }
 
   getLocalKey(): string {
@@ -161,6 +166,7 @@ export class CursorEphemeralStore extends EphemeralStore {
   }
 
   override destroy(): void {
+    clearInterval(this.localRefresh);
     this.stopTracking();
     this.recent.clear();
     super.destroy();
