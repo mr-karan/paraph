@@ -206,6 +206,16 @@ impl RawWsClient {
         }
     }
 
+    /// Waits up to `wait` for a frame to start arriving. Peeking leaves the stream intact on timeout.
+    async fn try_recv_binary(&mut self, wait: Duration) -> Option<Vec<u8>> {
+        let mut probe = [0u8; 1];
+        match tokio::time::timeout(wait, self.stream.peek(&mut probe)).await {
+            Ok(Ok(n)) if n > 0 => Some(self.recv_binary().await),
+            Ok(_) => panic!("socket closed while waiting for a frame"),
+            Err(_) => None,
+        }
+    }
+
     async fn recv_binary(&mut self) -> Vec<u8> {
         match self.recv_next().await {
             WsFrame::Binary(bytes) => bytes,
@@ -218,6 +228,16 @@ async fn handshake_peer_in_doc(
     addr: SocketAddr,
     doc_id: &str,
     query: &str,
+) -> (RawWsClient, AuthStatusPayload, LoroDoc) {
+    handshake_peer_with_presence(addr, doc_id, query, None).await
+}
+
+/// Like `handshake_peer_in_doc`, applying any presence frames received during the handshake.
+async fn handshake_peer_with_presence(
+    addr: SocketAddr,
+    doc_id: &str,
+    query: &str,
+    presence: Option<&EphemeralStore>,
 ) -> (RawWsClient, AuthStatusPayload, LoroDoc) {
     let mut client =
         RawWsClient::connect(addr, &format!("/api/v1/docs/{doc_id}/ws?schema=2&{query}")).await;
@@ -247,7 +267,13 @@ async fn handshake_peer_in_doc(
                 doc.import(&frame[10..]).expect("import SyncStep2");
                 synced = true;
             }
-            (MSG_EPHEMERAL, 0x00) => {}
+            (MSG_EPHEMERAL, 0x00) => {
+                if let Some(store) = presence {
+                    store
+                        .apply(&frame[2..])
+                        .expect("apply presence during handshake");
+                }
+            }
             other => panic!("unexpected frame during handshake: {other:?}"),
         }
     }
@@ -895,6 +921,176 @@ async fn ephemeral_sanitization_and_disconnect_cleanup() {
         "Bob's ephemeral presence must be deleted on disconnect"
     );
 
+    alice_ws.send_close().await;
+}
+
+const TEST_PRESENCE_TIMEOUT: Duration = Duration::from_millis(1200);
+const TEST_PRESENCE_KEEPALIVE: Duration = Duration::from_millis(300);
+
+async fn spawn_presence_test_server() -> SocketAddr {
+    let mut cfg = Config::default();
+    cfg.auth.dev_open_access = true;
+    let store = DbStore::connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory sqlite");
+    let hub = RoomHub::new(store.clone(), cfg.server.max_doc_bytes, cfg.crdt.clone())
+        .with_presence_timing(TEST_PRESENCE_TIMEOUT, TEST_PRESENCE_KEEPALIVE);
+    let app = build_app_with_hub(cfg, store, hub);
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let addr = listener.local_addr().expect("local_addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    addr
+}
+
+/// A client-side presence store with the same expiry as the server under test.
+fn test_presence_store() -> EphemeralStore {
+    EphemeralStore::new(TEST_PRESENCE_TIMEOUT.as_millis() as i64)
+}
+
+async fn publish_presence(ws: &mut RawWsClient, auth: &AuthStatusPayload) {
+    let local = test_presence_store();
+    let entry = HashMap::from([("mode".to_owned(), LoroValue::String("editing".into()))]);
+    local.set(&auth.ephemeral_key, LoroValue::Map(entry.into()));
+    ws.send_binary(&encode_ephemeral(&local.encode(&auth.ephemeral_key)))
+        .await;
+}
+
+/// Applies presence frames for `duration`, sweeping expired records every half timeout the way
+/// the web client does, and returns whether `key` was present after each sweep.
+async fn sweep_presence(
+    ws: &mut RawWsClient,
+    store: &EphemeralStore,
+    key: &str,
+    duration: Duration,
+) -> Vec<bool> {
+    let deadline = tokio::time::Instant::now() + duration;
+    let mut next_sweep = tokio::time::Instant::now() + TEST_PRESENCE_TIMEOUT / 2;
+    let mut seen = Vec::new();
+    while tokio::time::Instant::now() < deadline {
+        if let Some(frame) = ws.try_recv_binary(Duration::from_millis(20)).await {
+            if frame[0] == MSG_EPHEMERAL {
+                store.apply(&frame[2..]).unwrap();
+            }
+        }
+        if tokio::time::Instant::now() >= next_sweep {
+            store.remove_outdated();
+            seen.push(store.get(key).is_some());
+            next_sweep += TEST_PRESENCE_TIMEOUT / 2;
+        }
+    }
+    seen
+}
+
+#[tokio::test]
+async fn idle_peer_stays_visible_past_the_presence_timeout() {
+    let addr = spawn_presence_test_server().await;
+    let (mut alice_ws, _, _) = handshake_peer(addr, "name=Alice&role=edit&color=0").await;
+    let (mut bob_ws, bob_auth, _) = handshake_peer(addr, "name=Bob&role=edit&color=1").await;
+
+    // Bob publishes once, then stays connected without touching his presence.
+    publish_presence(&mut bob_ws, &bob_auth).await;
+
+    let alice_view = test_presence_store();
+    let seen = sweep_presence(
+        &mut alice_ws,
+        &alice_view,
+        &bob_auth.ephemeral_key,
+        TEST_PRESENCE_TIMEOUT * 4,
+    )
+    .await;
+    assert!(
+        seen.iter().all(|&present| present),
+        "idle but connected Bob must stay in Alice's presence past the timeout; \
+         present after each sweep: {seen:?}"
+    );
+    bob_ws.send_close().await;
+    alice_ws.send_close().await;
+}
+
+#[tokio::test]
+async fn late_joiner_sees_an_idle_peer() {
+    let addr = spawn_presence_test_server().await;
+    let (mut alice_ws, alice_auth, _) = handshake_peer(addr, "name=Alice&role=edit&color=0").await;
+    publish_presence(&mut alice_ws, &alice_auth).await;
+
+    // Alice idles for longer than a record lives without a refresh.
+    tokio::time::sleep(TEST_PRESENCE_TIMEOUT * 2).await;
+
+    let carol_view = test_presence_store();
+    let (mut carol_ws, _, _) = handshake_peer_with_presence(
+        addr,
+        "test-doc",
+        "name=Carol&role=edit&color=2",
+        Some(&carol_view),
+    )
+    .await;
+    assert!(
+        carol_view.get(&alice_auth.ephemeral_key).is_some(),
+        "a late joiner must receive the idle peer's presence in its join snapshot"
+    );
+    carol_ws.send_close().await;
+    alice_ws.send_close().await;
+}
+
+#[tokio::test]
+async fn disconnected_peer_is_removed_promptly_despite_keepalive() {
+    let addr = spawn_presence_test_server().await;
+    let (mut alice_ws, _, _) = handshake_peer(addr, "name=Alice&role=edit&color=0").await;
+    let (mut bob_ws, bob_auth, _) = handshake_peer(addr, "name=Bob&role=edit&color=1").await;
+    publish_presence(&mut bob_ws, &bob_auth).await;
+
+    let alice_view = test_presence_store();
+    // Let a few keepalives pass so the disconnect races a refreshed record.
+    let seen = sweep_presence(
+        &mut alice_ws,
+        &alice_view,
+        &bob_auth.ephemeral_key,
+        TEST_PRESENCE_KEEPALIVE * 3,
+    )
+    .await;
+    assert!(
+        seen.iter().all(|&present| present),
+        "Bob visible before leaving"
+    );
+    assert!(alice_view.get(&bob_auth.ephemeral_key).is_some());
+
+    bob_ws.send_close().await;
+    drop(bob_ws);
+
+    // The tombstone must arrive well before the record could expire on its own.
+    let deadline = tokio::time::Instant::now() + TEST_PRESENCE_TIMEOUT / 3;
+    while alice_view.get(&bob_auth.ephemeral_key).is_some() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Bob's presence must be removed by the disconnect tombstone, not by expiry"
+        );
+        if let Some(frame) = alice_ws.try_recv_binary(Duration::from_millis(20)).await {
+            if frame[0] == MSG_EPHEMERAL {
+                alice_view.apply(&frame[2..]).unwrap();
+            }
+        }
+    }
+
+    // No later keepalive may bring Bob back.
+    let seen = sweep_presence(
+        &mut alice_ws,
+        &alice_view,
+        &bob_auth.ephemeral_key,
+        TEST_PRESENCE_TIMEOUT * 2,
+    )
+    .await;
+    assert!(
+        seen.iter().all(|&present| !present),
+        "a departed peer must not be revived by keepalive: {seen:?}"
+    );
     alice_ws.send_close().await;
 }
 

@@ -43,7 +43,8 @@ static NEXT_ROOM_GEN: AtomicU64 = AtomicU64::new(1);
 
 const ROOM_ACTOR_QUEUE_CAPACITY: usize = 512;
 const PEER_OUTBOUND_QUEUE_CAPACITY: usize = 128;
-const EPHEMERAL_TIMEOUT_MS: i64 = 30_000;
+const EPHEMERAL_TIMEOUT: Duration = Duration::from_secs(30);
+const PRESENCE_KEEPALIVE: Duration = Duration::from_secs(10);
 const IMMEDIATE_PRESENCE_PEERS: usize = 8;
 const PRESENCE_TICK: Duration = Duration::from_millis(100);
 const MAX_CURSOR_BYTES: usize = 256;
@@ -194,7 +195,22 @@ pub struct RoomHub {
     rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
     max_doc_bytes: usize,
     idle_timeout: Duration,
+    presence: PresenceTiming,
     crdt: CrdtConfig,
+}
+
+/// How long a presence record lives without a refresh, and how often the room refreshes
+/// the record of every connected peer so idle peers stay visible.
+#[derive(Debug, Clone, Copy)]
+struct PresenceTiming {
+    timeout: Duration,
+    keepalive: Duration,
+}
+
+impl PresenceTiming {
+    fn timeout_ms(self) -> i64 {
+        self.timeout.as_millis() as i64
+    }
 }
 
 impl RoomHub {
@@ -226,8 +242,23 @@ impl RoomHub {
             rooms: Arc::new(RwLock::new(HashMap::new())),
             max_doc_bytes,
             idle_timeout,
+            presence: PresenceTiming {
+                timeout: EPHEMERAL_TIMEOUT,
+                keepalive: PRESENCE_KEEPALIVE,
+            },
             crdt,
         }
+    }
+
+    /// Shortens presence expiry for tests. `keepalive` must be well under `timeout`.
+    #[doc(hidden)]
+    pub fn with_presence_timing(mut self, timeout: Duration, keepalive: Duration) -> Self {
+        assert!(
+            keepalive < timeout,
+            "presence keepalive must beat the timeout"
+        );
+        self.presence = PresenceTiming { timeout, keepalive };
+        self
     }
 
     pub fn active_room_count(&self) -> usize {
@@ -267,6 +298,7 @@ impl RoomHub {
             self.store.clone(),
             self.max_doc_bytes,
             self.idle_timeout,
+            self.presence,
             self.crdt.clone(),
             Arc::clone(&self.rooms),
             self.metrics.clone(),
@@ -481,6 +513,7 @@ struct DocRoomActor {
     shallow_on_idle: bool,
     approx_snapshot_bytes: usize,
     ephemeral: EphemeralStore,
+    presence: PresenceTiming,
     departed: Vec<String>,
     snapshot_epoch: u64,
     restore_epoch: u64,
@@ -499,11 +532,13 @@ struct DocRoomActor {
     self_tx: mpsc::WeakSender<RoomCommand>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_doc_room_actor(
     doc_id: Uuid,
     store: DbStore,
     max_doc_bytes: usize,
     idle_timeout: Duration,
+    presence: PresenceTiming,
     crdt: CrdtConfig,
     rooms: Arc<RwLock<HashMap<Uuid, DocRoomHandle>>>,
     metrics: Arc<crate::metrics::Metrics>,
@@ -644,7 +679,8 @@ fn spawn_doc_room_actor(
             authors,
             shallow_on_idle,
             approx_snapshot_bytes,
-            ephemeral: EphemeralStore::new(EPHEMERAL_TIMEOUT_MS),
+            ephemeral: EphemeralStore::new(presence.timeout_ms()),
+            presence,
             departed: Vec::new(),
             snapshot_epoch: loaded.snapshot_epoch,
             restore_epoch: loaded.restore_epoch,
@@ -706,6 +742,7 @@ fn spawn_doc_room_actor(
 
             tokio::select! {
                 _ = presence_tick.tick(), if !actor.peers.is_empty() => {
+                    actor.refresh_idle_presence();
                     actor.flush_presence();
                 }
                 cmd = rx.recv() => {
@@ -1978,7 +2015,7 @@ impl DocRoomActor {
         let Some(peer) = self.peers.get(&conn_id) else {
             return;
         };
-        let scratch = EphemeralStore::new(EPHEMERAL_TIMEOUT_MS);
+        let scratch = EphemeralStore::new(self.presence.timeout_ms());
         if scratch.apply(payload).is_err() {
             return;
         }
@@ -2001,9 +2038,27 @@ impl DocRoomActor {
         }
     }
 
+    /// Re-stamps the record of each connected peer that has not refreshed it within the
+    /// keepalive interval, so an idle peer never expires here or on other clients.
+    fn refresh_idle_presence(&mut self) {
+        let now_ms = current_unix_ms();
+        let keepalive_ms = self.presence.keepalive.as_millis() as i64;
+        for peer in self.peers.values_mut() {
+            if now_ms - peer.last_ephemeral_ms < keepalive_ms {
+                continue;
+            }
+            let Some(record) = self.ephemeral.get(&peer.ephemeral_key) else {
+                continue;
+            };
+            self.ephemeral.set(&peer.ephemeral_key, record);
+            peer.last_ephemeral_ms = now_ms;
+            peer.presence_dirty = true;
+        }
+    }
+
     fn flush_presence(&mut self) {
         // Aim for about 25 cursor records/s per recipient in a busy room.
-        // Leave time for another refresh before Loro expires a record (30s).
+        // Relay each record well inside the 30s expiry, even when the keepalive refreshes it.
         let small = self.peers.len() <= IMMEDIATE_PRESENCE_PEERS;
         let interval = if small {
             Duration::ZERO
@@ -2036,7 +2091,7 @@ impl DocRoomActor {
             changes.push((0, self.ephemeral.encode(&key)));
         }
         let encode = |except| {
-            let batch = EphemeralStore::new(EPHEMERAL_TIMEOUT_MS);
+            let batch = EphemeralStore::new(self.presence.timeout_ms());
             for (sender, bytes) in &changes {
                 if Some(*sender) != except {
                     let _ = batch.apply(bytes);
