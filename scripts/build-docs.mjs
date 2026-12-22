@@ -90,6 +90,7 @@ for (const [index, page] of pages.entries()) {
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/docs.css" />
     <script src="/theme.js"></script>
+    <script defer src="https://um.mrkaran.dev/script.js" data-website-id="b06bd9b7-9ec8-4c8d-a24a-cbf4fbcfff49" data-domains="paraph.page"></script>
     <script src="/docs.js" defer></script>
   </head>
   <body>
