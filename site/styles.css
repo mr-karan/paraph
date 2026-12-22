@@ -135,7 +135,7 @@ button { font: inherit; cursor: pointer; }
 .theme { min-height: 44px; width: 44px; padding: 0; margin-inline: -18px -13px; border: 0; background: none; box-shadow: none; }
 :root:not([data-theme]) .theme, [data-theme="light"] .sun, [data-theme="dark"] .moon { display: none; }
 
-.hero { text-align: center; padding-top: clamp(36px, 3vw, 52px); }
+.hero { text-align: center; padding-block: clamp(36px, 3vw, 52px) var(--space); }
 h1 { font-size: clamp(60px, 6.2vw, 84px); line-height: 1; letter-spacing: -.036em; }
 h1 span { display: block; color: var(--pine); }
 .hero > p:first-of-type {
