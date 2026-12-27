@@ -1499,6 +1499,27 @@ mod tests {
     }
 
     #[test]
+    fn wiki_link_prefix_accepts_slug_links_and_rejects_lookalikes() {
+        assert_eq!(wiki_link_prefix("[[note]]"), Some("[[note]]"));
+        assert_eq!(
+            wiki_link_prefix("[[my-note_2]] tail"),
+            Some("[[my-note_2]]")
+        );
+        assert_eq!(wiki_link_prefix("[[0]]"), Some("[[0]]"));
+        assert_eq!(wiki_link_prefix("no link"), None);
+        assert_eq!(wiki_link_prefix("[single]"), None);
+        assert_eq!(wiki_link_prefix("[[]]"), None);
+        assert_eq!(wiki_link_prefix("[[a b]]"), None);
+        assert_eq!(wiki_link_prefix("[[a.b]]"), None);
+        assert_eq!(wiki_link_prefix("[[note]"), None);
+        assert_eq!(wiki_link_prefix("[[note]](url)"), None);
+        let at_limit = format!("[[{}]]", "a".repeat(MAX_WIKI_SLUG_LEN));
+        assert_eq!(wiki_link_prefix(&at_limit), Some(at_limit.as_str()));
+        let over_limit = format!("[[{}]]", "a".repeat(MAX_WIKI_SLUG_LEN + 1));
+        assert_eq!(wiki_link_prefix(&over_limit), None);
+    }
+
+    #[test]
     fn empty_initialized_doc_projects_to_empty_string() {
         let doc = LoroDoc::new();
         init_empty_doc(&doc).unwrap();
